@@ -35,15 +35,15 @@ written, `AGENTS.md` wins.
 | Role | Runs from | Does | Moves items |
 |---|---|---|---|
 | foreman | `tick` automation | Calls the survey, posts the notices it returns to the Inbox, and dispatches its actions with `factory_dispatch`. Never codes, merges or judges. | through dispatches only |
-| builder | build, rework, conflict, resume lanes | Implements one item test-first in its worktree, opens a PR with `Closes #n`, gets CI green. | `building → in-review` |
+| builder | build, rework, conflict, resume lanes | Implements one item test-first in its worktree, pushing after every commit, opens a PR with `Closes #n`, gets CI green. | `building → in-review` |
 | reviewer | review lane | Reviews the PR head against `AGENTS.md`, the PRD and its overlay. | verdict only |
 | tester | test lane | Deploys the PR head to a test environment, runs the e2e suite, tears down. | verdict only |
 | ci_medic | ci_fix lane | Fixes failing required CI on a PR, or reports the failure isn't the PR's. | none |
-| release | merge lane; `release` automation | Merges ready PRs; cuts release candidates, deploys staging, then prod. | `ready-to-merge → integrated → staged → released` |
+| release | merge lane; `release` automation | Merges ready PRs; cuts release candidates, deploys staging, then prod, through the deploy workflow where an environment says `deploy_from: actions`. | `ready-to-merge → integrated → staged → released` |
 | clarifier | `clarify` automation | Holds one clarification with the owner at a time and writes the PRD. | `clarifying → ready` |
 | intake | chat started by the owner | Turns a conversation into a confirmed PRD. | creates items |
 | scout | `intake` automation | Mines the configured sources for work and drafts PRDs with evidence. | creates items |
-| product | groom lane | Breaks roadmap docs and epics into PR-sized items. | creates items |
+| product | groom lane | Breaks roadmap docs, epics and standing goals into PR-sized items. | creates items |
 | janitor | `janitor` automation | Housekeeping (below). | repairs only |
 | docs, custom | daily lane or a check | As configured. | verdict only (checks) |
 
@@ -73,7 +73,10 @@ worktrees ([Claims and worktrees](#claims-and-worktrees)).
 
 Every survey, whatever its mode, first applies `/answer` comments and expired
 defaults, and checks the kill switch, the control issue's `halt` label, the
-budget and the host limits.
+budget, the host limits, and the last check of each credential the mode
+depends on ([operations.md](operations.md#credential-health)). When it returns
+`go: false`, `reason` is the factory's status reason
+([operations.md](operations.md#why-did-it-stop)).
 
 The **Brain chain-kicks** the tick (`POST /v1/scheduled-tasks/{id}/run`) when a
 transition creates work for a tick lane, at most once a minute. Omnigent skips
@@ -121,7 +124,7 @@ Rules the Brain enforces:
 | `factory:paused` | No lane picks the item. A session already working on it finishes its step. |
 | `factory:halt` | Only on the control issue: a remote soft kill ([brain.md](brain.md#kill-switch)). |
 
-**Other labels:** `source:<human|conversation|scout|roadmap|factory>`,
+**Other labels:** `source:<human|conversation|scout|roadmap|goal|factory>`,
 `role:<role>` (who holds the current claim), `epic`.
 
 ### Intake routing
@@ -135,6 +138,8 @@ The Brain decides an item's first state; the caller can't choose it.
 | Intake agent, PRD confirmed in the chat | `ready` |
 | Intake agent, not confirmed | `clarifying` |
 | Product, inside an approved roadmap item (an `epic` created or approved by a directing human) | `ready` |
+| Product, for a goal with `triage: true` (`source:goal`) | `proposed` |
+| Product, for a goal with `triage: false` | `clarifying` |
 | Product, otherwise | `clarifying` |
 | Scout | `proposed` |
 | Factory-found work (release regressions, CI breakage on main) | `ready`, with `factory:priority` |
@@ -156,7 +161,7 @@ first across all lanes, then everyone else's. Within a lane, oldest first.
 | 6 | resume | `building`, claim's session gone for `stalls.grace` | builder | stays (new claim, same worktree) | `resumes` |
 | 7 | ci_fix | PR with failing required CI | ci_medic | stays (lock) | cooldown, `ci_fixes_per_head`, `ci_fixes_per_item` |
 | 8 | build | `ready`, every "Depends on" item merged | builder | → `building` | builder slots |
-| 9 | groom | fewer than `backlog.min_ready` items ready | product | none | cooldown |
+| 9 | groom | fewer than `backlog.min_ready` items ready: one roadmap epic or goal workstream ([below](#grooming)) | product | none | cooldown |
 | 10 | daily | daily roles that are due | docs, custom | none | daily cooldown |
 
 Every lane except merge shares `max_per_tick`. Builder slots are
@@ -181,6 +186,18 @@ The foreman's whole job is mechanical. Each tick it:
 5. ends its turn.
 
 It never composes arguments itself, and it doesn't wait for workers.
+
+### Grooming
+
+Each groom action names one epic for the product role to break down. The
+survey picks an approved roadmap epic with scope not yet planned first.
+Failing that, it picks the goal workstream with the fewest open items, skipping
+any already at the goal's `max_open`. A workstream is an `epic` per goal, or
+per goal and monorepo project with `per_project`. The Brain creates it,
+labelled `source:goal`, the first time the lane needs it. Product proposes
+items with the epic as `parent`; each counts against `max_open` until it is
+released or closed. When no roadmap scope is left and every workstream is full,
+the lane has nothing to do, and the factory's status says so.
 
 ## Claims and worktrees
 
@@ -266,7 +283,9 @@ depending on whether a session needs the answer to carry on.
    the item continues through its normal lane.
 
 **Notices**, when no session needs to wait: escalations the survey opens
-itself (spent attempt caps, orphans), `veto` and `approve` gates, and triage.
+itself (spent attempt caps, orphans), `veto` and `approve` gates, triage, and
+the Brain's credential and budget notices
+([operations.md](operations.md#credential-health)).
 
 1. The Brain records the question. For an escalation the item moves to
    `blocked`, as above. The tick's survey returns the question in `notices[]`
@@ -283,7 +302,8 @@ itself (spent attempt caps, orphans), `veto` and `approve` gates, and triage.
    nothing more is needed.
 
 At most `escalation.max_open` notices are open at once; the rest wait their
-turn, priority items first. A notice's deadline starts when it is posted.
+turn: credential and budget notices first, then priority items, then the
+others. A notice's deadline starts when it is posted.
 Worker asks aren't counted, since each running worker has at most one.
 
 Anything the options don't cover goes in a comment on the item, ending with
@@ -322,13 +342,26 @@ writes release notes, and moves the items to `released`. On a failure the
 release agent asks with revert, fix forward and hold, and files the regression
 as a priority item.
 
+How it deploys follows each environment's `deploy_from`. With `actions`, the
+release agent runs the monorepo's deploy workflow (`gh workflow run deploy.yml`
+with the environment and the candidate's tag) and watches the run; the
+workflow signs in as that environment's principal, so the host holds no
+staging or prod credential ([operations.md](operations.md#environments-and-data)).
+With `host`, it runs `databricks bundle deploy` with the environment's
+profile. Without `release.environments`, the train only tags: `integrated`
+items move straight to `released`.
+
 ## Caps and housekeeping
 
 - **Loop protection lives in the survey**, not in Omnigent policies: per-head
   and per-item attempt caps, cooldowns, stall grace and orphan detection. A
   spent cap becomes an escalation, never a silent retry.
-- **Budget**: when today's spend passes `budget.usd_per_day`, the survey
-  returns `go: false` for dispatching lanes; sessions in flight finish.
+- **Budget** ([operations.md](operations.md#spend)): spend is the factory's
+  principals' spend across every role. At `budget.warn_at` the Brain queues
+  one budget notice. Past `budget.usd_per_day`, the survey returns `go: false`
+  for dispatching lanes until midnight in `factory.timezone`; sessions in
+  flight finish. The AI Gateway limit on the principal catches anything the
+  survey can't see.
 - **Janitor**: the `janitor` survey does the state repairs in code: it
   archives idle factory sessions left behind (with `delete_worktree`), repairs
   label drift (two state labels, a `role:` label with no claim), releases dead

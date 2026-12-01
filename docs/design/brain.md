@@ -26,8 +26,9 @@ so the kill switch has to live here.
 ## The page
 
 ```
-┌ Acme AI Factory ─────────────────────────────── running ┐
-│ [ Soft kill ]  [ Hard kill ]                            │
+┌ Acme AI Factory ────────────────────────────── degraded ┐
+│ Jira connection: refresh token expired → reconnect      │
+│ [ Soft kill ]  [ Hard kill ]  [ Drain ]                 │
 │                                                         │
 │ Automations        schedule        last run    state    │
 │  tick              every 15 min    10:45 ok    [on ] ▶  │
@@ -38,14 +39,20 @@ so the kill switch has to live here.
 │                                                         │
 │ Items: ready 4 · building 2 · in-review 1 · blocked 1   │
 │ Waiting on you: 3 notices · 1 question                  │
+│ Spend today: $61 of $150                                │
+│ Credentials: github ok · databricks ok (2028-11-30)     │
+│   slack ok · jira expired (alice) · glean ok (alice)    │
 │ Recent: 10:46 dispatch #42 builder · 10:31 verdict …    │
 └─────────────────────────────────────────────────────────┘
 ```
 
-Server-rendered HTML with a little JavaScript; no build step. "Waiting on you"
-counts open notices from the store, and pending questions
-(`pending_elicitations_count`) across factory sessions, which covers worker
-asks and the clarifier.
+Server-rendered HTML with a little JavaScript; no build step. The header shows
+the factory's one status and its reason
+([operations.md](operations.md#why-did-it-stop)). "Waiting on you" counts open
+notices from the store, and pending questions (`pending_elicitations_count`)
+across factory sessions, which covers worker asks and the clarifier.
+Credentials show their expiry when known, and whose login a `u2m_shared`
+connection uses.
 
 ## Kill switch
 
@@ -53,6 +60,7 @@ asks and the clarifier.
 |---|---|
 | **Soft kill** | 1. Record `killed = soft` (from this moment the survey returns `go: false`, dispatches, claims and proposals fail, chain kicks stop). 2. Snapshot every factory automation's state. 3. Pause every factory automation. Running sessions finish their current step and can still transition, verdict and escalate, so state stays consistent. |
 | **Hard kill** | Soft kill, then interrupt every running factory session. An interrupt doesn't reach child sessions, and an interrupted child wakes its parent for a new turn, so the Brain walks each session's children and interrupts leaves first, then sweeps once more for anything still running. All MCP calls except `factory_get` fail. Items keep their states and claims; after resume, stall detection hands interrupted work to fresh sessions. |
+| **Drain** | Soft kill with reason `drain`, then wait until no factory session is running (sessions waiting on the owner don't count), record `resume_on_start`, and report "safe to restart". The Brain resumes a drained factory by itself when it sees Omnigent go away and come back, or when the Brain restarts. Used by `aif drain` and by `aif apply` on a version change ([operations.md](operations.md#restarts)). |
 | **Resume** | Clear `killed`, restore each automation to its snapshot state, kick the tick once. Escalation deadlines that passed while killed are applied by the first survey. |
 
 Details:
@@ -78,7 +86,11 @@ auth is on.
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /api/status` | | factory name, `killed` (`null`, `soft`, `hard`) with reason and time, automations, item counts per state, waiting-on-you counts, the last survey per mode |
+| `GET /api/status` | | factory name, `status` and `reason` ([operations.md](operations.md#why-did-it-stop)), `killed` (`null`, `soft`, `hard`) with reason and time, automations, item counts per state, waiting-on-you counts, spend today, the last survey per mode |
+| `GET /api/status/history` | `?since=` | status changes with their reasons |
+| `GET /api/credentials` | | each credential: kind, status, last check, error, expiry, owner |
+| `POST /api/credentials/{key}/check` | | runs the check now |
+| `POST /api/drain` | `{timeout}` | the new status; `draining` until sessions finish |
 | `GET /api/automations` | | key, Omnigent task id, schedule, state, last run, next run |
 | `PUT /api/automations/{key}/state` | `{state: active \| paused}` | the automation (or its snapshot while killed) |
 | `POST /api/automations/{key}/run` | | `202`; `409` while killed |
@@ -110,6 +122,11 @@ All of these were exercised against Omnigent 0.23 in the
 | `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
 | `GET /v1/hosts/{id}/worktrees?path=<clone>` | count worktrees for the host limits |
 | `GET /v1/agents` | map agent ids to roles |
+| `GET /v1/usage` | live spend for the budget (not yet exercised; Q6) |
+
+Outside Omnigent, the Brain calls GitHub as the factory's App, and Databricks
+as its service principal: credential checks, and an hourly query of the
+principal's rows in `system.serving.endpoint_usage` for the budget.
 
 The Brain can't post Inbox items itself: Omnigent accepts posts only from agent
 sessions with the `user_inbox` tool group. That is why the survey hands notices
@@ -124,6 +141,9 @@ thin REST client (`ai_factory.omnigent`) for everything.
 |---|---|---|
 | Inbox poll | about 60 s | reads `GET /v1/inbox/items` for the factory's topics; records when each notice was posted, which starts its deadline; applies pressed buttons (while killed it only records them, and the first survey after resume applies them) |
 | Chain kick retry | 2 min after a skipped kick | one retry ([protocol.md](protocol.md#automations)) |
+| Credential checks | 10 min, and before an automation that needs one | one cheap call per credential; a failure sets `degraded` and queues a credential notice; a pass closes it ([operations.md](operations.md#credential-health)) |
+| Spend reconcile | hourly | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
+| Drain watch | 30 s while draining | reports "safe to restart" once no factory session is running |
 
 Expired defaults and `/answer` comments are applied by the next survey, not by
 a loop.
@@ -134,13 +154,16 @@ The store holds operational state only. Work state stays in the tracker.
 
 | Table | Holds |
 |---|---|
-| `kill` | one row: mode, reason, source (page, control issue), time |
+| `kill` | one row: mode, reason, source (page, control issue, drain), time, `resume_on_start` |
+| `status_history` | time, status, reason |
+| `credentials` | key, kind, last check, status, error, expiry, owner, last successful login |
+| `spend` | day, live figure, recorded figure, warned, held |
 | `automation_snapshot` | key, task id, state at kill time |
 | `ledger` | every survey, dispatch, claim, unclaim, transition, verdict, escalation, notice, answer, applied default and kick, with item, role, session, claim, SHA, from and to |
 | `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the session it was dispatched to |
 | `claims` | claim id, item, lane, role, session, claimed, released |
 | `escalations` | id, item, question, options, default, deadline, previous state, route (`ask` or `notice`), asking session, status, answer, answered by |
-| `notices` | id, kind (`escalation`, `gate`, `triage`), item, escalation, topic, Inbox item id, posted, resolved, chosen option |
+| `notices` | id, kind (`escalation`, `gate`, `triage`, `credential`, `budget`), item, escalation, topic, Inbox item id, posted, resolved, chosen option |
 
 An action is valid for the survey that returned it; `factory_dispatch` refuses
 it with `stale_action` once the item has moved or its head changed.
@@ -157,7 +180,13 @@ from those comments, and open notices from the Inbox by topic.
 | `control` token | the page, `aif` | switches, kill, resume, reload |
 | `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory. Omnigent expands `${VAR}` when the agent is added, so the token sits in Omnigent's copy of each bundle; rotating it means `aif apply` re-adds the agents. |
 | Omnigent token | Brain → Omnigent | only when Omnigent login is on |
-| GitHub token | Brain → GitHub | the owner's `gh` token in v1; a factory GitHub App later (open question) |
+| GitHub App private key | Brain and agents → GitHub | the factory's App, installed on the factory repo and the monorepo only. `aif credential github` mints installation tokens (one hour) and caches them until five minutes before expiry; git gets them through a credential helper and `gh` through a shim ([operations.md](operations.md#identity-the-factory-acts-as-itself)) |
+| Service principal OAuth secret | Brain and agents → Databricks | the factory's principal: its model endpoints, its connections, the dev target. The Brain reads the secret's expiry and warns `identity.warn_before` ahead |
+
+The private key sits with the other tokens in
+`~/.config/ai-factory/<factory>/env`, and the OAuth secret in the factory
+user's `~/.databrickscfg` profile; both are readable only by the factory's Unix
+user. No person's GitHub or Databricks login is used once the factory runs.
 
 In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 
@@ -173,13 +202,18 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | The foreman doesn't post a notice | The question doesn't reach the owner. | The survey returns the notice again until the Brain sees it in the Inbox. |
 | A worker's ask is lost (its session restarted, or 24 h passed) | The answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. Spike S9 tests long waits. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |
+| A credential fails | What depends on it stops; the status is `degraded`. | The credential notice links to the fix; the next passing check clears it ([operations.md](operations.md#credential-health)). |
+| The service principal fails | No agent can run, so no notice can be posted. | The page and `aif status` show it; fix the secret (`aif apply --rotate databricks`). |
+| Host reboots | Everything stops at once. | The services restart; dispatches are reconciled, stalled builders resumed ([operations.md](operations.md#restarts)). |
 
 ## Deployment
 
 **v1, local.** `aif apply` installs a user service (launchd on macOS,
 `systemd --user` on Linux) that runs `aif brain serve` in the factory repo
 checkout on the Omnigent host, listening on `brain.listen`. Bundles reach it
-at `http://127.0.0.1:6790/mcp`.
+at `http://127.0.0.1:6790/mcp`. For a factory that runs 24/7, the host is an
+always-on machine, not a laptop ([operations.md](operations.md#where-to-run-it)).
+SQLite is enough there, because the store can be rebuilt from the tracker.
 
 **Later, a Databricks App.** `brain/deploy/` gets an `app.yaml` and a
 `databricks.yml`; the store moves to Lakebase Postgres (`brain.store` becomes a

@@ -42,13 +42,25 @@ omnigent:
   host: auto                      # connected host that runs agents; auto = the only one
   token_env: AIF_OMNIGENT_TOKEN   # only when Omnigent login is on
 
+identity:                         # the running factory acts as itself; only setup runs as you (operations.md)
+  github:
+    app: acme-factory             # GitHub App on both repos; `aif apply` creates it (one click by an org owner)
+  databricks:
+    service_principal: acme-factory   # inference and the dev target; created by `aif apply`
+    profile: acme-factory         # OAuth M2M CLI profile `aif apply` writes on the host
+  warn_before: 14d                # notice ahead of any credential's known expiry
+
 inference:
-  provider: databricks            # Databricks AI Gateway / model serving
-  profile: acme                   # Databricks CLI profile on the host
+  provider: databricks            # Databricks AI Gateway / model serving, as identity.databricks
   harness: claude-native          # default for every role (spike S1); or codex-native
   models:                         # aliases → AI Gateway model names (doctor checks they exist)
     strong: system.ai.claude-opus-4-8
     fast: system.ai.claude-sonnet-4-6
+
+connections:                      # sources as Unity Catalog external MCP services, called as identity.databricks
+  slack: {service: main.acme_factory.slack, auth: m2m}       # the connection holds a bot credential
+  jira:  {service: main.acme_factory.jira,  auth: u2m_shared, owner: alice, expires_after: 90d}
+  glean: {service: main.acme_factory.glean, auth: u2m_shared, owner: alice}
 
 roles:                            # catalog roles; omit one or set enabled: false to turn it off
   foreman:   {model: fast}
@@ -99,6 +111,12 @@ intake:
   roadmap:
     enabled: true
     docs: ["monorepo:docs/roadmap.md"]
+  goals:                          # standing goals; the product role turns them into work when the backlog runs low
+    - key: ops-health
+      goal: Improve the operational health of every project (failing jobs, flaky tests, noisy alerts)
+      per_project: true           # one workstream epic per monorepo project
+      max_open: 3                 # open items per workstream
+      triage: true                # items start proposed (keep or drop); false starts them in clarifying
   triage:                         # the owner keeps or drops agent-sourced items, one Inbox notice each
     max_open: 5                   # triage notices open at once; more proposals wait
     deadline: 3d
@@ -113,10 +131,10 @@ autonomy:                         # auto | veto | approve | human
 
 release:
   versioning: calver              # calver (2026.12.01.1) | semver (conventional commits)
-  environments:                   # Databricks Asset Bundle targets
-    - {name: dev,     stage: test,    bundle_target: dev,     profile: acme-dev}
-    - {name: staging, stage: staging, bundle_target: staging, profile: acme-staging}
-    - {name: prod,    stage: prod,    bundle_target: prod,    profile: acme-prod}
+  environments:                   # Databricks Asset Bundle targets, each deployed as its own principal
+    - {name: dev,     stage: test,    bundle_target: dev,     deploy_from: host}      # as identity.databricks
+    - {name: staging, stage: staging, bundle_target: staging, deploy_from: actions}   # GitHub environment, OIDC sign-in
+    - {name: prod,    stage: prod,    bundle_target: prod,    deploy_from: actions}   # no prod credential on the host (Q16)
 
 automations:                      # created PAUSED; switched in the Brain
   tick:    {role: foreman,   rrule: "FREQ=MINUTELY;INTERVAL=15"}
@@ -139,7 +157,11 @@ limits:
     resumes: 2
   stalls:    {grace: 20m, orphan_after: 6h}
   backlog:   {min_ready: 3}       # product grooms when fewer items are ready
-  budget:    {usd_per_day: 150, on_exceeded: hold}   # measurement: open question
+  budget:                         # spend by the factory's principals, all roles (operations.md#spend)
+    usd_per_day: 150
+    warn_at: 80%                  # one notice: raise today's budget or keep it
+    on_exceeded: hold
+    gateway_tokens_per_hour: 2000000   # AI Gateway limit on the principal; catches what the survey can't see
   host:      {max_worktrees: 20, min_free_disk_gb: 20}
 
 escalation:
@@ -172,14 +194,16 @@ brain:
 | `repos` | `adopt` requires an existing repo with a default branch; `stacks` apply only to `create`. |
 | `workspace` | `clone` must be outside every human checkout. Worker worktrees aren't configured: Omnigent creates them in `<clone>-worktrees/` ([protocol.md](protocol.md#claims-and-worktrees)). |
 | `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses. |
-| `inference` | Every role resolves to a harness and a model. A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
+| `identity` | What the running factory acts as ([operations.md](operations.md#identity-the-factory-acts-as-itself)). `aif apply` creates the App and the service principal when they don't exist, asking for an org owner or workspace admin when you aren't one. `databricks.profile` may name an existing profile instead; if it is a person's, `aif doctor` warns that the factory runs as that person. Staging and prod principals are named `<factory>-<environment>` unless an environment sets `service_principal`. |
+| `inference` | Every role resolves to a harness and a model, and every call runs as `identity.databricks`. A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
+| `connections` | Each key is a source MCP server: a Unity Catalog external MCP service (`<catalog>.<schema>.<service>`) that `aif apply` registers, with `auth` `m2m` (a machine credential held by the connection) or `u2m_shared` (one person's login, shared; `owner` names them). `expires_after` is the provider's refresh-token lifetime, if it has one. A scout source of kind `slack` uses `connections.slack` unless it names another with `connection`. |
 | `roles` | Catalog roles take `enabled`, `model`, `harness`, `max_concurrent` and `overlay` (a file appended to the catalog prompt). Custom roles also need `description`, `prompt` and `wiring`. |
 | `pipeline.checks` | `kind: review` checks run in `in-review`, `kind: test` checks in `testing`. `paths` limits a check to PRs touching those globs. With no test checks, items go from `in-review` to `ready-to-merge`. |
-| `intake` | Routing from each mode to a first state is fixed by the protocol ([protocol.md](protocol.md#intake-routing)). Triage is one Inbox notice per proposal; `triage.max_open` limits how many are open at once. |
+| `intake` | Routing from each mode to a first state is fixed by the protocol ([protocol.md](protocol.md#intake-routing)). Triage is one Inbox notice per proposal; `triage.max_open` limits how many are open at once. `goals` are standing objectives, not items: each becomes an `epic` (one per project with `per_project`) that the groom lane draws work from ([protocol.md](protocol.md#grooming)). |
 | `autonomy` | `merge`, `staging` and `prod` gate the release path. See [autonomy gates](protocol.md#autonomy-gates). Triage and clarification always go to the owner and are set under `intake`. |
-| `release.environments` | Exactly one `staging` and one `prod` environment; any number of `test` ones. Each names a bundle target present in every stack's `databricks.yml`. |
+| `release.environments` | Optional: without it, the release train only merges and tags. When set, exactly one `staging` and one `prod` environment; any number of `test` ones. Each names a bundle target present in every stack's `databricks.yml`. `deploy_from: host` deploys from the host with `profile` (default: `identity.databricks.profile`); `deploy_from: actions` runs the monorepo's deploy workflow in the GitHub environment of the same name, signing in with workload identity federation ([operations.md](operations.md#environments-and-data), Q16). |
 | `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone; `release` also gets `base_branch` for a fresh worktree per run. |
-| `limits` | Read by the survey on every call. |
+| `limits` | Read by the survey on every call. `budget` is measured as in [operations.md](operations.md#spend); `gateway_tokens_per_hour` is set on the AI Gateway by `aif apply`. |
 | `escalation` | Every escalation has two or three options, a default and a deadline; `approve` gates use `hold` as the default. `deadline` applies to worker asks and escalation notices; gates and triage have their own. |
 | `agents` | Everything here is rendered into every bundle. `permission: full` is the only value in v1 and becomes each harness's full-access mode. The renderer always adds `tool_groups.scheduled_tasks: false` (can't be overridden), writes tool names as the harness shows them (`mcp__omnigent__sys_*`, `mcp__omnigent__factory__*`), and starts every prompt with `WaitForMcpServers(["omnigent"])`. No bundle gets `spawn: true`: the Brain creates worker sessions, not the foreman. |
 | `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. |
@@ -200,8 +224,8 @@ brain:
 6. RRULEs parse and fire no more often than every 10 minutes.
 7. `veto` and `approve` gates have a deadline; `intake.triage.default` is
    `keep` or `drop`; `escalation.deadline` is at most 23 hours.
-8. `release.environments` has one `staging` and one `prod`; every check's
-   `environment` exists and has `stage: test`.
+8. `release.environments`, when set, has one `staging` and one `prod`; every
+   check's `environment` exists and has `stage: test`.
 9. `trust.owner` is in `trust.directing_humans`.
 10. The scout has at least one source when enabled; `roadmap.docs` is
     non-empty when enabled.
@@ -211,14 +235,20 @@ brain:
     repo is one of them.
 13. The rendered bundles load with Omnigent's spec loader, and every tool a
     role's prompt names is one its bundle registers.
+14. Every scout source except `databricks` and `github` resolves to a
+    connection; every `u2m_shared` connection has an `owner` in
+    `trust.directing_humans`.
+15. A `deploy_from: host` environment other than `stage: test` sets
+    `profile`.
+16. Goal keys are unique slugs; `budget.warn_at` is below 100%.
 
-`aif doctor` checks what can't be known statically: that the MCP servers
-behind scout sources are connected, endpoints and profiles exist, and the
-bundle targets exist.
+`aif doctor` checks what can't be known statically: that the identities and
+connections answer (and when their credentials expire), endpoints and profiles
+exist, and the bundle targets exist.
 
 ## Runtime and structural fields
 
 | Kind | Fields | `aif apply` does |
 |---|---|---|
-| Runtime | `limits`, `autonomy`, `escalation`, `intake` (except `conversation`), `roles.*.enabled` (a disabled role keeps its installed bundle), `roles.*.max_concurrent`, `pipeline.checks`, `trust` | reloads the Brain |
+| Runtime | `limits` (except `budget.gateway_tokens_per_hour`), `autonomy`, `escalation`, `intake` (except `conversation`), `roles.*.enabled` (a disabled role keeps its installed bundle), `roles.*.max_concurrent`, `pipeline.checks`, `trust` | reloads the Brain |
 | Structural | everything else | re-renders bundles and workflows, updates Omnigent and GitHub, then reloads the Brain |

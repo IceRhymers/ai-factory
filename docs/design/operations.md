@@ -1,0 +1,248 @@
+# Operations: running a factory 24/7
+
+A factory is meant to run when nobody is watching. Agents that run around the
+clock tend to stop for the same few reasons: a person's login expires, the
+machine restarts and nothing brings the factory back, spend runs into a limit
+set for one person, and when work stops nobody can tell why. This doc is how a
+factory built by `aif` avoids each of those. It follows
+[ADR 0001](../adr/0001-ai-factory-initializer.md) decisions 19 to 21.
+
+## Where to run it
+
+| Host | Good for | Notes |
+|---|---|---|
+| Your laptop | trying a factory, first light, developing `ai-factory` | It sleeps, and launchd user services stop when you log out. Run `aif drain` before you close the lid. |
+| A small always-on VM or server | running a factory 24/7 | Linux with `systemd --user` and lingering on (`loginctl enable-linger <user>`), so services run without a login. A few cores, and disk for `limits.host.max_worktrees` worktrees, cover the default limits. |
+| Databricks Apps (M5) | running without a machine to look after | The Brain on Lakebase, and a self-managed Omnigent on Databricks Apps ([brain.md](brain.md#deployment)). |
+
+Three processes make up a factory on its host. Each runs under the service
+manager, so it comes back after a crash or a reboot:
+
+| Process | Installed by |
+|---|---|
+| Omnigent server | you, or your platform team |
+| Omnigent host (the process that starts agent sessions) | you, or your platform team |
+| The Brain (`aif brain serve`) | `aif apply` |
+
+`aif doctor` warns when the Omnigent server or host isn't run by a service
+manager, and prints a unit file for it.
+
+Run the factory as its own Unix user ([Q14](open-questions.md)). Its agents
+then don't load your Claude Code plugins, its shells can't read your home
+directory, and only that user can read the factory's credentials.
+
+Workers share the host in v1, one worktree each. Omnigent can also run each
+worker in its own managed sandbox (Databricks Sandbox, a local microVM, a
+Kubernetes pod, and others); that is open question Q15 and spike S12.
+
+## Identity: the factory acts as itself
+
+Setting a factory up runs as you. `aif init` and `aif apply` use your GitHub
+login and your Databricks profile, because creating repos, an app and service
+principals needs a person with the rights to do it. The running factory never
+uses them: the Brain, every automation and every agent act as the factory's
+own identities.
+
+| System | Identity | What the host holds | Lifetime | Renewal |
+|---|---|---|---|---|
+| GitHub | a GitHub App (`identity.github.app`) installed on the factory repo and the monorepo | the App's private key | until revoked | none; `aif credential github` mints installation tokens, which last an hour |
+| Databricks: inference and the dev target | a service principal (`identity.databricks`) | an OAuth client secret in a CLI profile | up to two years; Databricks deletes a secret unused for 90 days | `aif apply --rotate databricks` before it expires; the SDK refreshes the hourly access tokens |
+| Databricks: staging and prod | one service principal per environment | nothing: GitHub Actions signs in with workload identity federation ([Environments and data](#environments-and-data)) | one workflow run | none |
+| Sources: Slack, Jira, Confluence, Glean, … | Unity Catalog connections behind external MCP services (`connections`) | nothing: the factory calls them with its Databricks token | set by the provider | `m2m`: the provider's machine credential, held by the connection; `u2m_shared`: the named person logs in again |
+| Omnigent | the Omnigent token, when login is on | the token | set by Omnigent | `aif apply` |
+
+What this buys:
+
+- Nothing stops because a person's login expired or a person left. Handing the
+  factory to someone else is a change to `trust.owner`, plus a fresh login for
+  any `u2m_shared` connection.
+- Authorship is clear. Commits, PRs and comments come from `<app>[bot]`, and
+  the owner can approve the factory's PRs (GitHub doesn't let you approve a PR
+  opened under your own login).
+- Spend belongs to the service principal, so it is measured and limited on its
+  own ([Spend](#spend)).
+- What the factory can reach is exactly what its identities can reach. Agents
+  run with full permissions (decision 8), so these grants are the real
+  boundary. The App gets only the two repos. The principal gets `CAN QUERY` on
+  the factory's model endpoints, `USE CONNECTION` on its connections, and the
+  dev catalog and schemas its bundles deploy to. It never gets staging or prod.
+
+How agents use them:
+
+- **git**: the clone's config names `aif credential git` as the credential
+  helper and the App's bot as the commit author. Worktrees share that config.
+- **`gh`**: a shim first on the factory user's `PATH` runs the real `gh` with
+  a fresh token in `GH_TOKEN`.
+- **Databricks**: the CLI profile in `identity.databricks.profile`. The
+  harness and the Databricks CLI refresh tokens themselves.
+- **Sources**: each source MCP server in a bundle is a stdio entry that runs
+  `aif mcp-bridge <connection>`. The bridge forwards to
+  `https://<workspace>/ai-gateway/mcp-services/<catalog>.<schema>.<service>`
+  with a fresh token for the principal. A bundle can't call the service
+  directly, because Omnigent sends static MCP headers and the token lasts an
+  hour ([spike S4](spike-results.md)).
+
+Spikes S10 and S11 check these paths before M2 and M4
+([open questions](open-questions.md#to-run)).
+
+Where a provider has no machine credential, a connection can share one
+person's login (`auth: u2m_shared`, with `owner` naming that person). It is the
+one place a person's login stays in the loop, so the Brain page shows whose it
+is, and the Brain checks it like every other credential.
+
+Some steps need an admin once. Creating the GitHub App needs an owner of the
+GitHub org (one click in the browser), and creating service principals and
+connections needs a Databricks workspace admin. When you aren't one,
+`aif apply` prints exactly what to ask them for, and waits.
+
+## Credential health
+
+Every 10 minutes, and before an automation that depends on one runs, the Brain
+checks each credential with the cheapest real call: an installation token from
+GitHub, a token and an endpoint lookup from Databricks, `tools/list` on each
+connection. A failure stops only what depends on that credential:
+
+| Credential fails | Stops | Keeps running |
+|---|---|---|
+| GitHub App | every lane, since work state is on GitHub | the Brain and its page |
+| Factory service principal | every agent, since there is no inference | the Brain and its page |
+| A connection | the scout's sources that use it | everything else |
+| A staging or prod sign-in (the deploy workflow fails to authenticate) | the release train | everything up to `integrated` |
+
+On a failure the Brain:
+
+1. sets the factory's status to `degraded`, naming the credential and the
+   error ([Why did it stop?](#why-did-it-stop));
+2. queues a credential notice with the link that fixes it (the connection's
+   page in the workspace, the App's settings) and two buttons: "Fixed, check
+   now" and "Turn off what depends on it". The default is to keep checking, and
+   the notice closes itself once a check passes.
+
+If the factory's service principal is what failed, no agent can run, so no one
+can post the notice. The Brain page and `aif status` still show it.
+
+Known expiries are flagged before they arrive. The Brain reads the service
+principal's secret expiry from Databricks, and a connection can declare
+`expires_after` (many providers expire refresh tokens after 90 days), counted
+from its last successful login. `identity.warn_before` ahead of either, the
+Brain queues a notice. `aif doctor` lists every credential with its status and
+expiry.
+
+## Spend
+
+Spend is the factory's principals' spend, across every role. It is measured,
+and limited, in three layers:
+
+| Layer | Source | Delay | Does |
+|---|---|---|---|
+| Live | Omnigent `/v1/usage` for the factory's sessions | none | the survey checks it on every call |
+| Record | the principal's rows in `system.serving.endpoint_usage`, priced per model | about an hour | the Brain reconciles hourly; the higher of the two figures counts |
+| Backstop | an AI Gateway rate limit for the principal on each model endpoint (`budget.gateway_tokens_per_hour`) | none | Databricks refuses requests over the limit, whatever sent them |
+
+At `budget.warn_at` the Brain queues one budget notice: "Raise today's budget
+by half" or "Keep it" (the default). At 100% the survey holds every
+dispatching lane until midnight in `factory.timezone`, and sessions in flight
+finish; the notice then offers raising it or holding (the default).
+
+`system.serving.endpoint_usage` is readable only by account admins by default.
+`aif apply` asks for `SELECT` on it for the factory's principal; without it
+the Brain uses the live layer alone and says so on its page.
+
+Set the gateway limit well above a normal hour (the catalog's default is a
+fifth of a day's budget in tokens), so it only catches runaways, such as an
+agent that loops outside the survey's caps.
+
+## Restarts
+
+**Unplanned** (a crash, a reboot, a power cut). The services come back by
+themselves. The Brain finishes or rolls back half-done dispatches from its
+ledger ([brain.md](brain.md#failure-modes)). Automations keep their state in
+Omnigent and fire at their next time; missed fires aren't replayed. A builder
+whose session died is a stall, and after `stalls.grace` the resume lane starts
+a fresh builder in the same worktree. Review and test claims whose sessions
+died are released and dispatched again. Builders push after every commit, so a
+resumed builder, even on another host, loses at most the step it was in.
+
+**Planned** (OS updates, an Omnigent upgrade, moving hosts):
+
+```
+aif drain      # soft kill with reason "drain"; waits until no factory session is running
+               # prints "safe to restart"
+<restart>      # the factory resumes by itself
+```
+
+A drained factory resumes once the Brain sees Omnigent go away and come back,
+or when the Brain itself restarts; `aif resume` resumes it by hand. A worker
+waiting on the owner doesn't hold up a drain. Spike S9 tests whether its
+question survives a restart; if it doesn't, the answer still reaches the item.
+
+**Upgrading `ai-factory`**: `aif upgrade` opens a PR on the factory repo. Once
+it is merged, `aif apply` drains the factory, restarts the Brain on the new
+version, and resumes.
+
+## Why did it stop?
+
+The Brain always has one status and one reason. They head its page, and
+`GET /api/status` and `aif status` return them. Every change is kept in the
+Brain's status history, so "why did nothing happen last night?" has an answer.
+
+| Status | Means | Example reason | What to do |
+|---|---|---|---|
+| `running` | lanes are dispatching | 2 building, 1 in review | nothing |
+| `idle` | nothing to do | no ready items; the scout found nothing new; every goal's workstreams are full | add work, a goal or a scout source |
+| `waiting` | the only work left needs the owner | 3 notices and 1 question open | answer in the Inbox |
+| `held` | a limit stopped new work | budget spent until 00:00; 21 worktrees, limit 20; 12 GB free, minimum 20 | raise the limit, or wait |
+| `degraded` | a credential or dependency failed, and what depends on it stopped | Slack connection: refresh token expired | follow the link in the reason |
+| `down` | Omnigent or GitHub can't be reached | Omnigent: connection refused | `aif doctor` |
+| `draining` | `aif drain` is waiting for sessions to finish | 2 sessions still running | wait |
+| `killed` | a soft or hard kill is on | soft, from the control issue, 02:14 | resume |
+
+When several are true, the first of these wins: `killed`, `draining`, `down`,
+`degraded`, `held`, `waiting`, `running`, `idle`. An item that is stuck (a
+spent attempt cap, an orphan) isn't a factory stop: it is an escalation on the
+item, counted under "waiting on you". An automation switched off on the page
+isn't one either, but the page lists switched-off automations next to the
+status, so an idle tick is easy to spot.
+
+When the reason isn't enough, `aif diagnose` writes one archive for a bug
+report: the `aif doctor` output, the status history and ledger for the last
+day (`--since` to change it), recent survey results, credential check results,
+Omnigent's `/v1/info`, recent automation runs, factory session states, and the
+Brain's log. Tokens and keys are removed; `--no-content` also drops item
+titles and question text.
+
+## Environments and data
+
+Agents run with full permissions on the host, so anything the host can reach,
+an agent can reach. That decides where each environment's credentials live:
+
+| Environment | Deployed by | Signs in as | Credential on the host |
+|---|---|---|---|
+| dev (`stage: test`) | the tester, from its worktree | the factory's principal | yes |
+| staging | the release agent, by running the monorepo's deploy workflow in the GitHub environment `staging` | the staging principal, through workload identity federation | none |
+| prod | the same, in the GitHub environment `prod` | the prod principal | none |
+
+With `deploy_from: actions`, the release agent runs the deploy workflow with
+the environment and the release candidate's tag, and watches the run. Each
+environment's federation policy names its subject, for example
+`repo:acme/acme-monorepo:environment:prod`, so only that workflow in that
+environment can sign in as the prod principal, and no Databricks secret for it
+is stored anywhere. A GitHub environment's protection rules, such as required
+reviewers, can enforce the prod gate a second time, outside the factory.
+This is open question Q16. `deploy_from: host` with a `profile` remains
+possible, and `aif doctor` warns when a prod profile is on the host.
+
+**The factory keeps links, not content.** Discovery findings, the Brain's store
+and the factory repo hold ids, states, links and the owner's questions, never
+text copied from your sources. The Brain can therefore run somewhere with less
+access than your product data, and losing its store loses no business data:
+it is rebuilt from the tracker.
+
+## Scaling
+
+v1 runs on one Omnigent host. `roles.*.max_concurrent`, `limits.dispatch` and
+`limits.host` size it; raise them as far as the host allows. Running workers
+elsewhere is open question Q15: on Omnigent's managed sandboxes, each worker
+gets its own short-lived machine with its own clone, which also isolates it
+from the host. Spike S12 tries one worker in a local microVM and one in
+Databricks Sandbox.

@@ -20,6 +20,12 @@ one product end to end on Omnigent and proved the core loop. It was hand-written
 for one repo, it needed many guardrails that misfired, and it had no way to go
 out and find work.
 
+Agents that run around the clock also stop in a few ordinary ways, whoever
+runs them: a person's login expires and everything that used it stops; the
+machine restarts and nothing brings the agents back; spend runs into a limit
+set for one person; and when work stops, nobody can tell why. A factory has to
+be designed for these from the start ([operations.md](../design/operations.md)).
+
 This repo turns that experience into a tool. You run it, and it helps you stand
 up a factory for your business, rooted in code.
 
@@ -35,7 +41,7 @@ up a factory for your business, rooted in code.
 | 6 | **The tracker holds the shared work state.** GitHub Issues with `factory:*` labels in v1, behind a tracker adapter; a Jira adapter comes later. Code and PRs are on GitHub. The Brain keeps only operational state (kill switch, automation snapshot, dispatch ledger). | Agents are stateless between runs; work state survives crashes and restarts and is visible from a phone. The ledger can be rebuilt from the signed comments on items. | Session memory; a database as the source of work state. |
 | 7 | **Agents change work state only through Factory MCP tools** served by the Brain: `factory_survey`, `factory_dispatch`, `factory_transition`, `factory_verdict`, `factory_escalate`, `factory_propose`, … The Brain derives the caller's role from its verified Omnigent session and refuses transitions the role may not make. | Prompts don't depend on the tracker, so Jira can replace GitHub; the rules live in one place; typed calls replace shell quoting. Role checks in code replace most of mercury's command-string policies. | `gh`/Jira commands in prompts (mercury); a local CLI wrapper. |
 | 8 | **Agents run with full permissions and no Omnigent policies by default**: `bypassPermissions` on claude-native, `full-access` on codex-native. The hard guarantees sit outside the agent: monorepo rulesets, caps in the survey, role checks in the Brain, the kill switch. Opt-in guardrail packs exist for factories that want them. | In mercury, ASK verdicts stalled unattended runs, root-agent policies blocked sub-agents, and loop guards misfire and ask the human about things that don't matter. | Policies as the main safety layer. |
-| 9 | **Intake is a first-class stage** with four modes: human-written issues, a conversational intake agent, a scout that mines MCP sources, and roadmap decomposition. PRDs live in the issue body. Agent-sourced items get a one-tap keep/drop triage before the clarifier. | A factory that waits for humans to file issues runs dry. Triage keeps cheap proposals from costing the owner deep clarification time. | Humans-only intake; PRDs in separate docs. |
+| 9 | **Intake is a first-class stage** with four modes: human-written issues, a conversational intake agent, a scout that mines MCP sources, and roadmap decomposition, which includes standing goals that keep a workstream per project supplied. PRDs live in the issue body. Agent-sourced items get a one-tap keep/drop triage before the clarifier. | A factory that waits for humans to file issues runs dry. Triage keeps cheap proposals from costing the owner deep clarification time. | Humans-only intake; PRDs in separate docs. |
 | 10 | **Autonomy is set per gate**: `auto`, `veto` (proceeds after a deadline unless the owner objects), `approve` (waits) or `human`. The initializer proposes the most agentic setting that is safe: automatic through merge and staging, `veto` for production. Clarification always involves the human. | Businesses differ most in how much testing and releasing they let agents do; the interview asks. | One global autonomy level. |
 | 11 | **Human contact is the Omnigent Inbox only** in v1. Every escalation carries two or three options, a default and a deadline (decisions 17 and 18). | The Inbox is the system of record. Escalations go through `factory_escalate`, so other channels (Slack, push) can be added later. | Slack bot or ntfy in v1. |
 | 12 | **The Brain is a minimal web server**: one switch and a run-now button per automation, a soft and a hard kill switch, the Factory MCP endpoint, and status. It runs locally in v1 and becomes a Databricks App later. | Omnigent has no global pause, and the owner needs one place to stop everything. | A full dashboard in v1. |
@@ -45,6 +51,9 @@ up a factory for your business, rooted in code.
 | 16 | **The Brain creates worker sessions.** The foreman calls `factory_dispatch(action_id)`. The Brain claims the item, creates the session over REST with a `git` block so Omnigent makes the worker's worktree, sends the first message, and binds the claim to the session. | Claude Code resets its shell to the session's workspace, so a worker must start in its own worktree. Claims are never pending. Nothing changes when the Brain becomes a Databricks App, since Omnigent makes the worktree on the host. ([spike results](../design/spike-results.md)) | The foreman creating `same_host` sessions (workers start in the foreman's workspace); `sys_session_create(placement="host")` (needs the `scripted_sessions` server feature, off by default). |
 | 17 | **Owner questions take two routes.** A worker that needs the answer asks with AskUserQuestion in its own session; an answer that arrives by comment or deadline is delivered to that session over REST. Gates, triage and the escalations the survey opens itself are Inbox notices with one button per option, posted by the foreman; the Brain polls for the pressed button. | An ask keeps the worker's context. A notice needs no session to wait for it and survives the session that posted it. No session waits hours only to relay a question. | A clarifier session in "ask" mode for every escalation (holds a session for up to the 24-hour limit); interrupting a waiting worker when the answer arrives another way. |
 | 18 | **Escalations have two or three options.** | Inbox items take at most three buttons and AskUserQuestion at most four, so three fits both. Anything else goes in a comment ending in `/answer <option>`. | Two to four options (the fourth would have no Inbox button). |
+| 19 | **The factory acts as itself; setup runs as you.** `aif init` and `aif apply` use your GitHub and Databricks logins. The running factory uses only its own identities: a GitHub App installed on its two repos, a Databricks service principal for inference and the dev target, one principal per staging and prod environment that signs in from GitHub Actions through federation, and Unity Catalog connections for sources ([operations.md](../design/operations.md#identity-the-factory-acts-as-itself)). | Nothing stops when a person's login expires or a person leaves. The bot's authorship lets the owner approve the factory's PRs. Access and spend belong to the factory, so they can be granted, measured and limited on their own. Agents run with full permissions (decision 8), so these grants are the real boundary. | The owner's `gh` login and Databricks profile (mercury); personal access tokens; staging or prod credentials on the host. |
+| 20 | **Spend is measured per principal and capped twice.** The survey uses Omnigent's live usage; the Brain reconciles the principal's rows in `system.serving.endpoint_usage` hourly, and the higher figure counts. An AI Gateway rate limit on the principal is the backstop ([operations.md](../design/operations.md#spend)). | The survey only sees sessions it knows about; the gateway limit holds whatever sent the requests. | A budget tied to one person; Omnigent's usage alone. |
+| 21 | **Unattended by default.** Every process runs under a service manager. `aif drain` makes a planned restart safe, and the factory resumes by itself. The Brain always has one status and one reason, with history. A failing credential stops only what depends on it ([operations.md](../design/operations.md#why-did-it-stop)). | A 24/7 factory is mostly unwatched. When it stops, the owner needs the reason in one line, not a search through logs. | Manual restarts with a bootstrap script; a single healthy/unhealthy flag. |
 
 ## What carries over from mercury-factory
 
@@ -79,6 +88,7 @@ up a factory for your business, rooted in code.
 | ntfy doorbell | Inbox only in v1 | Owner decision; channels can be added behind `factory_escalate` |
 | Tailscale-only dispatch app | The Brain: local first, Databricks App later | Databricks-first deployment path |
 | The foreman created worker sessions; workers made their own worktrees | The Brain creates each worker session in a worktree Omnigent makes | Workers start where they work; no pending claims |
+| The owner's `gh` login and personal Databricks auth | The factory's GitHub App and service principals | Nothing stops when a person's login expires; authorship, access and spend are the factory's |
 
 ## Omnigent constraints we design around
 
@@ -127,6 +137,31 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
 - **Managed Omnigent on Databricks** has no recurring schedules and no custom
   Python policies.
 
+## Platform constraints (Databricks and GitHub)
+
+From the public Databricks and GitHub documentation.
+
+- **A service principal's OAuth secret lasts at most 730 days, and Databricks
+  deletes one that goes unused for 90 days.** → The Brain reads the expiry and
+  warns `identity.warn_before` ahead; `aif apply --rotate databricks` replaces
+  it. A factory switched off for 90 days needs a new secret.
+- **GitHub App installation tokens last one hour.** → git gets them through a
+  credential helper and `gh` through a shim, each fetching a fresh one.
+- **A U2M connection holds a person's refresh token.** → `m2m` wherever the
+  provider has a machine credential. `u2m_shared` names its owner, and the
+  Brain checks it and shows whose login it is.
+- **`system.serving.endpoint_usage` is readable only by admins by default.** →
+  `aif apply` asks for `SELECT` for the factory's principal; without it, the
+  budget uses Omnigent's figure alone.
+- **AI Gateway rate limits count per minute or per hour, not per day.** → The
+  gateway limit catches runaways; the daily budget is the survey's.
+- **Databricks access tokens last an hour, and bundle MCP servers get static
+  headers** (above). → Sources go through `aif mcp-bridge`, a stdio server
+  that adds a fresh token to each call.
+- **Creating an org's GitHub App needs an org owner; creating service
+  principals and connections needs a workspace admin.** → `aif apply` prints
+  what to ask for, and waits.
+
 ## Consequences
 
 - The Brain is on the critical path. If it is down, `factory_survey` fails, the
@@ -134,9 +169,15 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   back. Work state is in the tracker, so restarting the Brain loses nothing that
   matters.
 - Without command policies, an agent can do anything its Unix user can.
-  Rulesets and the Brain's role checks bound what lands on `main`. The next layer
-  is scoping credentials: a GitHub App identity for the factory, then per-role
-  tokens.
+  Rulesets and the Brain's role checks bound what lands on `main`, and what an
+  agent can reach is what the factory's identities can reach (decision 19):
+  two repos, its model endpoints, its connections and the dev target. Per-role
+  tokens would narrow it further, later.
+- Setting a factory up needs an org owner and a workspace admin once: for the
+  App, the principals, the connections and the system table grant.
+- If the factory's service principal fails, no agent can run, so no Inbox
+  notice can be posted. The problem then shows only on the Brain page and in
+  `aif status`.
 - With Inbox-only notifications, nothing reaches the owner's phone in v1 unless
   they open Omnigent.
 - Notices reach the Inbox only through a tick, so a gate or a triage question
