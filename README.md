@@ -26,9 +26,10 @@ on [Omnigent](https://omnigent.ai):
 | [ADR 0001](docs/adr/0001-ai-factory-initializer.md) | The decisions, what carries over from mercury-factory and what changes, Omnigent constraints |
 | [Initializer](docs/design/initializer.md) | `aif` commands, the Architect agent, discovery, interview, plan/apply, repo layouts, milestones |
 | [Factory spec](docs/design/factory-spec.md) | An annotated `factory.yaml`: the contract between the Architect and the code |
-| [Protocol](docs/design/protocol.md) | The running factory: roles, automations, ticks, lifecycle labels, lanes, Factory MCP tools, escalation, autonomy gates |
-| [Brain](docs/design/brain.md) | Control plane v1: automation switches, kill switch, MCP endpoint, deployment |
-| [Open questions](docs/design/open-questions.md) | Undecided choices and the spikes to run before building |
+| [Protocol](docs/design/protocol.md) | The running factory: roles, automations, ticks, lifecycle labels, lanes, dispatch and worktrees, asking the owner, autonomy gates, Factory MCP tools |
+| [Brain](docs/design/brain.md) | Control plane v1: automation switches, kill switch, MCP endpoint, the Omnigent calls it makes, deployment |
+| [Spike results](docs/design/spike-results.md) | What S1–S7 found on Omnigent 0.23, with the exact calls, and the decisions they led to |
+| [Open questions](docs/design/open-questions.md) | Undecided choices and the spikes still to run |
 
 ## Diagrams
 

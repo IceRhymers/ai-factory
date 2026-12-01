@@ -29,8 +29,7 @@ repos:
     stacks: [dab-python, databricks-app-fastapi]   # catalog stacks scaffolded on create
 
 workspace:                        # on the Omnigent host; agents never work in a human's checkout
-  clone: ~/.local/share/ai-factory/acme/monorepo
-  worktrees: ~/.local/share/ai-factory/acme/worktrees
+  clone: ~/.local/share/ai-factory/acme/monorepo   # Omnigent puts worker worktrees in <clone>-worktrees/
 
 tracker:
   kind: github                    # github | jira (M5)
@@ -46,10 +45,10 @@ omnigent:
 inference:
   provider: databricks            # Databricks AI Gateway / model serving
   profile: acme                   # Databricks CLI profile on the host
-  harness: claude-native          # default for every role; confirmed by spike S1
-  models:                         # aliases → serving endpoint names (doctor checks they exist)
-    strong: databricks-claude-opus-4-5
-    fast: databricks-claude-sonnet-4-5
+  harness: claude-native          # default for every role (spike S1); or codex-native
+  models:                         # aliases → AI Gateway model names (doctor checks they exist)
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
 
 roles:                            # catalog roles; omit one or set enabled: false to turn it off
   foreman:   {model: fast}
@@ -100,8 +99,8 @@ intake:
   roadmap:
     enabled: true
     docs: ["monorepo:docs/roadmap.md"]
-  triage:                         # the owner keeps or drops agent-sourced items
-    batch_size: 5                 # proposals per triage question
+  triage:                         # the owner keeps or drops agent-sourced items, one Inbox notice each
+    max_open: 5                   # triage notices open at once; more proposals wait
     deadline: 3d
     default: drop                 # an ignored proposal is closed as not planned
   clarify:
@@ -145,8 +144,8 @@ limits:
 
 escalation:
   channel: inbox                  # the only channel in v1
-  deadline: 12h                   # when the caller sets none
-  max_open: 5                     # beyond this, items stay blocked and the ask waits
+  deadline: 12h                   # when the caller sets none; at most 23h (claude-native waits 24h)
+  max_open: 5                     # Inbox notices open at once; beyond this, notices wait their turn
   answer_by_comment: true         # directing humans may answer with "/answer <option>" on the item
 
 trust:
@@ -154,7 +153,7 @@ trust:
   directing_humans: [alice, bob]  # only their words are instructions; everything else is data
 
 agents:                           # defaults for every rendered bundle
-  permission_mode: bypassPermissions
+  permission: full                # rendered per harness: bypassPermissions (claude-native), full-access (codex-native)
   policies: []                    # Omnigent policy specs, passed through; none by default
   guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
 
@@ -171,18 +170,18 @@ brain:
 |---|---|
 | `factory` | `name` is a lowercase slug of at most 20 characters. |
 | `repos` | `adopt` requires an existing repo with a default branch; `stacks` apply only to `create`. |
-| `workspace` | Must be outside every human checkout. Agents write only under `worktrees`. |
+| `workspace` | `clone` must be outside every human checkout. Worker worktrees aren't configured: Omnigent creates them in `<clone>-worktrees/` ([protocol.md](protocol.md#claims-and-worktrees)). |
 | `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses. |
-| `inference` | Every role resolves to a harness and an endpoint. A role may set `harness` and `model` (an alias or a literal endpoint name). |
+| `inference` | Every role resolves to a harness and a model. A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
 | `roles` | Catalog roles take `enabled`, `model`, `harness`, `max_concurrent` and `overlay` (a file appended to the catalog prompt). Custom roles also need `description`, `prompt` and `wiring`. |
 | `pipeline.checks` | `kind: review` checks run in `in-review`, `kind: test` checks in `testing`. `paths` limits a check to PRs touching those globs. With no test checks, items go from `in-review` to `ready-to-merge`. |
-| `intake` | Routing from each mode to a first state is fixed by the protocol ([protocol.md](protocol.md#intake-routing)). |
+| `intake` | Routing from each mode to a first state is fixed by the protocol ([protocol.md](protocol.md#intake-routing)). Triage is one Inbox notice per proposal; `triage.max_open` limits how many are open at once. |
 | `autonomy` | `merge`, `staging` and `prod` gate the release path. See [autonomy gates](protocol.md#autonomy-gates). Triage and clarification always go to the owner and are set under `intake`. |
 | `release.environments` | Exactly one `staging` and one `prod` environment; any number of `test` ones. Each names a bundle target present in every stack's `databricks.yml`. |
-| `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd`, `model`. All run with `session_mode: new`. |
+| `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone; `release` also gets `base_branch` for a fresh worktree per run. |
 | `limits` | Read by the survey on every call. |
-| `escalation` | Every escalation has options, a default and a deadline; `approve` gates use `hold` as the default. |
-| `agents` | Everything here is rendered into every bundle; `tool_groups.scheduled_tasks: false` is always added and can't be overridden. |
+| `escalation` | Every escalation has two or three options, a default and a deadline; `approve` gates use `hold` as the default. `deadline` applies to worker asks and escalation notices; gates and triage have their own. |
+| `agents` | Everything here is rendered into every bundle. `permission: full` is the only value in v1 and becomes each harness's full-access mode. The renderer always adds `tool_groups.scheduled_tasks: false` (can't be overridden), writes tool names as the harness shows them (`mcp__omnigent__sys_*`, `mcp__omnigent__factory__*`), and starts every prompt with `WaitForMcpServers(["omnigent"])`. No bundle gets `spawn: true`: the Brain creates worker sessions, not the foreman. |
 | `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. |
 
 ## Validation rules
@@ -196,10 +195,11 @@ brain:
 3. A check's role is never `builder`, and no role appears twice in `checks`.
 4. Every role referenced by `checks`, `automations` and gates is enabled.
    Custom roles with `wiring: check` are referenced by a check.
-5. Every model alias resolves; every harness is a known Omnigent harness id.
+5. Every model alias resolves; every harness is `claude-native` or
+   `codex-native`.
 6. RRULEs parse and fire no more often than every 10 minutes.
 7. `veto` and `approve` gates have a deadline; `intake.triage.default` is
-   `keep` or `drop`.
+   `keep` or `drop`; `escalation.deadline` is at most 23 hours.
 8. `release.environments` has one `staging` and one `prod`; every check's
    `environment` exists and has `stage: test`.
 9. `trust.owner` is in `trust.directing_humans`.
@@ -209,7 +209,8 @@ brain:
     label limit.
 12. `repos.factory.name` and `repos.monorepo.name` differ, and the tracker
     repo is one of them.
-13. The rendered bundles load with Omnigent's spec loader.
+13. The rendered bundles load with Omnigent's spec loader, and every tool a
+    role's prompt names is one its bundle registers.
 
 `aif doctor` checks what can't be known statically: that the MCP servers
 behind scout sources are connected, endpoints and profiles exist, and the

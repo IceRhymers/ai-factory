@@ -1,0 +1,231 @@
+# Spike results: S1–S7
+
+Run on 2026-12-01 against a local Omnigent 0.23.0 server on macOS, with
+Claude Code 2.1.325 and Codex 0.172.0. Inference went through the Databricks
+AI Gateway. The spike bundles and the REST driver were throwaway and are not in
+this repo. The spikes themselves are defined in
+[open-questions.md](open-questions.md#spikes).
+
+## Summary
+
+| # | Result | What changes in the design |
+|---|---|---|
+| S1 | **Pass** for `claude-native` and `codex-native`. Usage in Databricks not checked. | `inference.harness: claude-native`; `codex-native` is the alternative. Permission modes are per harness. |
+| S2 | **Pass**. Automation runs and their children can ask, despite the "unattended" note. | Workers ask in their own session. The Brain answers the pending ask over REST when the answer comes by comment or deadline, instead of interrupting the session. |
+| S3 | **Pass**. Items persist without a session; button presses can be read back. | Gates, triage and foreman-raised escalations become Inbox items with buttons; the Brain polls for the pressed button. |
+| S4 | **Pass** for HTTP MCP with a header from the environment. No session id reaches the server. | Agents keep passing `session_id`, read from `sys_session_get_info`, not from the environment. |
+| S5 | **Pass with a caveat**: interrupt works but doesn't reach child sessions. | The hard kill interrupts every factory session itself, leaves first, then sweeps again. |
+| S6 | **Pass** for every dispatch path, but workers start in the foreman's workspace. | Superseded by S7c: the Brain creates worker sessions (`factory_dispatch`). |
+| S7 | **Pass**. A fresh worktree per run; never removed unless the archive asks for it. | Only the `release` automation uses `base_branch`. Worker sessions get server-made worktrees; archiving with `delete_worktree` cleans them up. |
+
+## S1: harness and inference
+
+Each harness got a one-agent bundle and one turn that edits a file and runs a
+command:
+
+```yaml
+executor:
+  type: omnigent
+  auth: {type: databricks, profile: ai}   # optional on this host
+  config:
+    harness: claude-native
+    permission_mode: bypassPermissions
+```
+
+| Harness | Result |
+|---|---|
+| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. The process runs with `--permission-mode bypassPermissions`. The session label `omnigent.claude_native.permission_mode` says `auto` either way; it is cosmetic. |
+| `codex-native` | Pass on Codex 0.172.0 with `permission_mode: full-access`, which launches `--sandbox danger-full-access --ask-for-approval never`. Model provider `omnigent_databricks`, model `system.ai.gpt-6-2-sol`. |
+| `codex` | Fail. Inference works, but writes are blocked: Codex's read-only sandbox and a crashing seatbelt helper ("Lost the os_env helper"). `os_env: {type: caller_process, sandbox: {type: none}}` didn't help. Codex 0.142.0-alpha was refused outright ("brokered authentication requires a stable Codex 0.146.0 or newer"). |
+| `claude-sdk` | Fail. The model replies but has no shell or file tools without extra `tools` config. |
+| `opencode-native` | Not run: the host's opencode is older than the harness requires. |
+
+Not checked: whether the usage shows up in Databricks. That moves to Q6.
+
+## S2: asking the owner from automation runs
+
+An automation's agent called AskUserQuestion even though the run's prompt
+carried `<omnigent-automation-context>` ("no one is watching this run"). It
+worked:
+
+- The ask became a **pending elicitation** on the session
+  (`pending_elicitations[]`, with a structured `ask_user_question` block). The
+  session waited.
+- The web UI's Inbox page lists it under "Awaiting response". It builds that
+  list from sessions with `pending_elicitations_count > 0`. It is not a
+  `/v1/inbox/items` record.
+- The owner answered in the UI, the session continued with the answer, and the
+  run ended `succeeded`.
+- From a child created with `sys_session_create`: the child's elicitation is
+  mirrored onto the parent's `pending_elicitations` under the same id.
+- **Answering over REST works**:
+  `POST /v1/sessions/{id}/elicitations/{eid}/resolve` with
+  `{"action": "accept", "content": {"<question text>": "<option label>"}}`
+  returned `202`, and Claude received the answer as if picked in the UI. The
+  server passes `content` through as AskUserQuestion's `answers` map.
+
+The claude-native permission hook waits at most **24 hours**
+(`_CLAUDE_NATIVE_PERMISSION_HOOK_TIMEOUT_S = 86400`). After that Claude falls
+back to its terminal prompt, which nobody sees. The longest wait tested was
+about 7 minutes (S9 tests longer ones).
+
+## S3: Inbox items
+
+A scheduled run called `mcp__omnigent__sys_user_inbox_post` with:
+
+```json
+{"kind": "followup", "title": "…", "body_md": "…",
+ "links": [{"type": "url", "ref": "https://github.com/…", "label": "repo"}],
+ "actions": [{"label": "Veto prod", "prompt": "…"}, {"label": "Ship now", "prompt": "…"}],
+ "topic": "aif-spike-s3"}
+```
+
+- The item showed in the Inbox and **stayed after its source session was
+  archived**.
+- Item fields: `id`, `status` (`unread`, `read`, `done`, `dismissed`),
+  `resolution`, `resolution_action`, `feedback_text`, `resolved_at`,
+  `dedupe_key`, `expires_at`, `topic`, `links`, `actions`,
+  `source_session_id`.
+- Clicking a button in the web UI sends
+  `PATCH /v1/inbox/items/{id} {"resolution": "action_taken", "resolution_action": <index>}`.
+  It then opens a new-session composer prefilled with the button's `prompt`;
+  nothing is sent unless the owner sends it. The PATCH sets `status: done`, so
+  **the Brain can poll `GET /v1/inbox/items` for the pressed button**.
+- Limits: at most **3 actions**, 10 links, a 200-character title and an
+  8000-character body. `topic` is required. `expires_at` is optional.
+- A post that repeats an open item's kind, first link and topic returns the
+  existing item (`duplicate: true`). A unique topic per notice avoids that.
+- **Only agent sessions can post**: the route requires an agent origin with the
+  `user_inbox` tool group (on by default). The Brain can't post on its own.
+
+## S4: Factory MCP over HTTP
+
+An echo server declared in the bundle at `tools/mcp/aifecho.yaml`:
+
+```yaml
+name: aifecho
+transport: http
+url: http://127.0.0.1:8799/mcp
+headers:
+  X-Aif-Static: spike-static
+  X-Aif-Env: ${AIF_SPIKE_ENV}
+```
+
+- The runner connected and the tool reached Claude as
+  `mcp__omnigent__aifecho__whoami`.
+- Only the static headers arrive. `${VAR}` is expanded **when the agent is
+  added** (`omnigent agent add`, from the caller's shell), so the token is
+  stored in Omnigent's copy of the bundle.
+- No session id arrives: no header and no `_meta`. The connection is shared
+  across sessions. (`X-Omnigent-Session-Id` is sent only to Omnigent's own
+  `/v1/mcp/{service}` proxy.)
+- The agent can find its own session id, but **not from the environment**.
+  `OMNIGENT_RUNNER_PRIMARY_SESSION_ID` is the session the runner was spawned
+  for, and a default child shares its parent's runner. In a child the variable
+  held the parent's id, while `sys_session_get_info` returned the child's own
+  id.
+
+## S5: interrupting a session
+
+- `POST /v1/sessions/{id}/events {"type": "interrupt", "data": {}}` stopped a
+  turn in the middle of a 10-minute shell command. The command's process was
+  gone within 15 seconds, and the session took its next message normally.
+- **It doesn't cascade.** A child running its own long command kept going
+  until it was interrupted itself.
+- An interrupted child wakes its parent with a "finished (cancelled)" notice,
+  which starts a new turn in the parent.
+- Claude Code itself refuses a foreground `sleep 600` ("Blocked: sleep 600
+  followed by …"). The test used `python3 -c "import time; time.sleep(N)"`.
+  Its Bash tool also caps a call at 10 minutes, so long test suites must run in
+  the background and be polled.
+
+## S6: how the foreman dispatches
+
+A scheduled foreman made five dispatch calls in one response and ended its
+turn:
+
+```json
+mcp__omnigent__sys_session_send   {"agent": "aif-spike-sub", "title": "S6 send A", "args": {"input": "…"}}
+mcp__omnigent__sys_session_create {"placement": "same_host", "agent_id": "fd4a…", "title": "…", "message": "…"}
+mcp__omnigent__sys_session_create {"agent_id": "fd4a…", "title": "…", "message": "…"}
+```
+
+- All five workers outlived the foreman's turn and finished. The run ended
+  `succeeded`. Every worker ran with its agent's `bypassPermissions`.
+- 0.23 has no `created_by_session_id`.
+- **Children** (`sys_session_send` and the default `sys_session_create`) have
+  `parent_session_id` and show in `/child_sessions`. Each completion wakes the
+  foreman for another turn. `sys_session_send`'s named mode only reaches the
+  sub-agents listed in `tools.agents` (here, a sub-agent directory inside the
+  foreman's bundle).
+- **`same_host`** sessions have no parent, carry `family.id` = the foreman's
+  session, don't wake it, and **start in the foreman's workspace**.
+- Tool gating: `sys_session_create` needs top-level `spawn: true`.
+  `sys_session_send` and `sys_session_close` need `tools.agents` or
+  `spawn: true`. A `permission_mode` argument of `bypassPermissions` is
+  refused; omit it to get the agent's own.
+
+Every path works, but the workspace matters (see the cwd finding below), so
+S7c replaced all three.
+
+## S7: worktrees
+
+**Automations with `base_branch`.** Each run got a fresh worktree at
+`<workspace>-worktrees/worktree-<id>`, on a new branch `worktree-<id>` cut from
+the base's HEAD. `GET /v1/hosts/{host}/worktrees?path=<repo>` lists them (the
+`path` parameter is required). They stay after the run. A plain archive leaves
+them. `PATCH /v1/sessions/{id} {"archived": true, "delete_worktree": true}`
+removes the directory after the Undo grace (under 20 seconds here) and keeps
+the branch.
+
+**S7c: sessions created over REST with a worktree.** `POST /v1/sessions`
+takes a `git` block, and the server creates the worktree on the host and
+starts the runner in it:
+
+| `git` | Result |
+|---|---|
+| `{"branch_name": "factory/s7c-main", "base_branch": "main"}` | New branch from `main` at `<workspace>-worktrees/factory-s7c-main`; the agent's `pwd` and branch matched |
+| `{"branch_name": "review/s7c-70201dd", "base_branch": "70201dd"}` | New branch at a commit SHA (the reviewer's case) |
+| `{"branch_name": "worktree-4ed7975c680b", "existing_branch": true}` | An existing branch whose worktree had been deleted, checked out again (the rework and resume case) |
+| `{"branch_name": "…", "existing_worktree": true}` with `workspace` = the worktree | Bind to a worktree that exists (from the schema; not run) |
+
+The same options in the foreman's `sys_session_create(placement="host", git=…)`
+need the `scripted_sessions` server feature (`OMNIGENT_FEATURES`), which is
+off by default. The REST route doesn't.
+
+## Other findings
+
+| Finding | Consequence |
+|---|---|
+| Under `claude-native`, Omnigent's tools are named `mcp__omnigent__sys_*`, and a bundle MCP server's tools are `mcp__omnigent__<server>__<tool>`. | The renderer writes harness-visible tool names into prompts. |
+| Claude Code loads MCP tools on demand (`ENABLE_TOOL_SEARCH=true`). On a session's first turn Omnigent's tools may not be loaded yet, and the model reports them missing. Models also misreport in the other direction: one listed `sys_session_create` before `spawn: true` had registered it. | Every catalog prompt starts with `WaitForMcpServers(["omnigent"])`, and `aif validate` checks each role's tools are actually registered by its bundle. |
+| **Claude Code resets the shell to the session's workspace** after any command that `cd`s outside it ("Shell cwd was reset to …"). Absolute-path writes still work. | A worker must start in its own worktree; this is why the Brain creates worker sessions. |
+| claude-native sessions load the host user's own Claude Code setup (plugins, hooks, `CLAUDE.md`). An `.omc/` directory from a user plugin appeared in every worktree, and the user's safety hook applied to agents too. | New open question Q14 (isolation). `aif doctor` warns. |
+| Scheduled tasks also accept `permission_mode`, `max_cost_usd`, `mcp_services`, `session_mode: continue` with `session_id`, `kind: reminder` (a one-time message into a session) and `source_session_id`. Tasks the owner creates over REST start `active` with no approval. `POST /run` works on a paused task. | `max_cost_usd` per automation is native. `aif apply` creates tasks and pauses them in the same step. |
+| `GET /v1/info` reports `session_orchestration: true`, `scripted_sessions: false` and `session_message_max_chars: 32000`. | `aif doctor` reads these. |
+
+## Decisions taken from the results
+
+Decided with the owner on 2026-12-01 (recorded in the ADR, decisions 16–18):
+
+1. **The Brain dispatches workers.** The foreman calls
+   `factory_dispatch(action_id)`. The Brain claims the item, creates the worker
+   session with `POST /v1/sessions` and a `git` block, sends the first message
+   and binds the claim to the new session. Workers start in their own
+   worktree, claims are never pending, and it keeps working when the Brain
+   moves to a Databricks App (Omnigent makes the worktree on the host).
+2. **Owner questions take two routes.** A worker that needs the answer to carry
+   on asks in its own session (S2). Everything else (gates, triage,
+   escalations from caps and orphans) is an Inbox item with one button per
+   option, posted by the foreman. The Brain polls for the pressed button. No
+   session waits for hours, and the clarifier's "ask" mode is gone.
+3. **Escalations have two or three options**, which fits both AskUserQuestion
+   (four at most) and Inbox buttons (three at most).
+
+## Still open
+
+- Q6: whether gateway usage can be measured per factory (S1 didn't check).
+- S8: scout deduplication (before M4).
+- S9 (new): an ask and an Inbox notice left open for 13 hours, across an
+  Omnigent restart (before M2).
+- Q14 (new): isolating agent sessions from the host user's Claude Code setup.

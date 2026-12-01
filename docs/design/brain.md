@@ -6,7 +6,8 @@ runs from the factory repo (`aif brain serve`). It has three jobs:
 1. **Switches**: turn each factory automation on or off, run one now, and stop
    the whole factory with a kill switch.
 2. **Factory MCP**: the tools agents use to read and change work state
-   ([protocol.md](protocol.md#factory-mcp-tools)), including the survey.
+   ([protocol.md](protocol.md#factory-mcp-tools)), including the survey and
+   worker dispatch.
 3. **Status**: what the factory is doing and what is waiting on the owner.
 
 Omnigent has no global pause ([ADR 0001](../adr/0001-ai-factory-initializer.md)),
@@ -36,21 +37,22 @@ so the kill switch has to live here.
 │  janitor           daily 03:00     03:00 ok    [on ] ▶  │
 │                                                         │
 │ Items: ready 4 · building 2 · in-review 1 · blocked 1   │
-│ Waiting on you: 2 escalations · 1 clarification         │
-│ Recent: 10:46 claim #42 builder · 10:31 verdict #57 …   │
+│ Waiting on you: 3 notices · 1 question                  │
+│ Recent: 10:46 dispatch #42 builder · 10:31 verdict …    │
 └─────────────────────────────────────────────────────────┘
 ```
 
 Server-rendered HTML with a little JavaScript; no build step. "Waiting on you"
-counts open escalations from the store and `pending_elicitations_count` across
-factory sessions.
+counts open notices from the store, and pending questions
+(`pending_elicitations_count`) across factory sessions, which covers worker
+asks and the clarifier.
 
 ## Kill switch
 
 | Action | Steps, in order |
 |---|---|
-| **Soft kill** | 1. Record `killed = soft` (from this moment the survey returns `go: false`, claims and proposals fail, chain kicks stop). 2. Snapshot every factory automation's state. 3. Pause every factory automation. Running sessions finish their current step and can still transition, verdict and escalate, so state stays consistent. |
-| **Hard kill** | Soft kill, then interrupt every running factory session (spike S5). All MCP calls except `factory_get` fail. Items keep their states and claims; after resume, stall detection hands interrupted work to fresh sessions. |
+| **Soft kill** | 1. Record `killed = soft` (from this moment the survey returns `go: false`, dispatches, claims and proposals fail, chain kicks stop). 2. Snapshot every factory automation's state. 3. Pause every factory automation. Running sessions finish their current step and can still transition, verdict and escalate, so state stays consistent. |
+| **Hard kill** | Soft kill, then interrupt every running factory session. An interrupt doesn't reach child sessions, and an interrupted child wakes its parent for a new turn, so the Brain walks each session's children and interrupts leaves first, then sweeps once more for anything still running. All MCP calls except `factory_get` fail. Items keep their states and claims; after resume, stall detection hands interrupted work to fresh sessions. |
 | **Resume** | Clear `killed`, restore each automation to its snapshot state, kick the tick once. Escalation deadlines that passed while killed are applied by the first survey. |
 
 Details:
@@ -88,20 +90,43 @@ auth is on.
 
 ## Omnigent endpoints the Brain uses
 
+All of these were exercised against Omnigent 0.23 in the
+[spikes](spike-results.md).
+
 | Endpoint | For |
 |---|---|
-| `GET /v1/info` | health; checks automations and Inbox are enabled |
+| `GET /v1/info` | health; checks `automations_enabled`, `inbox_items_available` and `archive_worktree_cleanup` |
 | `GET /v1/scheduled-tasks` | find factory automations by name `<factory>:<key>` |
 | `PATCH /v1/scheduled-tasks/{id}` `{state}` | switches, kill, resume |
 | `POST /v1/scheduled-tasks/{id}/run` | run now, chain kicks |
 | `GET /v1/scheduled-tasks/{id}/runs` | last run and its outcome |
-| `GET /v1/sessions`, `GET /v1/sessions/{id}` | verify MCP callers; find stalls; `pending_elicitations_count` |
+| `POST /v1/sessions` `{agent_id, title, host_id, workspace, git}` | create a worker session in its own worktree (`factory_dispatch`) |
+| `POST /v1/sessions/{id}/events` `{"type": "message", …}` | a worker's first message |
+| `POST /v1/sessions/{id}/events` `{"type": "interrupt", "data": {}}` | hard kill |
+| `GET /v1/sessions`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
+| `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
+| `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
+| `GET /v1/inbox/items` | which notice buttons were pressed; notices are matched by `topic` |
+| `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
+| `GET /v1/hosts/{id}/worktrees?path=<clone>` | count worktrees for the host limits |
 | `GET /v1/agents` | map agent ids to roles |
-| session interrupt (route to confirm, S5) | hard kill; clearing an ask whose escalation was answered elsewhere |
-| `PATCH /v1/sessions/{id}` | archive idle sessions (janitor) |
+
+The Brain can't post Inbox items itself: Omnigent accepts posts only from agent
+sessions with the `user_inbox` tool group. That is why the survey hands notices
+to the foreman to post.
 
 The Omnigent Python SDK has no scheduled-task methods, so the Brain uses a
 thin REST client (`ai_factory.omnigent`) for everything.
+
+## Background loops
+
+| Loop | Every | Does |
+|---|---|---|
+| Inbox poll | about 60 s | reads `GET /v1/inbox/items` for the factory's topics; records when each notice was posted, which starts its deadline; applies pressed buttons (while killed it only records them, and the first survey after resume applies them) |
+| Chain kick retry | 2 min after a skipped kick | one retry ([protocol.md](protocol.md#automations)) |
+
+Expired defaults and `/answer` comments are applied by the next survey, not by
+a loop.
 
 ## Store
 
@@ -111,21 +136,26 @@ The store holds operational state only. Work state stays in the tracker.
 |---|---|
 | `kill` | one row: mode, reason, source (page, control issue), time |
 | `automation_snapshot` | key, task id, state at kill time |
-| `ledger` | every survey, claim, unclaim, transition, verdict, escalation, answer, applied default and kick, with item, role, session, claim, SHA, from and to |
-| `claims` | claim id, item, lane, role, session, claimed, bound, released |
-| `escalations` | id, item, question, options, default, deadline, previous state, status, answer, answered by |
+| `ledger` | every survey, dispatch, claim, unclaim, transition, verdict, escalation, notice, answer, applied default and kick, with item, role, session, claim, SHA, from and to |
+| `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the session it was dispatched to |
+| `claims` | claim id, item, lane, role, session, claimed, released |
+| `escalations` | id, item, question, options, default, deadline, previous state, route (`ask` or `notice`), asking session, status, answer, answered by |
+| `notices` | id, kind (`escalation`, `gate`, `triage`), item, escalation, topic, Inbox item id, posted, resolved, chosen option |
+
+An action is valid for the survey that returned it; `factory_dispatch` refuses
+it with `stale_action` once the item has moved or its head changed.
 
 Every ledger write that touches an item also posts a signed comment with a
 machine-readable trailer (`<!-- factory: {...} -->`). If the store is lost,
 `aif brain rebuild` reconstructs claims, attempt counts and open escalations
-from those comments.
+from those comments, and open notices from the Inbox by topic.
 
 ## Credentials
 
 | Credential | Used by | Scope |
 |---|---|---|
 | `control` token | the page, `aif` | switches, kill, resume, reload |
-| `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory |
+| `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory. Omnigent expands `${VAR}` when the agent is added, so the token sits in Omnigent's copy of each bundle; rotating it means `aif apply` re-adds the agents. |
 | Omnigent token | Brain → Omnigent | only when Omnigent login is on |
 | GitHub token | Brain → GitHub | the owner's `gh` token in v1; a factory GitHub App later (open question) |
 
@@ -139,7 +169,9 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | Omnigent down | No ticks; switches fail and say so. | Nothing to do; Omnigent doesn't replay missed runs, and the survey is safe to re-run. |
 | GitHub down or rate-limited | Surveys return `go: false` with the reason. | Next tick. |
 | Store lost | Claims, attempt counts and escalations gone. | `aif brain rebuild` from signed comments. |
-| Brain restarts mid-claim | Claim written but label not swapped, or the reverse. | Claims are written ledger-first; the survey repairs half-done claims on start. |
+| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first. On start the Brain finishes or rolls back each half-done one, finding its session by title. |
+| The foreman doesn't post a notice | The question doesn't reach the owner. | The survey returns the notice again until the Brain sees it in the Inbox. |
+| A worker's ask is lost (its session restarted, or 24 h passed) | The answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. Spike S9 tests long waits. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |
 
 ## Deployment
@@ -154,6 +186,7 @@ at `http://127.0.0.1:6790/mcp`.
 Postgres URL); the page uses the App's OAuth and checks the user's email
 against `trust.directing_humans`; agents reach `/mcp` at the App URL with a
 service principal token. Omnigent moves with it to a self-managed deployment
-on Databricks Apps, which keeps automations. Host checks (disk, worktrees) move
-from the Brain to the janitor, which reports them, because the Brain is no
-longer on the host.
+on Databricks Apps, which keeps automations. Dispatch doesn't change, because
+Omnigent creates worktrees on the host and the Brain only calls its REST API;
+worktree counts also come from Omnigent. The disk check moves from the Brain to
+the janitor, which reports it, because the Brain is no longer on the host.

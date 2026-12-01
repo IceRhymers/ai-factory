@@ -11,7 +11,7 @@ does the parts that change state (validate, plan, apply).
 
 | Command | Kind | Does |
 |---|---|---|
-| `aif doctor` | code | Checks the host: Omnigent ≥ 0.23 reachable, `automations_enabled` and `inbox_items_available` in `/v1/info`, a connected host with the chosen harness, `gh` auth, Databricks profiles, serving endpoints, MCP connections. Prints fixes. |
+| `aif doctor` | code | Checks the host: Omnigent ≥ 0.23 reachable; `automations_enabled`, `inbox_items_available`, `session_orchestration` and `archive_worktree_cleanup` in `/v1/info`; a connected host with the chosen harness installed (Codex 0.146 or newer for `codex-native`); `gh` auth; Databricks profiles; the model names; MCP connections. Warns about user-level Claude Code plugins and hooks, which load into every claude-native session ([Q14](open-questions.md)). Prints fixes. |
 | `aif init <name>` | both | Runs every step below in order, in a new local directory `<name>-factory/` that becomes the factory repo. Resumable: each step writes a checkpoint under `.aif/`, so a re-run continues where it stopped. |
 | `aif discover` | agentic | Runs (or re-runs) the Architect's crawl only and writes the discovery report. |
 | `aif propose` | agentic | Runs the interview and proposal steps from an existing discovery report. |
@@ -65,7 +65,7 @@ inside `aif` was considered and rejected; see [open questions](open-questions.md
 | Prompt | The job (discover → interview → propose), the evidence rule (every proposed value cites a finding or an interview answer), the stop condition. |
 | Skills | `crawl-github`, `crawl-jira`, `crawl-docs`, `crawl-chat`, `crawl-databricks`, `interview`, `write-spec` (the FactorySpec reference and the catalog of roles, stacks and automations). |
 | MCP | The servers listed in `.aif/sources.yaml`. GitHub goes through `gh`; Databricks through the Databricks CLI and its managed MCP servers. |
-| Executor | The factory's default harness and its strongest model, `bypassPermissions`, no policies. |
+| Executor | The factory's default harness and its strongest model, full permissions, no policies. |
 
 Every value the Architect sets in `factory.yaml` carries a trailing comment
 naming its source, for example `max_concurrent: 2  # F-07, interview Q3`.
@@ -127,9 +127,9 @@ losing it costs one slower plan.
 | 4 | Rulesets | name `ai-factory` | `main`: PR required, required checks, no force-push; tags `v*`: immutable | replace | with `--prune` |
 | 5 | Repo settings | the repo | merge method, auto-delete branches | set | n/a |
 | 6 | Control issue | title, pinned | create if `brain.control_issue` | body | never |
-| 7 | Host workspace | `workspace.clone`, `workspace.worktrees` | clone the monorepo | fetch | never |
-| 8 | Omnigent agents | `<factory>-<role>` | `POST /v1/agents` with the rendered bundle | re-upload (Omnigent upserts by id) | with `--prune` |
-| 9 | Automations | name `<factory>:<key>` | `POST /v1/scheduled-tasks`, **paused** | PATCH everything except `state` | with `--prune` |
+| 7 | Host clone | `workspace.clone` | clone the monorepo (Omnigent creates worktrees next to it) | fetch | never |
+| 8 | Omnigent agents | `<factory>-<role>` | `POST /v1/agents` with the rendered bundle; `${VAR}` references, such as the `mcp` token, are expanded at this step | re-upload (Omnigent upserts by id) | with `--prune` |
+| 9 | Automations | name `<factory>:<key>` | `POST /v1/scheduled-tasks`, then **pause** in the same step (tasks created over REST start active) | PATCH everything except `state` | with `--prune` |
 | 10 | Brain | service name | config, tokens, launchd or `systemd --user` unit, start | reload (`POST /api/reload`) | `--prune` stops it |
 
 Secrets never enter git. Tokens live in `~/.config/ai-factory/<factory>/env`,
@@ -191,7 +191,7 @@ src/ai_factory/
   architect/    the Architect bundle and its skills
   render/       spec → PROTOCOL.md, bundles, workflows, pipeline.svg
   provision/    plan/apply providers: github, omnigent, host, brain
-  omnigent/     thin REST client: sessions, agents, scheduled tasks, hosts
+  omnigent/     thin REST client: sessions, agents, scheduled tasks, Inbox items, hosts
   runtime/
     tracker/    Tracker protocol; github adapter (jira later)
     lifecycle.py  states, edges, role permissions
@@ -209,6 +209,9 @@ Tests that matter most:
 - **Rendering**: every catalog role renders for a set of sample specs, and the
   bundles load with Omnigent's own spec loader.
 - **Plan**: golden diffs against fake GitHub and Omnigent servers.
+- **Dispatch and notices**: the REST calls `factory_dispatch` makes for each
+  lane, and how button presses and `/answer` comments are applied, against a
+  fake Omnigent server.
 - **End to end**: a sandbox GitHub org and a local Omnigent server run the
   canary issue.
 
@@ -218,7 +221,7 @@ Tests that matter most:
 |---|---|---|
 | M0 | FactorySpec, catalog (mercury roles made generic), rendering, `aif validate` | A hand-written spec renders bundles that Omnigent's loader accepts |
 | M1 | `aif doctor`, `plan`, `apply` for GitHub and Omnigent | `apply` creates everything; a second `apply` is a no-op |
-| M2 | Lifecycle, survey engine, GitHub adapter, Factory MCP, Brain v1, release as merge + tag | The canary goes `ready` → `released` on a sandbox; kill and resume work. Spikes S1–S7 done first |
+| M2 | Lifecycle, survey engine, GitHub adapter, Factory MCP with dispatch, Inbox notices, Brain v1, release as merge + tag | The canary goes `ready` → `released` on a sandbox; kill and resume work. Spikes S1–S7 are done ([results](spike-results.md)); S9 runs first |
 | M3 | The Architect: discover, interview, propose | `aif init` against a real org yields a spec the owner accepts with small edits |
 | M4 | Intake (scout, intake agent, triage, clarifier, roadmap) and Databricks environments (tester on dev, release train staging → prod) | Scout proposals with evidence reach `ready` through triage and clarification; a release candidate reaches prod through the veto gate. Spike S8 done first |
 | M5 | Jira adapter, Brain as a Databricks App on Lakebase, `aif evolve` | A factory runs with Jira as its tracker |

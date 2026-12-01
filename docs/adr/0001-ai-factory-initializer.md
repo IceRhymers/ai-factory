@@ -33,15 +33,18 @@ up a factory for your business, rooted in code.
 | 4 | **Agentic where judgment is needed, deterministic where state changes.** Discovery, interviewing, proposing, sourcing work, clarifying and the work itself are agents. Validation, plan/apply, the per-tick survey, state transitions, caps and the kill switch are code. | Judgment is what models are good at; state changes must be repeatable, testable and safe to re-run. | Letting the Architect create resources directly; letting the Foreman query and judge GitHub on every tick. |
 | 5 | **`factory.yaml` (the FactorySpec) is the contract.** The Architect writes it, code validates, renders and applies it, and a human can edit it by hand. | A reviewable artifact between proposal and action; the same spec rebuilds the factory. | Imperative setup scripts. |
 | 6 | **The tracker holds the shared work state.** GitHub Issues with `factory:*` labels in v1, behind a tracker adapter; a Jira adapter comes later. Code and PRs are on GitHub. The Brain keeps only operational state (kill switch, automation snapshot, dispatch ledger). | Agents are stateless between runs; work state survives crashes and restarts and is visible from a phone. The ledger can be rebuilt from the signed comments on items. | Session memory; a database as the source of work state. |
-| 7 | **Agents change work state only through Factory MCP tools** served by the Brain: `factory_survey`, `factory_claim`, `factory_transition`, `factory_verdict`, `factory_escalate`, `factory_propose`, … The Brain derives the caller's role from its verified Omnigent session and refuses transitions the role may not make. | Prompts don't depend on the tracker, so Jira can replace GitHub; the rules live in one place; typed calls replace shell quoting. Role checks in code replace most of mercury's command-string policies. | `gh`/Jira commands in prompts (mercury); a local CLI wrapper. |
-| 8 | **Agents run with `bypassPermissions` and no Omnigent policies by default.** The hard guarantees sit outside the agent: monorepo rulesets, caps in the survey, role checks in the Brain, the kill switch. Opt-in guardrail packs exist for factories that want them. | In mercury, ASK verdicts stalled unattended runs, root-agent policies blocked sub-agents, and loop guards misfire and ask the human about things that don't matter. | Policies as the main safety layer. |
+| 7 | **Agents change work state only through Factory MCP tools** served by the Brain: `factory_survey`, `factory_dispatch`, `factory_transition`, `factory_verdict`, `factory_escalate`, `factory_propose`, … The Brain derives the caller's role from its verified Omnigent session and refuses transitions the role may not make. | Prompts don't depend on the tracker, so Jira can replace GitHub; the rules live in one place; typed calls replace shell quoting. Role checks in code replace most of mercury's command-string policies. | `gh`/Jira commands in prompts (mercury); a local CLI wrapper. |
+| 8 | **Agents run with full permissions and no Omnigent policies by default**: `bypassPermissions` on claude-native, `full-access` on codex-native. The hard guarantees sit outside the agent: monorepo rulesets, caps in the survey, role checks in the Brain, the kill switch. Opt-in guardrail packs exist for factories that want them. | In mercury, ASK verdicts stalled unattended runs, root-agent policies blocked sub-agents, and loop guards misfire and ask the human about things that don't matter. | Policies as the main safety layer. |
 | 9 | **Intake is a first-class stage** with four modes: human-written issues, a conversational intake agent, a scout that mines MCP sources, and roadmap decomposition. PRDs live in the issue body. Agent-sourced items get a one-tap keep/drop triage before the clarifier. | A factory that waits for humans to file issues runs dry. Triage keeps cheap proposals from costing the owner deep clarification time. | Humans-only intake; PRDs in separate docs. |
 | 10 | **Autonomy is set per gate**: `auto`, `veto` (proceeds after a deadline unless the owner objects), `approve` (waits) or `human`. The initializer proposes the most agentic setting that is safe: automatic through merge and staging, `veto` for production. Clarification always involves the human. | Businesses differ most in how much testing and releasing they let agents do; the interview asks. | One global autonomy level. |
-| 11 | **Human contact is the Omnigent Inbox only** in v1. Every escalation carries options, a default and a deadline. | The Inbox is the system of record. Escalations go through `factory_escalate`, so other channels (Slack, push) can be added later. | Slack bot or ntfy in v1. |
+| 11 | **Human contact is the Omnigent Inbox only** in v1. Every escalation carries two or three options, a default and a deadline (decisions 17 and 18). | The Inbox is the system of record. Escalations go through `factory_escalate`, so other channels (Slack, push) can be added later. | Slack bot or ntfy in v1. |
 | 12 | **The Brain is a minimal web server**: one switch and a run-now button per automation, a soft and a hard kill switch, the Factory MCP endpoint, and status. It runs locally in v1 and becomes a Databricks App later. | Omnigent has no global pause, and the owner needs one place to stop everything. | A full dashboard in v1. |
 | 13 | **Databricks first.** Inference comes from the Databricks AI Gateway / model serving. Monorepo stacks are Databricks Asset Bundles and Apps; the tester deploys to a dev target and the release agent promotes staging → prod. | The factories this serves build on Databricks; inference is governed and metered there. | Personal model subscriptions as the default. |
 | 14 | **v1 runs on a local Omnigent server (0.23 or later).** | Managed Omnigent on Databricks has no recurring schedules. Self-managed Omnigent on Databricks Apps does, and is the path for later. | Managed Omnigent on Databricks for v1. |
 | 15 | **Python**: uv, Typer, pydantic, Jinja, FastAPI. | Matches Omnigent (its spec loader validates our bundles), the Databricks SDK and Databricks Apps. | TypeScript. |
+| 16 | **The Brain creates worker sessions.** The foreman calls `factory_dispatch(action_id)`. The Brain claims the item, creates the session over REST with a `git` block so Omnigent makes the worker's worktree, sends the first message, and binds the claim to the session. | Claude Code resets its shell to the session's workspace, so a worker must start in its own worktree. Claims are never pending. Nothing changes when the Brain becomes a Databricks App, since Omnigent makes the worktree on the host. ([spike results](../design/spike-results.md)) | The foreman creating `same_host` sessions (workers start in the foreman's workspace); `sys_session_create(placement="host")` (needs the `scripted_sessions` server feature, off by default). |
+| 17 | **Owner questions take two routes.** A worker that needs the answer asks with AskUserQuestion in its own session; an answer that arrives by comment or deadline is delivered to that session over REST. Gates, triage and the escalations the survey opens itself are Inbox notices with one button per option, posted by the foreman; the Brain polls for the pressed button. | An ask keeps the worker's context. A notice needs no session to wait for it and survives the session that posted it. No session waits hours only to relay a question. | A clarifier session in "ask" mode for every escalation (holds a session for up to the 24-hour limit); interrupting a waiting worker when the answer arrives another way. |
+| 18 | **Escalations have two or three options.** | Inbox items take at most three buttons and AskUserQuestion at most four, so three fits both. Anything else goes in a comment ending in `/answer <option>`. | Two to four options (the fourth would have no Inbox button). |
 
 ## What carries over from mercury-factory
 
@@ -49,7 +52,8 @@ up a factory for your business, rooted in code.
 - The Foreman dispatches and never writes code. No agent reviews its own work.
 - A deterministic survey runs before the model does anything; idle ticks
   archive themselves.
-- An item is claimed before it is dispatched, so two ticks can't send the same work.
+- An item is claimed in the same step that dispatches it, so two ticks can't
+  send the same work.
 - Lanes finish work before starting new work. Attempt caps, cooldowns, stall
   detection with resume, and orphan detection keep work from looping or starving.
 - Every escalation has options, a default and a deadline; expired defaults are
@@ -74,12 +78,14 @@ up a factory for your business, rooted in code.
 | Claude subscription | Databricks AI Gateway | Enterprise governance and metering; avoids subscription terms for 24/7 use |
 | ntfy doorbell | Inbox only in v1 | Owner decision; channels can be added behind `factory_escalate` |
 | Tailscale-only dispatch app | The Brain: local first, Databricks App later | Databricks-first deployment path |
+| The foreman created worker sessions; workers made their own worktrees | The Brain creates each worker session in a worktree Omnigent makes | Workers start where they work; no pending claims |
 
 ## Omnigent constraints we design around
 
 Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
-`docs/databricks.md`, `feature-map/session-orchestration.md`, and mercury-factory's
-`docs/HANDOFF.md`.
+`docs/databricks.md`, `feature-map/session-orchestration.md`, mercury-factory's
+`docs/HANDOFF.md`, and our own spikes against Omnigent 0.23
+([spike-results.md](../design/spike-results.md)).
 
 - **Automations** use RRULE schedules with a 10-minute minimum on a connected
   host, and are managed only through REST or the web UI (no CLI or YAML).
@@ -90,10 +96,32 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
 - **No webhooks**: event triggers poll. → Ticks, plus chain kicks from the Brain.
 - **No global pause.** → The Brain's kill switch.
 - **Scheduled runs get an "unattended run" note** telling the agent not to ask
-  questions. → The clarifier and triage must be verified to still reach the
-  human (spike S2).
-- **No server endpoint lists pending Inbox items**; the web UI builds the list
-  from session rows. → The Brain can do the same when it needs to.
+  questions. Asks from them, and from their children, still reach the owner
+  and wait (spike S2). → Workers and the clarifier ask normally.
+- **claude-native waits at most 24 hours for an answer**, then falls back to a
+  terminal prompt nobody sees. → `escalation.deadline` is at most 23 hours;
+  gates and triage, which can wait longer, are notices (decision 17).
+- **Pending questions aren't Inbox items.** The Inbox page builds its "Awaiting
+  response" list from sessions with `pending_elicitations_count > 0`. → The
+  Brain counts them the same way, and answers them over REST.
+- **Only agent sessions can post Inbox items, with at most three buttons.** →
+  The foreman posts the survey's notices; escalations have two or three
+  options (decision 18).
+- **Claude Code resets its shell to the session's workspace** after any
+  command that `cd`s outside it. → Workers start in their own worktree
+  (decision 16).
+- **`sys_session_create` takes `git` options only with the `scripted_sessions`
+  server feature**, off by default; `POST /v1/sessions` takes them anyway. →
+  The Brain creates worker sessions over REST.
+- **An interrupt doesn't reach child sessions**, and an interrupted child
+  wakes its parent. → The hard kill walks session trees, leaves first, then
+  sweeps again.
+- **Bundle MCP servers get static headers only.** `${VAR}` is expanded when
+  the agent is added, and no session id is sent. → Agents pass their
+  `session_id` on every Factory MCP call; the `mcp` token is stored in
+  Omnigent's copy of each bundle.
+- **claude-native sessions load the host user's Claude Code setup**: plugins,
+  hooks and `CLAUDE.md`. → Open question Q14; `aif doctor` warns.
 - **No native Jira integration.** → A Jira tracker adapter in the Brain; a
   Jira MCP server for discovery and the scout.
 - **Managed Omnigent on Databricks** has no recurring schedules and no custom
@@ -111,6 +139,9 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   tokens.
 - With Inbox-only notifications, nothing reaches the owner's phone in v1 unless
   they open Omnigent.
+- Notices reach the Inbox only through a tick, so a gate or a triage question
+  can take up to one tick interval to appear, and none appear while the tick
+  is switched off.
 - Prompts and the catalog become product surface. They need tests (fixtures for
   the survey and transitions, bundle validation with Omnigent's loader) like any
   other code.
