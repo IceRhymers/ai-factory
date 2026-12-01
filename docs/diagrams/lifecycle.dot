@@ -1,0 +1,59 @@
+// Render: dot -Tsvg docs/diagrams/lifecycle.dot -o docs/diagrams/lifecycle.svg
+digraph lifecycle {
+  rankdir=LR;
+  graph [fontname="Helvetica", nodesep=0.35, ranksep=0.5, label="Default work-item lifecycle: label factory:<state>, exactly one state at a time. Orange = human touchpoint (autonomy is configurable per gate)", labelloc=t, fontsize=15];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#ffffff"];
+  edge  [fontname="Helvetica", fontsize=9];
+
+  subgraph cluster_intake {
+    label="INTAKE"; style="rounded,filled"; fillcolor="#fff7e6"; color="#e0a040";
+    human_in [label="human writes issue\n(template)", shape=note];
+    convo    [label="human chats with\nintake agent", shape=note];
+    scout    [label="scout mines MCP sources\n→ draft PRD + evidence", shape=note, fillcolor="#fff3d6"];
+    roadmap  [label="product decomposes\nthe roadmap", shape=note];
+  }
+
+  proposed   [label="proposed\n(awaiting triage)"];
+  triage     [label="triage\nkeep / drop", shape=diamond, fillcolor="#ffd9b3"];
+  dropped    [label="dropped\n(closed, not planned)", shape=plaintext];
+  clarifying [label="clarifying\nclarifier ↔ human\nuntil unambiguous", fillcolor="#ffd9b3"];
+  ready      [label="ready"];
+  building   [label="building\nbuilder, own worktree"];
+  inreview   [label="in-review\nreviewer ≠ builder"];
+  changes    [label="changes-requested"];
+  rft        [label="ready-for-test"];
+  testing    [label="testing\ntester: e2e, deploy to\ndev bundle target"];
+  rtm        [label="ready-to-merge\nall checks pass on head SHA"];
+  mergegate  [label="merge\ngate", shape=diamond, fillcolor="#ffd9b3"];
+  integrated [label="integrated\nmerged to main"];
+  staged     [label="staged\nin a release candidate\non staging"];
+  prodgate   [label="prod gate\n(default: veto 12h)", shape=diamond, fillcolor="#ffd9b3"];
+  released   [label="released\nin prod, tagged", shape=box, peripheries=2];
+  blocked    [label="blocked\nescalated: options +\ndefault + deadline", fillcolor="#ffe3e3"];
+
+  scout -> proposed;
+  proposed -> triage;
+  triage -> dropped    [label="drop"];
+  triage -> clarifying [label="keep"];
+  human_in -> clarifying [label="trusted author"];
+  convo -> ready       [label="PRD confirmed\nin the chat"];
+  roadmap -> ready     [label="inside an\napproved roadmap item"];
+  roadmap -> clarifying [style=dashed, label="otherwise"];
+  clarifying -> ready  [label="PRD written\n(or split into children)"];
+  ready -> building    [label="foreman claims"];
+  building -> inreview [label="PR open, CI green"];
+  inreview -> changes  [label="CHANGES @sha"];
+  changes -> building;
+  inreview -> rft      [label="APPROVED @sha"];
+  rft -> testing       [label="tester claims"];
+  testing -> rtm       [label="PASS @sha"];
+  testing -> changes   [label="FAIL @sha"];
+  rtm -> mergegate;
+  mergegate -> integrated [label="release agent merges\n(default: auto)"];
+  integrated -> staged [label="release train\n(default: auto)"];
+  staged -> prodgate;
+  prodgate -> released [label="proceed"];
+
+  { building inreview testing staged } -> blocked [style=dashed, color="#c03030"];
+  blocked -> ready [style=dashed, color="#c03030", label="answer or expired default\n→ previous state"];
+}

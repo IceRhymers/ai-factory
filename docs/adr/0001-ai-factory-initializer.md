@@ -1,0 +1,116 @@
+# ADR 0001: ai-factory, an initializer for AI factories
+
+- Status: proposed
+- Date: 2026-12-01
+
+## Context
+
+An **AI factory** is an automated software development system. Agents plan,
+create, test and release software on their own, and connect to the human when
+they need a decision. The human's job is to answer the agents' questions; the
+agents prompt the human, not the other way round. Development never stops.
+
+How a factory should be organised depends on the business running it: where
+work comes from, how code is reviewed, what "tested" means, and how much of
+releasing can be automated. One factory layout doesn't fit every business.
+
+A previous, hand-built factory,
+[mercurypg/mercury-factory](https://github.com/mercurypg/mercury-factory), ran
+one product end to end on Omnigent and proved the core loop. It was hand-written
+for one repo, it needed many guardrails that misfired, and it had no way to go
+out and find work.
+
+This repo turns that experience into a tool. You run it, and it helps you stand
+up a factory for your business, rooted in code.
+
+## Decisions
+
+| # | Decision | Why | Rejected |
+|---|---|---|---|
+| 1 | **Three repos.** `ai-factory` (this repo: the initializer, a catalog of roles and the runtime library); `<org>-factory` (generated per business, pins an `ai-factory` version); `<org>-monorepo` (all product code). | The code that runs the factory is never the code its agents write. Upgrades reach every factory through one package (`aif upgrade`). | A `factory/` directory in the product repo; vendoring the runtime into each factory. |
+| 2 | **One monorepo for everything the factory produces.** New by default; an existing repo can be adopted as the monorepo. | One place for cross-cutting changes, one CI, one ruleset, one `AGENTS.md`; agents see all the context. | Polyrepo. Importing existing repos at init (possible later). |
+| 3 | **Omnigent is the platform**: agents on any harness, automations for ticks, sessions, the Inbox. | A meta-harness: different agents for different workflows, scheduled runs, and a built-in place for agents to ask the human. | A custom daemon; GitHub Actions only; cron or systemd timers. |
+| 4 | **Agentic where judgment is needed, deterministic where state changes.** Discovery, interviewing, proposing, sourcing work, clarifying and the work itself are agents. Validation, plan/apply, the per-tick survey, state transitions, caps and the kill switch are code. | Judgment is what models are good at; state changes must be repeatable, testable and safe to re-run. | Letting the Architect create resources directly; letting the Foreman query and judge GitHub on every tick. |
+| 5 | **`factory.yaml` (the FactorySpec) is the contract.** The Architect writes it, code validates, renders and applies it, and a human can edit it by hand. | A reviewable artifact between proposal and action; the same spec rebuilds the factory. | Imperative setup scripts. |
+| 6 | **The tracker holds the shared work state.** GitHub Issues with `factory:*` labels in v1, behind a tracker adapter; a Jira adapter comes later. Code and PRs are on GitHub. The Brain keeps only operational state (kill switch, automation snapshot, dispatch ledger). | Agents are stateless between runs; work state survives crashes and restarts and is visible from a phone. The ledger can be rebuilt from the signed comments on items. | Session memory; a database as the source of work state. |
+| 7 | **Agents change work state only through Factory MCP tools** served by the Brain: `factory_survey`, `factory_claim`, `factory_transition`, `factory_verdict`, `factory_escalate`, `factory_propose`, … The Brain derives the caller's role from its verified Omnigent session and refuses transitions the role may not make. | Prompts don't depend on the tracker, so Jira can replace GitHub; the rules live in one place; typed calls replace shell quoting. Role checks in code replace most of mercury's command-string policies. | `gh`/Jira commands in prompts (mercury); a local CLI wrapper. |
+| 8 | **Agents run with `bypassPermissions` and no Omnigent policies by default.** The hard guarantees sit outside the agent: monorepo rulesets, caps in the survey, role checks in the Brain, the kill switch. Opt-in guardrail packs exist for factories that want them. | In mercury, ASK verdicts stalled unattended runs, root-agent policies blocked sub-agents, and loop guards misfire and ask the human about things that don't matter. | Policies as the main safety layer. |
+| 9 | **Intake is a first-class stage** with four modes: human-written issues, a conversational intake agent, a scout that mines MCP sources, and roadmap decomposition. PRDs live in the issue body. Agent-sourced items get a one-tap keep/drop triage before the clarifier. | A factory that waits for humans to file issues runs dry. Triage keeps cheap proposals from costing the owner deep clarification time. | Humans-only intake; PRDs in separate docs. |
+| 10 | **Autonomy is set per gate**: `auto`, `veto` (proceeds after a deadline unless the owner objects), `approve` (waits) or `human`. The initializer proposes the most agentic setting that is safe: automatic through merge and staging, `veto` for production. Clarification always involves the human. | Businesses differ most in how much testing and releasing they let agents do; the interview asks. | One global autonomy level. |
+| 11 | **Human contact is the Omnigent Inbox only** in v1. Every escalation carries options, a default and a deadline. | The Inbox is the system of record. Escalations go through `factory_escalate`, so other channels (Slack, push) can be added later. | Slack bot or ntfy in v1. |
+| 12 | **The Brain is a minimal web server**: one switch and a run-now button per automation, a soft and a hard kill switch, the Factory MCP endpoint, and status. It runs locally in v1 and becomes a Databricks App later. | Omnigent has no global pause, and the owner needs one place to stop everything. | A full dashboard in v1. |
+| 13 | **Databricks first.** Inference comes from the Databricks AI Gateway / model serving. Monorepo stacks are Databricks Asset Bundles and Apps; the tester deploys to a dev target and the release agent promotes staging → prod. | The factories this serves build on Databricks; inference is governed and metered there. | Personal model subscriptions as the default. |
+| 14 | **v1 runs on a local Omnigent server (0.23 or later).** | Managed Omnigent on Databricks has no recurring schedules. Self-managed Omnigent on Databricks Apps does, and is the path for later. | Managed Omnigent on Databricks for v1. |
+| 15 | **Python**: uv, Typer, pydantic, Jinja, FastAPI. | Matches Omnigent (its spec loader validates our bundles), the Databricks SDK and Databricks Apps. | TypeScript. |
+
+## What carries over from mercury-factory
+
+- Agents are stateless; the tracker is the shared state.
+- The Foreman dispatches and never writes code. No agent reviews its own work.
+- A deterministic survey runs before the model does anything; idle ticks
+  archive themselves.
+- An item is claimed before it is dispatched, so two ticks can't send the same work.
+- Lanes finish work before starting new work. Attempt caps, cooldowns, stall
+  detection with resume, and orphan detection keep work from looping or starving.
+- Every escalation has options, a default and a deadline; expired defaults are
+  applied automatically.
+- The clarifier is its own automation and holds one discussion at a time.
+- `priority`, `paused` and `halt` modifiers.
+- Agents work in a factory-owned clone with one worktree per item, never in a
+  human's checkout.
+- Rulesets require a PR and green checks on `main`, and release tags are immutable.
+- A web control surface (mercury's dispatch plane becomes the Brain).
+
+## What changes
+
+| mercury-factory | ai-factory | Why |
+|---|---|---|
+| Written for one repo; about 3,900 lines of shell and jq | Generated from a spec; runtime in a tested Python package | Reusable across businesses; testable |
+| About ten CEL and function policies per agent tree | No policies by default | Misfires stalled the factory |
+| Agents ran `gh` and scripts, with the rules in prompt text | Factory MCP tools; the Brain enforces transitions | Tracker-agnostic; fewer prompt-following failures |
+| Dispatch log as comments on a control issue | A ledger in the Brain, plus a signed comment on each item | Queryable; the control issue was noisy |
+| A separate `factory-priority` automation | Priority items go first in every tick; the Brain can run a tick now and chain ticks | Fewer automations to manage |
+| The product role came last; nothing sourced work | Intake: scout, intake agent, roadmap decomposition, triage | The factory never runs dry |
+| Claude subscription | Databricks AI Gateway | Enterprise governance and metering; avoids subscription terms for 24/7 use |
+| ntfy doorbell | Inbox only in v1 | Owner decision; channels can be added behind `factory_escalate` |
+| Tailscale-only dispatch app | The Brain: local first, Databricks App later | Databricks-first deployment path |
+
+## Omnigent constraints we design around
+
+Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
+`docs/databricks.md`, `feature-map/session-orchestration.md`, and mercury-factory's
+`docs/HANDOFF.md`.
+
+- **Automations** use RRULE schedules with a 10-minute minimum on a connected
+  host, and are managed only through REST or the web UI (no CLI or YAML).
+  Missed fires aren't replayed, failed runs aren't retried, and overlapping runs
+  are skipped. → `aif apply` creates them over REST; the survey is safe to re-run.
+- **Agent-created automations always wait for approval.** → Only `aif` and the
+  Brain manage automations; agents get `tool_groups.scheduled_tasks: false`.
+- **No webhooks**: event triggers poll. → Ticks, plus chain kicks from the Brain.
+- **No global pause.** → The Brain's kill switch.
+- **Scheduled runs get an "unattended run" note** telling the agent not to ask
+  questions. → The clarifier and triage must be verified to still reach the
+  human (spike S2).
+- **No server endpoint lists pending Inbox items**; the web UI builds the list
+  from session rows. → The Brain can do the same when it needs to.
+- **No native Jira integration.** → A Jira tracker adapter in the Brain; a
+  Jira MCP server for discovery and the scout.
+- **Managed Omnigent on Databricks** has no recurring schedules and no custom
+  Python policies.
+
+## Consequences
+
+- The Brain is on the critical path. If it is down, `factory_survey` fails, the
+  tick dispatches nothing, and in-flight workers can't transition until it is
+  back. Work state is in the tracker, so restarting the Brain loses nothing that
+  matters.
+- Without command policies, an agent can do anything its Unix user can.
+  Rulesets and the Brain's role checks bound what lands on `main`. The next layer
+  is scoping credentials: a GitHub App identity for the factory, then per-role
+  tokens.
+- With Inbox-only notifications, nothing reaches the owner's phone in v1 unless
+  they open Omnigent.
+- Prompts and the catalog become product surface. They need tests (fixtures for
+  the survey and transitions, bundle validation with Omnigent's loader) like any
+  other code.

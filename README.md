@@ -1,0 +1,44 @@
+# ai-factory
+
+Initialize an **AI factory**: an automated software development system in which AI
+agents plan, build, test and release software, and prompt the human for decisions
+instead of waiting to be prompted. You aren't using agents; agents are using you to
+decide how best to complete the work.
+
+`ai-factory` interviews you, crawls the systems you already use (GitHub, Jira, Slack,
+Glean, Databricks, …), proposes a factory shaped to your business, and stands it up
+on [Omnigent](https://omnigent.ai):
+
+- an **`<org>-factory` repo**: the code and config that run the factory, pinned to a
+  version of this repo;
+- an **`<org>-monorepo`**: every piece of software the factory writes;
+- Omnigent **agents and automations**: foreman, builder, reviewer, tester, release,
+  scout, clarifier, and whatever custom roles your business needs;
+- the **Brain**: a small web server with a switch per automation and a kill switch
+  for the whole factory.
+
+> **Status: design.** There is no code yet. Start with [ADR 0001](docs/adr/0001-ai-factory-initializer.md).
+
+## Docs
+
+| Doc | Covers |
+|---|---|
+| [ADR 0001](docs/adr/0001-ai-factory-initializer.md) | The decisions, what carries over from mercury-factory and what changes, Omnigent constraints |
+| [Initializer](docs/design/initializer.md) | `aif` commands, the Architect agent, discovery, interview, plan/apply, repo layouts, milestones |
+| [Factory spec](docs/design/factory-spec.md) | An annotated `factory.yaml`: the contract between the Architect and the code |
+| [Protocol](docs/design/protocol.md) | The running factory: roles, automations, ticks, lifecycle labels, lanes, Factory MCP tools, escalation, autonomy gates |
+| [Brain](docs/design/brain.md) | Control plane v1: automation switches, kill switch, MCP endpoint, deployment |
+| [Open questions](docs/design/open-questions.md) | Undecided choices and the spikes to run before building |
+
+## Diagrams
+
+Graphviz sources and rendered SVGs live in [`docs/diagrams/`](docs/diagrams/):
+
+| Diagram | Shows |
+|---|---|
+| [architecture](docs/diagrams/architecture.svg) | What the initializer creates and how the pieces talk |
+| [init-flow](docs/diagrams/init-flow.svg) | `aif init`, from doctor to first light |
+| [lifecycle](docs/diagrams/lifecycle.svg) | Work-item states and human touchpoints |
+| [tick](docs/diagrams/tick.svg) | One factory tick |
+
+Re-render after editing a source: `dot -Tsvg docs/diagrams/<name>.dot -o docs/diagrams/<name>.svg`.

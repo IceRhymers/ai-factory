@@ -1,0 +1,27 @@
+// Render: dot -Tsvg docs/diagrams/init-flow.dot -o docs/diagrams/init-flow.svg
+digraph initflow {
+  rankdir=TB;
+  graph [fontname="Helvetica", nodesep=0.35, ranksep=0.45, label="aif init: agentic where judgment is needed, deterministic where state changes", labelloc=t, fontsize=16];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#ffffff"];
+  edge  [fontname="Helvetica", fontsize=9];
+
+  doctor    [label="1. doctor (code)\nOmnigent ≥ 0.23 · automations on · Inbox on\nhost + harnesses · gh auth · Databricks profile · MCP connections"];
+  connect   [label="2. connect (code + human)\nGitHub org/repos · Jira · Slack · Glean · Databricks"];
+  crawl     [label="3. discover (AGENTIC)\nrepos, CI, review comments, release history,\nJira workflows, PRD/doc templates, where requests arrive\n→ discovery report with cited evidence", fillcolor="#fff3d6"];
+  interview [label="4. interview (AGENTIC: the agent prompts the human)\nonly the gaps the crawl couldn't answer:\nintake sources · autonomy per gate · release · testing · limits", fillcolor="#fff3d6"];
+  propose   [label="5. propose (AGENTIC)\nfactory.yaml + ADR + pipeline diagram\nroles from the catalog + custom roles", fillcolor="#fff3d6"];
+  review    [label="owner approves\nor edits", shape=diamond, fillcolor="#ffd9b3"];
+  validate  [label="6. validate (code)\nschema · every state has an owner lane\nbundles parse with Omnigent's loader"];
+  plan      [label="7. plan (code)\ndiff: repos · labels · rulesets · templates · workflows\nagents · automations · Brain"];
+  apply     [label="8. apply (code, idempotent)\ncreate/adopt repos · render · install bundles\ncreate automations PAUSED · start Brain"];
+  firstlight[label="9. first light\nseed a canary issue and watch it go\nready → … → released, kill switch exercised"];
+  enable    [label="10. owner turns automations on\nin the Brain", fillcolor="#ffd9b3"];
+  evolve    [label="later: aif evolve\nre-discover, propose factory changes\nas PRs to the factory repo", style="rounded,dashed"];
+
+  doctor -> connect -> crawl -> interview -> propose -> review;
+  review -> interview [label="change"];
+  review -> validate  [label="ok"];
+  validate -> plan -> apply -> firstlight -> enable;
+  enable -> evolve  [style=dashed];
+  evolve -> propose [style=dashed];
+}

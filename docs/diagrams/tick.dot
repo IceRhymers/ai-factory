@@ -1,0 +1,27 @@
+// Render: dot -Tsvg docs/diagrams/tick.dot -o docs/diagrams/tick.svg
+digraph tick {
+  rankdir=TB;
+  graph [fontname="Helvetica", nodesep=0.3, ranksep=0.4, label="One factory tick: Omnigent automation → Foreman → Brain", labelloc=t, fontsize=15];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#ffffff"];
+  edge  [fontname="Helvetica", fontsize=9];
+
+  fire   [label="Omnigent automation fires\nrrule · session_mode=new · bypassPermissions", fillcolor="#f5eefc"];
+  kick   [label="Brain chain kick\n(a transition created work: run the tick now)", fillcolor="#ffe3e3"];
+  survey [label="factory_survey(mode=tick) → Brain\nDETERMINISTIC CODE:\nkill switch · halt · budget · enabled roles\nconcurrency · cooldowns · attempt caps · stalls\napplies expired escalation defaults\n→ {go, reason, work}", fillcolor="#eef4ff"];
+  idle   [label="go = false\none-line reply, session self-archives\n(cheap idle tick)"];
+  lanes  [label="lanes: priority items first, then finish before start\nmerge · test · review · conflict · rework\nresume · ci_fix · build · groom · daily"];
+  claim  [label="factory_claim(item, role)\nstate swap + role label + ledger + signed comment\n(no double dispatch, crash-safe)", fillcolor="#eef4ff"];
+  disp   [label="dispatch a worker session\n(role agent, own worktree)"];
+  esc    [label="exhausted / orphaned\nfactory_escalate → blocked + Inbox item", fillcolor="#ffe3e3"];
+  done   [label="retitle the tick session · end the turn\n(the next tick sees the new state)"];
+  worker [label="worker finishes\nfactory_transition / factory_verdict"];
+
+  fire -> survey;
+  kick -> fire [style=dashed, label="POST run"];
+  survey -> idle  [label="no work"];
+  survey -> lanes [label="go"];
+  lanes -> claim -> disp -> done;
+  lanes -> esc -> done;
+  disp -> worker [style=dotted];
+  worker -> kick [style=dashed];
+}
