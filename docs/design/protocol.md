@@ -105,8 +105,14 @@ named `<omnigent.project_prefix> · <phase>`.
 - **How sessions get there.** Each automation carries its project's
   `project_id`, so Omnigent files every run it fires. The Brain passes the
   worker role's `project_id` when it creates a worker
-  ([Claims and worktrees](#claims-and-worktrees)). Sessions an agent starts
-  inside itself stay in its project.
+  ([Claims and worktrees](#claims-and-worktrees)). A session an agent starts
+  itself would be neither filed nor labelled (spike S13), which is one more
+  reason no bundle gets `spawn: true`.
+- **Plan's config** is `{agent_id: <factory>-intake, host_id, workspace: <clone>,
+  use_worktree: false}`, the keys the web UI's project settings save. The web
+  UI's new-chat composer reads all four (S13b checks it in the browser). Over
+  REST, Omnigent applies only the agent and the workspace, so `aif` and the
+  Brain always pass `host_id` themselves.
 - **Custom roles** follow their wiring: a check role goes to Review, a daily
   role to Build.
 - **Projects are for display only.** Anyone can drag a session into another
@@ -114,15 +120,20 @@ named `<omnigent.project_prefix> · <phase>`.
   factory's sessions are those running one of its own agents
   (`<factory>-<role>`); the Brain also labels each worker it creates with
   `aif.factory`, `aif.role`, `aif.item` and `aif.claim`, and Omnigent labels
-  each automation run with the automation it came from.
+  each automation run `omnigent.scheduled_task_origin=<task id>`.
 - **Projects belong to one Omnigent user**, so with Omnigent login on, the
   factory's sessions belong to the owner's account, next to its projects and
   Inbox. Everything outside Omnigent still runs as the factory's own
   identities ([operations.md](operations.md#identity-the-factory-acts-as-itself)).
-- **Found by name**, like every other resource. A renamed or deleted project is
-  put back by the next `aif apply`; Omnigent leaves a deleted project's
-  sessions unfiled. The owner's other projects, and the order of the sidebar,
-  are left alone.
+- **Found by name**, like every other resource. A renamed project is renamed
+  back by the next `aif apply`. Deleting a project doesn't unfile anything:
+  its sessions and automations keep the deleted id, so its sessions show in no
+  project and later runs come out unfiled. `aif apply` therefore re-creates a
+  deleted project and moves its automations and open sessions into the new
+  one, and `--prune` deletes a project only after its sessions and automations.
+- **The sidebar order stays the owner's.** In Omnigent's default alphabetical
+  order a factory's projects list as Build, Operations, Plan, Review; `aif`
+  never changes the order or touches other projects.
 
 ## Lifecycle
 
@@ -266,8 +277,8 @@ host, with the clone as `workspace` and a `git` block, so Omnigent creates the
 worktree and starts the worker inside it. It also passes the role's
 `project_id` and the `aif.*` labels ([Omnigent projects](#omnigent-projects)),
 and always names `host_id` itself, since Omnigent doesn't take the host from a
-project. Worktrees live at `<clone>-worktrees/<branch>`, with `/` in the branch
-replaced by `-`.
+project and refuses a `git` block without one. Worktrees live at
+`<clone>-worktrees/<branch>`, with `/` in the branch replaced by `-`.
 
 | Lane | `git` block | The worker starts on |
 |---|---|---|

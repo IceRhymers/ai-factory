@@ -123,11 +123,11 @@ All of these were exercised against Omnigent 0.23 in the
 | `PATCH /v1/scheduled-tasks/{id}` `{state}` | switches, kill, resume |
 | `POST /v1/scheduled-tasks/{id}/run` | run now, chain kicks |
 | `GET /v1/scheduled-tasks/{id}/runs` | last run and its outcome |
-| `GET /v1/projects` | find the factory's four projects by name, for filing workers (not yet exercised; S13) |
+| `GET /v1/projects` | find the factory's four projects by name, for filing workers |
 | `POST /v1/sessions` `{agent_id, title, host_id, workspace, git, project_id, labels}` | create a worker session in its own worktree, filed in its phase's project (`factory_dispatch`) |
 | `POST /v1/sessions/{id}/events` `{"type": "message", …}` | a worker's first message |
 | `POST /v1/sessions/{id}/events` `{"type": "interrupt", "data": {}}` | hard kill |
-| `GET /v1/sessions`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
+| `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
 | `GET /v1/inbox/items` | which notice buttons were pressed; notices are matched by `topic` |
@@ -190,7 +190,7 @@ from those comments, and open notices from the Inbox by topic.
 | Credential | Used by | Scope |
 |---|---|---|
 | `control` token | the page, `aif` | switches, kill, resume, reload |
-| `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory. Omnigent expands `${VAR}` when the agent is added, so the token sits in Omnigent's copy of each bundle; rotating it means `aif apply` re-adds the agents. |
+| `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory. `aif apply` writes it into each bundle before the upload, so the token sits in Omnigent's copy of each bundle; rotating it means `aif apply` re-adds the agents. |
 | Omnigent token | Brain → Omnigent | only when Omnigent login is on. It is the owner's, because projects and the Inbox belong to one Omnigent user |
 | GitHub App private key | Brain and agents → GitHub | the factory's App, installed on the factory repo and the monorepo only. `aif credential github` mints installation tokens (one hour) and caches them until five minutes before expiry; git gets them through a credential helper and `gh` through a shim ([operations.md](operations.md#identity-the-factory-acts-as-itself)) |
 | Service principal OAuth secret | Brain and agents → Databricks | the factory's principal: its model endpoints, its connections, the dev target. The Brain reads the secret's expiry and warns `identity.warn_before` ahead |

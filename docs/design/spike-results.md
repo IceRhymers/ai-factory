@@ -1,9 +1,9 @@
-# Spike results: S1–S7
+# Spike results: S1–S7 and S13
 
-Run on 2026-12-01 against a local Omnigent 0.23.0 server on macOS, with
-Claude Code 2.1.325 and Codex 0.172.0. Inference went through the Databricks
-AI Gateway. The spike bundles and the REST driver were throwaway and are not in
-this repo. The spikes themselves are defined in
+S1–S7 ran on 2026-12-01 and S13 on 2026-12-02, against a local Omnigent 0.23.0
+server on macOS, with Claude Code 2.1.325 and Codex 0.172.0. Inference went
+through the Databricks AI Gateway. The spike bundles and the REST driver were
+throwaway and are not in this repo. The spikes themselves are defined in
 [open-questions.md](open-questions.md#spikes).
 
 ## Summary
@@ -17,6 +17,7 @@ this repo. The spikes themselves are defined in
 | S5 | **Pass with a caveat**: interrupt works but doesn't reach child sessions. | The hard kill interrupts every factory session itself, leaves first, then sweeps again. |
 | S6 | **Pass** for every dispatch path, but workers start in the foreman's workspace. | Superseded by S7c: the Brain creates worker sessions (`factory_dispatch`). |
 | S7 | **Pass**. A fresh worktree per run; never removed unless the archive asks for it. | Only the `release` automation uses `base_branch`. Worker sessions get server-made worktrees; archiving with `delete_worktree` cleans them up. |
+| S13 | **Pass with gaps**: workers and automation runs are filed and keep their labels. Children are neither filed nor labelled, and deleting a project doesn't unfile its sessions. The second host and the web UI click are left for S13b. | Plan's config uses the web UI's keys; the Brain always names the host and the project. `aif` deletes a project only after its sessions and automations, and re-points them when it re-creates one. |
 
 ## S1: harness and inference
 
@@ -193,6 +194,84 @@ The same options in the foreman's `sys_session_create(placement="host", git=…)
 need the `scripted_sessions` server feature (`OMNIGENT_FEATURES`), which is
 off by default. The REST route doesn't.
 
+## S13: Omnigent projects
+
+A throwaway factory `aif-s13` got its four projects, one agent and a scratch
+monorepo with an `origin`, on the same server and host as the owner's own
+projects.
+
+**Projects.** `POST /v1/projects {name, config}` creates one, and a name
+already taken returns `409 already_exists`. `GET /v1/projects` returns each
+project's `id`, `name` and `config`. Creating and deleting projects left the
+owner's sidebar order alone (`GET /v1/projects/order` stayed
+`sort_mode: alphabetical`). Sorted alphabetically, a factory's four projects
+list as Build, Operations, Plan, Review.
+
+**Project config.** The web UI's project settings save `agent_id`, `host_id`,
+`workspace`, `use_worktree`, `base_branch`, `model` and `effort`, and its
+new-chat composer reads them back. On `POST /v1/sessions` with a `project_id`,
+the server itself fills in only `agent_id`, `workspace` and `git` (and
+`sandbox_provider` and `repository`), and only when the body leaves them out:
+
+| Body | Result |
+|---|---|
+| `{project_id: <Plan>, host_id, title}` | Plan's agent, in Plan's workspace, on that host |
+| `{project_id: <Plan>, title}` | Plan's agent and workspace, but `host_id: null` |
+
+The new chat wasn't clicked in the browser. What the composer sends was read
+from the web UI's code (S13b clicks it).
+
+**Workers.** `POST /v1/sessions` with `agent_id`, `title`, `host_id`,
+`workspace`, `git: {branch_name: "factory/1-s13", base_branch: "origin/main"}`,
+`project_id` and four `aif.*` labels: filed in Build, all four labels kept,
+and the worktree at `<clone>-worktrees/factory-1-s13`. The same request without
+`host_id` fails with `400 git worktree creation requires host_id`.
+
+**Automation runs.** A task created with `project_id` (it starts `active`, and
+was then paused) and fired with `POST /run`: the run's session was filed in
+Operations and labelled `omnigent.scheduled_task_origin=<task id>`.
+
+**Children aren't filed.** A child the worker started with
+`sys_session_create` (default placement) had `parent_session_id` set, but no
+project, no host and none of the `aif.*` labels. `GET /v1/sessions` shows it
+only with `kind=any` or `kind=sub_agent`; `/child_sessions` lists it.
+
+**Moving and labelling.** `PATCH /v1/sessions/{id}`:
+
+| Body | Result |
+|---|---|
+| `{project_id: <Review>}` | moved; labels kept |
+| `{project_id: ""}` | unfiled; labels kept |
+| `{project_id: null}` | `400` |
+| `{project_id: <unknown id>}` | `404 Project not found` |
+| `{project_id: <Build>, labels: {…}}` on the child | filed and labelled |
+| `{labels: {"aif.claim": "c-0001"}}` | merged into the existing labels |
+
+Dragging a session in the sidebar sends the same `PATCH`, and also clears the
+legacy project label. Archiving from the web UI sends `project_id: ""` as well,
+so a session archived there leaves its project.
+
+**Listing.** `GET /v1/sessions?project=` takes a project's **name**. An id
+returns an empty list, not an error. `?project=` with an empty value lists
+unfiled sessions. `?agent_name=` works, and `kind=any` adds children. Labels
+can't be filtered on.
+
+**Deleting a project.** `DELETE /v1/projects/{id}` keeps the project's
+sessions, but **doesn't unfile them**: they and its automations keep the
+deleted `project_id`. Such a session shows neither under a project nor in the
+unfiled list until it gets a `PATCH {project_id: ""}`. The automation still
+ran, and its new run came out unfiled.
+
+**Cleanup.** `DELETE /v1/agents/{id}` returns `409 agent_in_use` while any
+session uses the agent, archived ones included; `?force=true` removes it. The
+`omnigent agent` CLI acts on the CLI's default server, which here was a remote
+one, not the local server. `POST /v1/agents` stores an uploaded tarball as is,
+so nothing in it is expanded. The two automation runs cost $0.16 and $0.90.
+
+**Not run (S13b).** A second host connected as another Unix user. Omnigent 0.23
+deletes only managed-sandbox hosts, and has no route to delete a connected one,
+so the test would leave a permanent offline host on the owner's server.
+
 ## Other findings
 
 | Finding | Consequence |
@@ -228,4 +307,6 @@ Decided with the owner on 2026-12-01 (recorded in the ADR, decisions 16–18):
 - S8: scout deduplication (before M4).
 - S9 (new): an ask and an Inbox notice left open for 13 hours, across an
   Omnigent restart (before M2).
+- S13b: a second host as another Unix user, and a new chat in Plan from the
+  web UI (before M1).
 - Q14 (new): isolating agent sessions from the host user's Claude Code setup.

@@ -128,18 +128,23 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
 - **An interrupt doesn't reach child sessions**, and an interrupted child
   wakes its parent. → The hard kill walks session trees, leaves first, then
   sweeps again.
-- **Bundle MCP servers get static headers only.** `${VAR}` is expanded when
-  the agent is added, and no session id is sent. → Agents pass their
-  `session_id` on every Factory MCP call; the `mcp` token is stored in
-  Omnigent's copy of each bundle.
+- **Bundle MCP servers get static headers only.** Only the `omnigent agent`
+  CLI expands `${VAR}`, when it adds an agent; a bundle uploaded over REST is
+  stored as is. No session id is sent. → Agents pass their `session_id` on
+  every Factory MCP call; `aif apply` writes the `mcp` token into each bundle
+  before the upload, so it is stored in Omnigent's copy.
 - **claude-native sessions load the host user's Claude Code setup**: plugins,
   hooks and `CLAUDE.md`. → Open question Q14; `aif doctor` warns.
 - **Projects are flat and private to their owner, and only group sessions.**
-  Anyone can drag a session into another project; deleting a project leaves
-  its sessions unfiled. A project's config gives new sessions their agent,
-  workspace and `git` defaults, but not their host. → Four projects per factory
-  (decision 22); the Brain finds its sessions by agent and labels, and always
-  names the host. With Omnigent login on, the factory's sessions belong to the
+  Anyone can drag a session into another project. Deleting a project leaves
+  its sessions and automations holding the deleted id, so the sessions show in
+  no project (spike S13). Over REST, a project's config gives new sessions
+  their agent, workspace and `git` defaults, but not their host; the web UI's
+  new-chat composer also applies the host. Sessions an agent starts itself are
+  neither filed nor labelled. → Four projects per factory (decision 22); the
+  Brain finds its sessions by agent and labels, and always names the host and
+  the project; `aif` deletes a project only after its sessions and
+  automations. With Omnigent login on, the factory's sessions belong to the
   owner's account, where its projects and Inbox are.
 - **A host's identity is kept per Unix user** (`~/.omnigent/config.yaml`). →
   Factories can each run their own `omnigent host`, as their own Unix user,
