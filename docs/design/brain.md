@@ -13,12 +13,18 @@ runs from the factory repo (`aif brain serve`). It has three jobs:
 Omnigent has no global pause ([ADR 0001](../adr/0001-ai-factory-initializer.md)),
 so the kill switch has to live here.
 
+Each factory has its own Brain, even when several share one Omnigent server.
+**Factory sessions**, throughout, are the sessions running one of the
+factory's own agents (`<factory>-<role>`). The Brain never acts on any other
+session: not the owner's other work, and not another factory's
+([operations.md](operations.md#several-factories-on-one-omnigent)).
+
 ## Scope
 
 | In v1 | Not in v1 |
 |---|---|
 | One page: kill switch, automation switches, status, recent activity | Issue board, priority queue editing, charts |
-| REST API for the page and for `aif` | Multi-factory view |
+| REST API for the page and for `aif` | One view across several factories; each Brain's page links to the others on the host |
 | Factory MCP endpoint | Notifications other than the Omnigent Inbox |
 | SQLite store | Lakebase (a URL change later) |
 | Local only, `127.0.0.1` | Databricks App hosting, real user auth |
@@ -43,6 +49,8 @@ so the kill switch has to live here.
 │ Credentials: github ok · databricks ok (2028-11-30)     │
 │   slack ok · jira expired (alice) · glean ok (alice)    │
 │ Recent: 10:46 dispatch #42 builder · 10:31 verdict …    │
+│ Projects: Plan · Build · Review · Operations            │
+│ Other factories here: demo (:6791) · running            │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -52,7 +60,10 @@ the factory's one status and its reason
 notices from the store, and pending questions (`pending_elicitations_count`)
 across factory sessions, which covers worker asks and the clarifier.
 Credentials show their expiry when known, and whose login a `u2m_shared`
-connection uses.
+connection uses. "Projects" links to the factory's four Omnigent projects
+([protocol.md](protocol.md#omnigent-projects)). "Other factories here" lists
+the other factories on the host, from `aif list`, each linking to its own
+Brain.
 
 ## Kill switch
 
@@ -112,7 +123,8 @@ All of these were exercised against Omnigent 0.23 in the
 | `PATCH /v1/scheduled-tasks/{id}` `{state}` | switches, kill, resume |
 | `POST /v1/scheduled-tasks/{id}/run` | run now, chain kicks |
 | `GET /v1/scheduled-tasks/{id}/runs` | last run and its outcome |
-| `POST /v1/sessions` `{agent_id, title, host_id, workspace, git}` | create a worker session in its own worktree (`factory_dispatch`) |
+| `GET /v1/projects` | find the factory's four projects by name, for filing workers (not yet exercised; S13) |
+| `POST /v1/sessions` `{agent_id, title, host_id, workspace, git, project_id, labels}` | create a worker session in its own worktree, filed in its phase's project (`factory_dispatch`) |
 | `POST /v1/sessions/{id}/events` `{"type": "message", …}` | a worker's first message |
 | `POST /v1/sessions/{id}/events` `{"type": "interrupt", "data": {}}` | hard kill |
 | `GET /v1/sessions`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
@@ -179,7 +191,7 @@ from those comments, and open notices from the Inbox by topic.
 |---|---|---|
 | `control` token | the page, `aif` | switches, kill, resume, reload |
 | `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory. Omnigent expands `${VAR}` when the agent is added, so the token sits in Omnigent's copy of each bundle; rotating it means `aif apply` re-adds the agents. |
-| Omnigent token | Brain → Omnigent | only when Omnigent login is on |
+| Omnigent token | Brain → Omnigent | only when Omnigent login is on. It is the owner's, because projects and the Inbox belong to one Omnigent user |
 | GitHub App private key | Brain and agents → GitHub | the factory's App, installed on the factory repo and the monorepo only. `aif credential github` mints installation tokens (one hour) and caches them until five minutes before expiry; git gets them through a credential helper and `gh` through a shim ([operations.md](operations.md#identity-the-factory-acts-as-itself)) |
 | Service principal OAuth secret | Brain and agents → Databricks | the factory's principal: its model endpoints, its connections, the dev target. The Brain reads the secret's expiry and warns `identity.warn_before` ahead |
 
@@ -198,7 +210,7 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | Omnigent down | No ticks; switches fail and say so. | Nothing to do; Omnigent doesn't replay missed runs, and the survey is safe to re-run. |
 | GitHub down or rate-limited | Surveys return `go: false` with the reason. | Next tick. |
 | Store lost | Claims, attempt counts and escalations gone. | `aif brain rebuild` from signed comments. |
-| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first. On start the Brain finishes or rolls back each half-done one, finding its session by title. |
+| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first. On start the Brain finishes or rolls back each half-done one, finding its session by its `aif.claim` label. |
 | The foreman doesn't post a notice | The question doesn't reach the owner. | The survey returns the notice again until the Brain sees it in the Inbox. |
 | A worker's ask is lost (its session restarted, or 24 h passed) | The answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. Spike S9 tests long waits. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |
@@ -211,8 +223,10 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 **v1, local.** `aif apply` installs a user service (launchd on macOS,
 `systemd --user` on Linux) that runs `aif brain serve` in the factory repo
 checkout on the Omnigent host, listening on `brain.listen`. Bundles reach it
-at `http://127.0.0.1:6790/mcp`. For a factory that runs 24/7, the host is an
-always-on machine, not a laptop ([operations.md](operations.md#where-to-run-it)).
+at `http://<brain.listen>/mcp`. Each factory on the host runs its own Brain as
+its own service, named after the factory; `aif init` gives each the next free
+port from 6790. For a factory that runs 24/7, the host is an always-on
+machine, not a laptop ([operations.md](operations.md#where-to-run-it)).
 SQLite is enough there, because the store can be rebuilt from the tracker.
 
 **Later, a Databricks App.** `brain/deploy/` gets an `app.yaml` and a

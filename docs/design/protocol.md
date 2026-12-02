@@ -29,6 +29,10 @@ written, `AGENTS.md` wins.
    foreman's fetch and the janitor's branch cleanup only touch refs).
 7. **Finish before you start.** Lanes that complete work run before lanes that
    begin it.
+8. **Stay inside your factory.** Omnigent is shared with the owner's other work,
+   and sometimes with another factory. Agents and the Brain act only on their
+   own factory's items, sessions, automations and Inbox items
+   ([operations.md](operations.md#several-factories-on-one-omnigent)).
 
 ## Roles
 
@@ -41,7 +45,7 @@ written, `AGENTS.md` wins.
 | ci_medic | ci_fix lane | Fixes failing required CI on a PR, or reports the failure isn't the PR's. | none |
 | release | merge lane; `release` automation | Merges ready PRs; cuts release candidates, deploys staging, then prod, through the deploy workflow where an environment says `deploy_from: actions`. | `ready-to-merge → integrated → staged → released` |
 | clarifier | `clarify` automation | Holds one clarification with the owner at a time and writes the PRD. | `clarifying → ready` |
-| intake | chat started by the owner | Turns a conversation into a confirmed PRD. | creates items |
+| intake | a chat the owner starts in the Plan project | Turns a conversation into a confirmed PRD. | creates items |
 | scout | `intake` automation | Mines the configured sources for work and drafts PRDs with evidence. | creates items |
 | product | groom lane | Breaks roadmap docs, epics and standing goals into PR-sized items. | creates items |
 | janitor | `janitor` automation | Housekeeping (below). | repairs only |
@@ -53,7 +57,8 @@ triage decisions and expired defaults (deterministic, no agent involved).
 ## Automations
 
 `aif apply` creates one Omnigent automation per key, paused, with
-`session_mode: new` and the harness's full-access permission mode. Each run
+`session_mode: new`, the harness's full-access permission mode and the
+`project_id` of its phase's project ([below](#omnigent-projects)). Each run
 calls `factory_survey` with its mode first and does nothing else if `go` is
 false.
 
@@ -82,6 +87,42 @@ The **Brain chain-kicks** the tick (`POST /v1/scheduled-tasks/{id}/run`) when a
 transition creates work for a tick lane, at most once a minute. Omnigent skips
 a run while the previous one is still going, so the Brain retries a kick once
 after two minutes. No kicks while killed.
+
+## Omnigent projects
+
+Each factory files its sessions into four Omnigent projects, one per phase, so
+planning, building and reviewing each have their own place in the sidebar and
+the factory's machinery stays out of all three. `aif apply` creates them,
+named `<omnigent.project_prefix> · <phase>`.
+
+| Project | Holds | New chat default |
+|---|---|---|
+| `Acme · Plan` | intake chats; `clarify` and `intake` runs; product workers (groom); the Architect | the intake agent, on the factory's host, in the clone |
+| `Acme · Build` | builders (build, rework, conflict, resume); ci_medic; daily roles | none |
+| `Acme · Review` | reviewers, testers and custom checks | none |
+| `Acme · Operations` | `tick`, `release` and `janitor` runs; release's merge workers | none |
+
+- **How sessions get there.** Each automation carries its project's
+  `project_id`, so Omnigent files every run it fires. The Brain passes the
+  worker role's `project_id` when it creates a worker
+  ([Claims and worktrees](#claims-and-worktrees)). Sessions an agent starts
+  inside itself stay in its project.
+- **Custom roles** follow their wiring: a check role goes to Review, a daily
+  role to Build.
+- **Projects are for display only.** Anyone can drag a session into another
+  project, so nothing in the factory depends on where a session is filed. The
+  factory's sessions are those running one of its own agents
+  (`<factory>-<role>`); the Brain also labels each worker it creates with
+  `aif.factory`, `aif.role`, `aif.item` and `aif.claim`, and Omnigent labels
+  each automation run with the automation it came from.
+- **Projects belong to one Omnigent user**, so with Omnigent login on, the
+  factory's sessions belong to the owner's account, next to its projects and
+  Inbox. Everything outside Omnigent still runs as the factory's own
+  identities ([operations.md](operations.md#identity-the-factory-acts-as-itself)).
+- **Found by name**, like every other resource. A renamed or deleted project is
+  put back by the next `aif apply`; Omnigent leaves a deleted project's
+  sessions unfiled. The owner's other projects, and the order of the sidebar,
+  are left alone.
 
 ## Lifecycle
 
@@ -222,8 +263,11 @@ the lane has nothing to do, and the factory's status says so.
 
 The Brain creates each worker session with `POST /v1/sessions` on the factory's
 host, with the clone as `workspace` and a `git` block, so Omnigent creates the
-worktree and starts the worker inside it. Worktrees live at
-`<clone>-worktrees/<branch>`, with `/` in the branch replaced by `-`.
+worktree and starts the worker inside it. It also passes the role's
+`project_id` and the `aif.*` labels ([Omnigent projects](#omnigent-projects)),
+and always names `host_id` itself, since Omnigent doesn't take the host from a
+project. Worktrees live at `<clone>-worktrees/<branch>`, with `/` in the branch
+replaced by `-`.
 
 | Lane | `git` block | The worker starts on |
 |---|---|---|
@@ -290,9 +334,10 @@ the Brain's credential and budget notices
 1. The Brain records the question. For an escalation the item moves to
    `blocked`, as above. The tick's survey returns the question in `notices[]`
    until the Brain sees it in the Inbox.
-2. The foreman posts each notice with `sys_user_inbox_post` as given: one
-   button per option, the default and deadline in the body, a link to the
-   item, `topic` `<factory>:<notice_id>` and `expires_at` at the deadline.
+2. The foreman posts each notice with `sys_user_inbox_post` as given: a title
+   that starts with the factory's display name, one button per option, the
+   default and deadline in the body, a link to the item, `topic`
+   `<factory>:<notice_id>` and `expires_at` at the deadline.
    Omnigent returns the existing item for a repeated post, so a retry is safe.
 3. The Brain polls the Inbox about once a minute. A pressed button applies its
    option, and any feedback text sent with it becomes the answer's note.
@@ -376,8 +421,9 @@ The Brain serves these at `/mcp`. Every call carries the caller's
 automation run gets it from `sys_session_get_info`. Never from the environment:
 `OMNIGENT_RUNNER_PRIMARY_SESSION_ID` can name a parent session. The Brain looks
 the session up in Omnigent, requires it to be running, and maps its agent to a
-role. This is a correctness check, not a security boundary: an agent with a
-shell can do anything its Unix user can.
+role; a session that doesn't run one of this factory's agents gets
+`not_your_role`. This is a correctness check, not a security boundary: an agent
+with a shell can do anything its Unix user can.
 
 Agents see these tools under the names their harness gives them. On
 claude-native the bundle's MCP server is `factory`, so `factory_survey` is

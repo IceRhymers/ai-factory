@@ -29,7 +29,9 @@ manager, and prints a unit file for it.
 
 Run the factory as its own Unix user ([Q14](open-questions.md)). Its agents
 then don't load your Claude Code plugins, its shells can't read your home
-directory, and only that user can read the factory's credentials.
+directory, and only that user can read the factory's credentials. Factories
+that share one host may share that user, or each have their own
+([Several factories on one Omnigent](#several-factories-on-one-omnigent)).
 
 Workers share the host in v1, one worktree each. Omnigent can also run each
 worker in its own managed sandbox (Databricks Sandbox, a local microVM, a
@@ -49,7 +51,7 @@ own identities.
 | Databricks: inference and the dev target | a service principal (`identity.databricks`) | an OAuth client secret in a CLI profile | up to two years; Databricks deletes a secret unused for 90 days | `aif apply --rotate databricks` before it expires; the SDK refreshes the hourly access tokens |
 | Databricks: staging and prod | one service principal per environment | nothing: GitHub Actions signs in with workload identity federation ([Environments and data](#environments-and-data)) | one workflow run | none |
 | Sources: Slack, Jira, Confluence, Glean, … | Unity Catalog connections behind external MCP services (`connections`) | nothing: the factory calls them with its Databricks token | set by the provider | `m2m`: the provider's machine credential, held by the connection; `u2m_shared`: the named person logs in again |
-| Omnigent | the Omnigent token, when login is on | the token | set by Omnigent | `aif apply` |
+| Omnigent | the owner's Omnigent account, when login is on. Projects and the Inbox belong to one Omnigent user, so the factory's sessions must be the owner's for them to appear there | the owner's Omnigent token | set by Omnigent | `aif apply` |
 
 What this buys:
 
@@ -72,7 +74,9 @@ How agents use them:
 - **git**: the clone's config names `aif credential git` as the credential
   helper and the App's bot as the commit author. Worktrees share that config.
 - **`gh`**: a shim first on the factory user's `PATH` runs the real `gh` with
-  a fresh token in `GH_TOKEN`.
+  a fresh token in `GH_TOKEN`. It finds the factory from the clone's git
+  config (`aif.factory`), so factories that share a Unix user each get their
+  own App's token.
 - **Databricks**: the CLI profile in `identity.databricks.profile`. The
   harness and the Databricks CLI refresh tokens themselves.
 - **Sources**: each source MCP server in a bundle is a stdio entry that runs
@@ -171,8 +175,10 @@ aif drain      # soft kill with reason "drain"; waits until no factory session i
 <restart>      # the factory resumes by itself
 ```
 
-A drained factory resumes once the Brain sees Omnigent go away and come back,
-or when the Brain itself restarts; `aif resume` resumes it by hand. A worker
+With several factories on the host, `aif drain --all` drains every one
+([below](#several-factories-on-one-omnigent)). A drained factory resumes once
+the Brain sees Omnigent go away and come back, or when the Brain itself
+restarts; `aif resume` resumes it by hand. A worker
 waiting on the owner doesn't hold up a drain. Spike S9 tests whether its
 question survives a restart; if it doesn't, the answer still reaches the item.
 
@@ -237,6 +243,54 @@ and the factory repo hold ids, states, links and the owner's questions, never
 text copied from your sources. The Brain can therefore run somewhere with less
 access than your product data, and losing its store loses no business data:
 it is rebuilt from the tracker.
+
+## Several factories on one Omnigent
+
+One Omnigent server can run more than one factory: usually one, sometimes two
+(two products, or a demo next to a real factory). Omnigent stays yours for
+other work too, so a factory only ever touches what it created.
+
+| | Shared | Each factory's own |
+|---|---|---|
+| Omnigent | the server, the host (by default), the owner's Inbox | agents `<factory>-<role>`, automations `<factory>:<key>`, four projects ([protocol.md](protocol.md#omnigent-projects)), session labels, Inbox topics `<factory>:<notice_id>` |
+| Brain | | the process, its port, store, kill switch and status |
+| GitHub | | the App, the factory repo, the monorepo |
+| Databricks | the workspace; a connection, if both name the same service | service principals, the budget, the gateway limit |
+| Host | CPU, disk, the free-disk minimum | the clone and its worktrees, the env file, `max_worktrees` |
+
+- **A factory touches only its own sessions**: those running one of its own
+  agents. Kills, drains, the survey's archiving, the janitor, the spend count
+  and "waiting on you" use only those, never your other sessions or another
+  factory's. Projects can't be used for this, because anyone can drag a
+  session into another project.
+- **Names are unique on the server.** `aif doctor` refuses a `factory.name`
+  or `omnigent.project_prefix` that another factory already uses.
+- **One Brain per factory.** Each factory repo pins its own `ai-factory`
+  version, so two factories may run different versions. `aif init` gives each
+  Brain the next free port from 6790, and each Brain's page links to the
+  others on the host.
+- **Commands pick a factory.** `aif` acts on the factory whose repo you are in,
+  or the one named with `--factory`. `aif list` shows every factory on the host
+  with its status. Before restarting the host or Omnigent, `aif drain --all`
+  drains every factory; each resumes by itself afterwards.
+- **The Inbox is shared.** Every notice's title starts with its factory's
+  display name, and each factory's `escalation.max_open` counts only its own
+  notices.
+- **The host is shared.** Set each factory's `max_concurrent` and
+  `max_worktrees` with the others in mind; `aif doctor` shows the totals across
+  factories.
+
+**Isolation.** By default the factories share the host and its Unix user. Each
+has its own credentials, and nothing in the factory makes one act as another:
+the git credential helper is set per clone, the `gh` shim reads the clone's
+factory, and each bundle names its own Databricks profile and connections. But
+agents run with full permissions, so one factory's agents *could* read another
+factory's App key or secret. That is fine when one person owns both, as in a
+demo. When the factories belong to different teams, run each as its own Unix
+user with its own `omnigent host` against the same server, and name that host
+in `omnigent.host`. Omnigent keeps a host's identity per Unix user, so the
+hosts don't clash. `aif doctor` recommends this when two factories that share a
+Unix user have different owners.
 
 ## Scaling
 

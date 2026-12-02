@@ -9,9 +9,13 @@ does the parts that change state (validate, plan, apply).
 
 ## Commands
 
+Every command acts on the factory whose repo you are in, or on the one named
+with `--factory <name>`. One Omnigent server can run several factories
+([operations.md](operations.md#several-factories-on-one-omnigent)).
+
 | Command | Kind | Does |
 |---|---|---|
-| `aif doctor` | code | Checks the host: Omnigent ≥ 0.23 reachable; `automations_enabled`, `inbox_items_available`, `session_orchestration` and `archive_worktree_cleanup` in `/v1/info`; a connected host with the chosen harness installed (Codex 0.146 or newer for `codex-native`); your own `gh` and Databricks logins (for setup); once applied, the factory's identities and connections, each with its status and expiry; the model names; whether the Omnigent server and host run under a service manager. Warns about user-level Claude Code plugins and hooks, which load into every claude-native session ([Q14](open-questions.md)). Prints fixes. |
+| `aif doctor` | code | Checks the host: Omnigent ≥ 0.23 reachable; `automations_enabled`, `inbox_items_available`, `session_orchestration` and `archive_worktree_cleanup` in `/v1/info`; a connected host with the chosen harness installed (Codex 0.146 or newer for `codex-native`), named in `omnigent.host` when more than one is connected; your own `gh` and Databricks logins (for setup); once applied, the factory's identities and connections, each with its status and expiry; the model names; whether the Omnigent server and host run under a service manager. Refuses a `factory.name`, `omnigent.project_prefix` or Brain port that another factory already uses, and shows the `max_concurrent` and `max_worktrees` totals across the host's factories. Recommends a Unix user per factory when another factory shares this one with a different owner. Warns about user-level Claude Code plugins and hooks, which load into every claude-native session ([Q14](open-questions.md)). Prints fixes. |
 | `aif init <name>` | both | Runs every step below in order, in a new local directory `<name>-factory/` that becomes the factory repo. Resumable: each step writes a checkpoint under `.aif/`, so a re-run continues where it stopped. `--recipe <name>` starts from a recipe; `--quick` skips discovery and the interview ([Recipes and the quick start](#recipes-and-the-quick-start)). |
 | `aif discover` | agentic | Runs (or re-runs) the Architect's crawl only and writes the discovery report. |
 | `aif propose` | agentic | Runs the interview and proposal steps from an existing discovery report. |
@@ -19,8 +23,9 @@ does the parts that change state (validate, plan, apply).
 | `aif plan` | code | Renders, reads the current state of every resource, prints the diff. `--detailed-exitcode` for CI. |
 | `aif apply` | code | Applies the plan. Idempotent. Never changes an automation's on/off state except when creating it (paused). `--rotate <credential>` replaces one credential (`github`, `databricks`) and restarts what uses it. |
 | `aif upgrade` | code | Bumps the pinned `ai-factory` version in the factory repo, re-renders, opens a PR on the factory repo. |
-| `aif status` | code | The factory's status and reason, what is waiting on you, and today's spend ([operations.md](operations.md#why-did-it-stop)). |
-| `aif drain` | code | Soft kill, then waits until no factory session is running and prints "safe to restart" ([operations.md](operations.md#restarts)). |
+| `aif status` | code | The factory's status and reason, what is waiting on you, and today's spend ([operations.md](operations.md#why-did-it-stop)). Outside a factory repo and without `--factory`, it prints `aif list`. |
+| `aif list` | code | Every factory on the host: name, factory repo, Brain URL, status and reason. Factories on the same server that run as another Unix user are listed by name, without their status. |
+| `aif drain` | code | Soft kill, then waits until no factory session is running and prints "safe to restart" ([operations.md](operations.md#restarts)). `--all` drains every factory on the host, before restarting the host or Omnigent. |
 | `aif resume` | code | Ends a kill or a drain. |
 | `aif diagnose` | code | Writes one archive for a bug report: doctor output, status history, ledger, survey and credential results, Omnigent's `/v1/info`, the Brain's log. Secrets removed; `--no-content` drops item text. |
 | `aif brain serve` | code | Runs the Brain from the factory repo (see [brain.md](brain.md)). `aif apply` installs it as a user service. |
@@ -94,9 +99,14 @@ and shows a week of example work.
 
 The Architect is an Omnigent bundle shipped in this repo
 (`src/ai_factory/architect/`). `aif` installs it on the local Omnigent server
-and starts an **interactive** session with it (`POST /v1/sessions`), with its
-workspace set to the new factory directory. `aif` prints the session URL and
-waits until `.aif/approved` appears or the session ends.
+as `<name>-architect`, so two factories can be set up side by side. It first
+creates the factory's Plan project, `<name> · Plan`
+([protocol.md](protocol.md#omnigent-projects)), then starts an
+**interactive** session with the Architect (`POST /v1/sessions`) filed in that
+project, with its workspace set to the new factory directory. `aif` prints the
+session URL and waits until `.aif/approved` appears or the session ends.
+`aif apply` later renames the project if the spec sets another
+`project_prefix`.
 
 Because the session is interactive, not a scheduled run, its questions reach
 the owner through Omnigent's normal elicitation and Inbox. (A terminal chat
@@ -176,10 +186,11 @@ losing it costs one slower plan.
 | 8 | Control issue | title, pinned | create if `brain.control_issue` | body | never |
 | 9 | Databricks principals | `identity.databricks.service_principal`, and one per staging and prod environment | create; an OAuth secret for the factory's principal, written to its CLI profile on the host; a federation policy for each environment's principal (subject `repo:<monorepo>:environment:<name>`); grants: `CAN QUERY` on the model endpoints, the dev target's catalog and schemas, `SELECT` on `system.serving.endpoint_usage`; the AI Gateway rate limit on each model endpoint | grants, the rate limit; `--rotate databricks` replaces the secret | never |
 | 10 | Connections | `connections.<key>.service` | the Unity Catalog connection and its external MCP service, `USE CONNECTION` for the factory's principal; for `u2m_shared`, prints the login link for its owner | grants | with `--prune` |
-| 11 | Host clone | `workspace.clone` | clone the monorepo (Omnigent creates worktrees next to it); git config naming `aif credential git` as the credential helper and the App's bot as author; the `gh` shim | fetch, config | never |
-| 12 | Omnigent agents | `<factory>-<role>` | `POST /v1/agents` with the rendered bundle; `${VAR}` references, such as the `mcp` token, are expanded at this step | re-upload (Omnigent upserts by id) | with `--prune` |
-| 13 | Automations | name `<factory>:<key>` | `POST /v1/scheduled-tasks`, then **pause** in the same step (tasks created over REST start active) | PATCH everything except `state` | with `--prune` |
-| 14 | Brain | service name | config, tokens, launchd or `systemd --user` unit, start | reload (`POST /api/reload`); on a new `ai-factory` version, drain, restart and resume | `--prune` stops it |
+| 11 | Host clone | `workspace.clone` | clone the monorepo (Omnigent creates worktrees next to it); git config naming `aif credential git` as the credential helper, the App's bot as author, and the factory (`aif.factory`); the `gh` shim | fetch, config | never |
+| 12 | Omnigent agents | `<factory>-<role>` | `POST /v1/agents` with the rendered bundle, which names the factory's own Brain port; `${VAR}` references, such as the `mcp` token, are expanded at this step | re-upload (Omnigent upserts by id) | with `--prune` |
+| 13 | Omnigent projects | `<project_prefix> · Plan`, `· Build`, `· Review`, `· Operations` | `POST /v1/projects`. With `intake.conversation` on, Plan's config makes a new chat start `<factory>-intake` on the factory's host, in the clone | name, config | with `--prune`; Omnigent leaves their sessions unfiled |
+| 14 | Automations | name `<factory>:<key>` | `POST /v1/scheduled-tasks` with its phase's `project_id`, then **pause** in the same step (tasks created over REST start active) | PATCH everything except `state` | with `--prune` |
+| 15 | Brain | service name `ai-factory-<factory>` | config, tokens, launchd or `systemd --user` unit, start; registers the factory for `aif list` in `~/.config/ai-factory/<factory>/factory.json` (repo path, Brain URL) | reload (`POST /api/reload`); on a new `ai-factory` version, drain, restart and resume | `--prune` stops it and removes the registration |
 
 `aif apply` runs as you. A step that needs rights you don't have (an org owner
 for the App, a workspace admin for principals, connections and the system
@@ -190,8 +201,10 @@ Secrets never enter git. Tokens and the App's private key live in
 `~/.config/ai-factory/<factory>/env`, and rendered bundles reference them by
 environment variable name. The principal's OAuth secret is in the factory
 user's `~/.databrickscfg`, where the harness and the Databricks CLI read it.
-Both are readable only by the factory's Unix user. Staging and prod principals
-have no secret at all: they sign in through federation.
+Both are readable only by the factory's Unix user, which other factories on
+the host share unless each has its own
+([operations.md](operations.md#several-factories-on-one-omnigent)). Staging and
+prod principals have no secret at all: they sign in through federation.
 
 While the Brain reports a kill, `apply` still updates resources but leaves
 every automation paused and updates the Brain's restore snapshot instead.
@@ -272,8 +285,12 @@ Tests that matter most:
   bundles load with Omnigent's own spec loader.
 - **Plan**: golden diffs against fake GitHub and Omnigent servers.
 - **Dispatch and notices**: the REST calls `factory_dispatch` makes for each
-  lane, and how button presses and `/answer` comments are applied, against a
-  fake Omnigent server.
+  lane (including its project and labels), and how button presses and
+  `/answer` comments are applied, against a fake Omnigent server.
+- **Isolation**: two factories and some unrelated sessions on one fake
+  Omnigent server. The survey, janitor, kill, drain and budget of one never
+  touch the other's sessions, automations or Inbox items, or the unrelated
+  ones.
 - **End to end**: a test GitHub org and a local Omnigent server run the
   canary issue, as the factory's own App and service principal.
 
@@ -282,8 +299,8 @@ Tests that matter most:
 | Milestone | Delivers | Done when |
 |---|---|---|
 | M0 | FactorySpec, catalog (mercury roles made generic), rendering, `aif validate` | A hand-written spec renders bundles that Omnigent's loader accepts |
-| M1 | `aif doctor`, `plan`, `apply` for GitHub, Databricks and Omnigent, including the factory's App and service principal | `apply` creates everything; a second `apply` is a no-op |
-| M2 | Lifecycle, survey engine, GitHub adapter, Factory MCP with dispatch, Inbox notices, Brain v1 with status reasons, credential checks and drain, `aif status`, `aif diagnose`, the credential helper and `gh` shim, release as merge + tag | The canary goes `ready` → `released` in a test org, acting only as the factory's identities; kill, drain and resume work. Spikes S1–S7 are done ([results](spike-results.md)); S9 and S10 run first |
+| M1 | `aif doctor`, `plan`, `apply` for GitHub, Databricks and Omnigent, including the factory's App and service principal | `apply` creates everything, including the four projects; a second `apply` is a no-op; a second factory applied to the same server clashes with nothing. Spike S13 done first |
+| M2 | Lifecycle, survey engine, GitHub adapter, Factory MCP with dispatch, Inbox notices, Brain v1 with status reasons, credential checks and drain, `aif status`, `aif diagnose`, the credential helper and `gh` shim, release as merge + tag | The canary goes `ready` → `released` in a test org, acting only as the factory's identities, with every session filed in its phase's project; kill, drain and resume work, and a kill of one factory leaves a second one running. Spikes S1–S7 are done ([results](spike-results.md)); S9 and S10 run first |
 | M3 | The Architect (discover, interview, propose), recipes and `--quick` | `aif init` against a real org yields a spec the owner accepts with small edits; `aif init --quick --recipe ops-health` reaches first light without the Architect |
 | M4 | Intake (scout, intake agent, triage, clarifier, roadmap, goals), connections and the MCP bridge, Databricks environments (tester on dev, release train staging → prod through the deploy workflow), the spend reconcile | Scout proposals with evidence reach `ready` through triage and clarification; a goal fills its workstreams; a release candidate reaches prod through the veto gate with no prod credential on the host. Spikes S8 and S11 done first |
 | M5 | Jira adapter, Brain as a Databricks App on Lakebase, workers in managed sandboxes (Q15), `aif evolve` | A factory runs with Jira as its tracker. Spike S12 done first |

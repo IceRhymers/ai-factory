@@ -1,6 +1,6 @@
 # ADR 0001: ai-factory, an initializer for AI factories
 
-- Status: proposed
+- Status: accepted, 2026-12-02
 - Date: 2026-12-01
 
 ## Context
@@ -54,6 +54,8 @@ up a factory for your business, rooted in code.
 | 19 | **The factory acts as itself; setup runs as you.** `aif init` and `aif apply` use your GitHub and Databricks logins. The running factory uses only its own identities: a GitHub App installed on its two repos, a Databricks service principal for inference and the dev target, one principal per staging and prod environment that signs in from GitHub Actions through federation, and Unity Catalog connections for sources ([operations.md](../design/operations.md#identity-the-factory-acts-as-itself)). | Nothing stops when a person's login expires or a person leaves. The bot's authorship lets the owner approve the factory's PRs. Access and spend belong to the factory, so they can be granted, measured and limited on their own. Agents run with full permissions (decision 8), so these grants are the real boundary. | The owner's `gh` login and Databricks profile (mercury); personal access tokens; staging or prod credentials on the host. |
 | 20 | **Spend is measured per principal and capped twice.** The survey uses Omnigent's live usage; the Brain reconciles the principal's rows in `system.serving.endpoint_usage` hourly, and the higher figure counts. An AI Gateway rate limit on the principal is the backstop ([operations.md](../design/operations.md#spend)). | The survey only sees sessions it knows about; the gateway limit holds whatever sent the requests. | A budget tied to one person; Omnigent's usage alone. |
 | 21 | **Unattended by default.** Every process runs under a service manager. `aif drain` makes a planned restart safe, and the factory resumes by itself. The Brain always has one status and one reason, with history. A failing credential stops only what depends on it ([operations.md](../design/operations.md#why-did-it-stop)). | A 24/7 factory is mostly unwatched. When it stops, the owner needs the reason in one line, not a search through logs. | Manual restarts with a bootstrap script; a single healthy/unhealthy flag. |
+| 22 | **Each factory files its sessions into four Omnigent projects**: Plan (intake, clarification, the scout, grooming, the Architect), Build (builders, ci_medic, daily roles), Review (reviewers, testers, custom checks) and Operations (ticks, the release train, the janitor) ([protocol.md](../design/protocol.md#omnigent-projects)). | The owner sees planning, building and reviewing apart, with the factory's own machinery out of the way. Projects are flat, so each phase is a project rather than a folder inside one. | One project per factory; five, with Release separate; using projects to decide which sessions belong to the factory (anyone can move a session). |
+| 23 | **One Omnigent server can run several factories.** Each has its own Brain (process, port, store, kill switch), App, principals, clone, agents, automations, projects and Inbox topics, all named after the factory, and acts only on sessions running its own agents. They share the host and its Unix user by default; a Unix user and `omnigent host` per factory is the option when owners differ ([operations.md](../design/operations.md#several-factories-on-one-omnigent)). | Omnigent is the owner's platform for more than the factory, and demos run two factories side by side. Each factory repo pins its own `ai-factory` version, so each needs its own Brain. | One Brain for several factories; an Omnigent server per factory; a Unix user per factory by default. |
 
 ## What carries over from mercury-factory
 
@@ -132,6 +134,16 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   Omnigent's copy of each bundle.
 - **claude-native sessions load the host user's Claude Code setup**: plugins,
   hooks and `CLAUDE.md`. → Open question Q14; `aif doctor` warns.
+- **Projects are flat and private to their owner, and only group sessions.**
+  Anyone can drag a session into another project; deleting a project leaves
+  its sessions unfiled. A project's config gives new sessions their agent,
+  workspace and `git` defaults, but not their host. → Four projects per factory
+  (decision 22); the Brain finds its sessions by agent and labels, and always
+  names the host. With Omnigent login on, the factory's sessions belong to the
+  owner's account, where its projects and Inbox are.
+- **A host's identity is kept per Unix user** (`~/.omnigent/config.yaml`). →
+  Factories can each run their own `omnigent host`, as their own Unix user,
+  against one server (decision 23).
 - **No native Jira integration.** → A Jira tracker adapter in the Brain; a
   Jira MCP server for discovery and the scout.
 - **Managed Omnigent on Databricks** has no recurring schedules and no custom
@@ -175,6 +187,10 @@ From the public Databricks and GitHub documentation.
   tokens would narrow it further, later.
 - Setting a factory up needs an org owner and a workspace admin once: for the
   App, the principals, the connections and the system table grant.
+- Factories that share a Unix user share what it can read, so one factory's
+  agents could read another's App key and principal secret. That is fine when
+  one person owns both; for different owners, `aif doctor` recommends a Unix
+  user per factory.
 - If the factory's service principal fails, no agent can run, so no Inbox
   notice can be posted. The problem then shows only on the Brain page and in
   `aif status`.

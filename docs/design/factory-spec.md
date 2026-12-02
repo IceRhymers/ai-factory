@@ -39,8 +39,9 @@ tracker:
 
 omnigent:
   server: http://127.0.0.1:6767
-  host: auto                      # connected host that runs agents; auto = the only one
-  token_env: AIF_OMNIGENT_TOKEN   # only when Omnigent login is on
+  host: auto                      # host that runs agents; auto needs exactly one connected, else name it
+  project_prefix: Acme            # projects "Acme · Plan", "Acme · Build", …; defaults to display_name
+  token_env: AIF_OMNIGENT_TOKEN   # the owner's token; only when Omnigent login is on
 
 identity:                         # the running factory acts as itself; only setup runs as you (operations.md)
   github:
@@ -98,7 +99,7 @@ intake:
     location: issue_body
     sections: [Summary, Context, Scope, Out of scope, Acceptance criteria, Test plan]
   issues:       {enabled: true}   # issue forms apply source:human
-  conversation: {enabled: true}   # the owner chats with acme-intake in Omnigent
+  conversation: {enabled: true}   # the owner chats with acme-intake: a new chat in "Acme · Plan"
   scout:
     enabled: true
     max_proposals_per_run: 5
@@ -180,7 +181,7 @@ agents:                           # defaults for every rendered bundle
   guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
 
 brain:
-  listen: 127.0.0.1:6790
+  listen: 127.0.0.1:6790          # one port per factory on the host; aif init picks the next free one
   store: sqlite:///~/.local/state/ai-factory/acme/brain.db
   control_issue: true             # pinned issue; factory:halt on it is a remote soft kill
   chain_kick: true                # run the tick right away when a transition creates work
@@ -190,9 +191,10 @@ brain:
 
 | Section | Notes |
 |---|---|
-| `factory` | `name` is a lowercase slug of at most 20 characters. |
+| `factory` | `name` is a lowercase slug of at most 20 characters, unique among the factories on the Omnigent server ([operations.md](operations.md#several-factories-on-one-omnigent)). |
 | `repos` | `adopt` requires an existing repo with a default branch; `stacks` apply only to `create`. |
 | `workspace` | `clone` must be outside every human checkout. Worker worktrees aren't configured: Omnigent creates them in `<clone>-worktrees/` ([protocol.md](protocol.md#claims-and-worktrees)). |
+| `omnigent` | `host` must be named when more than one host is connected, as when each factory runs as its own Unix user. `project_prefix` names the factory's four projects ([protocol.md](protocol.md#omnigent-projects)) and must be unique on the server. |
 | `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses. |
 | `identity` | What the running factory acts as ([operations.md](operations.md#identity-the-factory-acts-as-itself)). `aif apply` creates the App and the service principal when they don't exist, asking for an org owner or workspace admin when you aren't one. `databricks.profile` may name an existing profile instead; if it is a person's, `aif doctor` warns that the factory runs as that person. Staging and prod principals are named `<factory>-<environment>` unless an environment sets `service_principal`. |
 | `inference` | Every role resolves to a harness and a model, and every call runs as `identity.databricks`. A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
@@ -202,11 +204,11 @@ brain:
 | `intake` | Routing from each mode to a first state is fixed by the protocol ([protocol.md](protocol.md#intake-routing)). Triage is one Inbox notice per proposal; `triage.max_open` limits how many are open at once. `goals` are standing objectives, not items: each becomes an `epic` (one per project with `per_project`) that the groom lane draws work from ([protocol.md](protocol.md#grooming)). |
 | `autonomy` | `merge`, `staging` and `prod` gate the release path. See [autonomy gates](protocol.md#autonomy-gates). Triage and clarification always go to the owner and are set under `intake`. |
 | `release.environments` | Optional: without it, the release train only merges and tags. When set, exactly one `staging` and one `prod` environment; any number of `test` ones. Each names a bundle target present in every stack's `databricks.yml`. `deploy_from: host` deploys from the host with `profile` (default: `identity.databricks.profile`); `deploy_from: actions` runs the monorepo's deploy workflow in the GitHub environment of the same name, signing in with workload identity federation ([operations.md](operations.md#environments-and-data), Q16). |
-| `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone; `release` also gets `base_branch` for a fresh worktree per run. |
+| `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone, filed in their phase's project; `release` also gets `base_branch` for a fresh worktree per run. |
 | `limits` | Read by the survey on every call. `budget` is measured as in [operations.md](operations.md#spend); `gateway_tokens_per_hour` is set on the AI Gateway by `aif apply`. |
 | `escalation` | Every escalation has two or three options, a default and a deadline; `approve` gates use `hold` as the default. `deadline` applies to worker asks and escalation notices; gates and triage have their own. |
 | `agents` | Everything here is rendered into every bundle. `permission: full` is the only value in v1 and becomes each harness's full-access mode. The renderer always adds `tool_groups.scheduled_tasks: false` (can't be overridden), writes tool names as the harness shows them (`mcp__omnigent__sys_*`, `mcp__omnigent__factory__*`), and starts every prompt with `WaitForMcpServers(["omnigent"])`. No bundle gets `spawn: true`: the Brain creates worker sessions, not the foreman. |
-| `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. |
+| `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. `listen` is a port no other factory on the host uses. |
 
 ## Validation rules
 
@@ -241,10 +243,13 @@ brain:
 15. A `deploy_from: host` environment other than `stage: test` sets
     `profile`.
 16. Goal keys are unique slugs; `budget.warn_at` is below 100%.
+17. `omnigent.project_prefix` plus ` · Operations` fits Omnigent's 100-character
+    project names.
 
 `aif doctor` checks what can't be known statically: that the identities and
 connections answer (and when their credentials expire), endpoints and profiles
-exist, and the bundle targets exist.
+exist, the bundle targets exist, and no other factory on the server already
+uses the `factory.name`, the `project_prefix` or the `brain.listen` port.
 
 ## Runtime and structural fields
 
