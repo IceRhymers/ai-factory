@@ -50,3 +50,7 @@ Graphviz sources and rendered SVGs live in [`docs/diagrams/`](docs/diagrams/):
 | [tick](docs/diagrams/tick.svg) | One factory tick |
 
 Re-render after editing a source: `dot -Tsvg docs/diagrams/<name>.dot -o docs/diagrams/<name>.svg`.
+
+## Licence
+
+Apache License, Version 2.0. See [LICENSE](LICENSE).
