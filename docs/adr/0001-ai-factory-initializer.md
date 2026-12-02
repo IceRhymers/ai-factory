@@ -139,16 +139,25 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   Anyone can drag a session into another project. Deleting a project leaves
   its sessions and automations holding the deleted id, so the sessions show in
   no project (spike S13). Over REST, a project's config gives new sessions
-  their agent, workspace and `git` defaults, but not their host; the web UI's
-  new-chat composer also applies the host. Sessions an agent starts itself are
-  neither filed nor labelled. → Four projects per factory (decision 22); the
-  Brain finds its sessions by agent and labels, and always names the host and
-  the project; `aif` deletes a project only after its sessions and
-  automations. With Omnigent login on, the factory's sessions belong to the
-  owner's account, where its projects and Inbox are.
+  their agent, workspace and `git` defaults, but not their host; a session
+  started from the project in the web UI also gets the host (spike S13b), but
+  the sidebar's top "New session" ignores projects. Sessions an agent starts
+  itself are neither filed nor labelled. → Four projects per factory
+  (decision 22); the Brain finds its sessions by agent and labels, and always
+  names the host and the project; `aif` deletes a project only after its
+  sessions and automations. With Omnigent login on, the factory's sessions
+  belong to the owner's account, where its projects and Inbox are.
 - **A host's identity is kept per Unix user** (`~/.omnigent/config.yaml`). →
   Factories can each run their own `omnigent host`, as their own Unix user,
   against one server (decision 23).
+- **An offline host's work is refused, not queued.** Messages to its sessions
+  get `503` and new sessions on it get `400`; other hosts carry on, and its
+  sessions resume with their conversation once it is back (spike S13b). → The
+  survey checks the factory's host; the factory is `down` while it is offline.
+- **Omnigent rewrites a claude-native session's saved launch mode to `auto`**
+  soon after its terminal starts, whatever the bundle says, and a relaunch
+  uses the saved mode (spike S13b). → The Brain pins it back to the role's
+  mode on the sessions the factory starts.
 - **No native Jira integration.** → A Jira tracker adapter in the Brain; a
   Jira MCP server for discovery and the scout.
 - **Managed Omnigent on Databricks** has no recurring schedules and no custom

@@ -99,7 +99,7 @@ intake:
     location: issue_body
     sections: [Summary, Context, Scope, Out of scope, Acceptance criteria, Test plan]
   issues:       {enabled: true}   # issue forms apply source:human
-  conversation: {enabled: true}   # the owner chats with acme-intake: a new chat in "Acme · Plan"
+  conversation: {enabled: true}   # the owner chats with acme-intake: "+" on "Acme · Plan" in the sidebar
   scout:
     enabled: true
     max_proposals_per_run: 5

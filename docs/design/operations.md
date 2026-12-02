@@ -167,6 +167,13 @@ a fresh builder in the same worktree. Review and test claims whose sessions
 died are released and dispatched again. Builders push after every commit, so a
 resumed builder, even on another host, loses at most the step it was in.
 
+When only the factory's Omnigent host goes down, Omnigent refuses work for it
+and queues nothing, so the factory is `down` until the host is back. Its
+sessions aren't lost: the next message relaunches each with its conversation,
+in its worktree. A relaunched claude-native session would come back in `auto`
+mode, which is why the Brain keeps pinning the launch mode of the sessions it
+starts ([brain.md](brain.md#background-loops), spike S13b).
+
 **Planned** (OS updates, an Omnigent upgrade, moving hosts):
 
 ```
@@ -199,7 +206,7 @@ Brain's status history, so "why did nothing happen last night?" has an answer.
 | `waiting` | the only work left needs the owner | 3 notices and 1 question open | answer in the Inbox |
 | `held` | a limit stopped new work | budget spent until 00:00; 21 worktrees, limit 20; 12 GB free, minimum 20 | raise the limit, or wait |
 | `degraded` | a credential or dependency failed, and what depends on it stopped | Slack connection: refresh token expired | follow the link in the reason |
-| `down` | Omnigent or GitHub can't be reached | Omnigent: connection refused | `aif doctor` |
+| `down` | Omnigent, the factory's Omnigent host or GitHub can't be reached | Omnigent: connection refused; Omnigent host `build-01` offline | `aif doctor`; start `omnigent host` |
 | `draining` | `aif drain` is waiting for sessions to finish | 2 sessions still running | wait |
 | `killed` | a soft or hard kill is on | soft, from the control issue, 02:14 | resume |
 
@@ -290,7 +297,10 @@ demo. When the factories belong to different teams, run each as its own Unix
 user with its own `omnigent host` against the same server, and name that host
 in `omnigent.host`. Omnigent keeps a host's identity per Unix user, so the
 hosts don't clash. `aif doctor` recommends this when two factories that share a
-Unix user have different owners.
+Unix user have different owners. Spike S13b ran two factories with a host each
+on one server: their builders ran at the same time, each on its own host, and
+stopping one host left the other factory working. Omnigent 0.23 can't delete a
+connected host, so a host you retire stays listed as offline.
 
 ## Scaling
 

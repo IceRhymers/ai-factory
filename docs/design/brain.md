@@ -130,6 +130,8 @@ All of these were exercised against Omnigent 0.23 in the
 | `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
+| `PATCH /v1/sessions/{id}` `{"terminal_launch_args": ["--permission-mode", "bypassPermissions"]}` | pin a claude-native session's launch mode back after Omnigent rewrites it to `auto` |
+| `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
 | `GET /v1/inbox/items` | which notice buttons were pressed; notices are matched by `topic` |
 | `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
 | `GET /v1/hosts/{id}/worktrees?path=<clone>` | count worktrees for the host limits |
@@ -156,6 +158,7 @@ thin REST client (`ai_factory.omnigent`) for everything.
 | Credential checks | 10 min, and before an automation that needs one | one cheap call per credential; a failure sets `degraded` and queues a credential notice; a pass closes it ([operations.md](operations.md#credential-health)) |
 | Spend reconcile | hourly | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
 | Drain watch | 30 s while draining | reports "safe to restart" once no factory session is running |
+| Launch-mode pin | 60 s | finds the open claude-native sessions the factory started (workers and automation runs) whose saved `terminal_launch_args` Omnigent has rewritten to `auto`, and sets them back to the role's mode, so a session relaunched after a host restart keeps full permissions ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). Chats the owner starts keep the mode the owner picked. |
 
 Expired defaults and `/answer` comments are applied by the next survey, not by
 a loop.
@@ -217,6 +220,7 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | A credential fails | What depends on it stops; the status is `degraded`. | The credential notice links to the fix; the next passing check clears it ([operations.md](operations.md#credential-health)). |
 | The service principal fails | No agent can run, so no notice can be posted. | The page and `aif status` show it; fix the secret (`aif apply --rotate databricks`). |
 | Host reboots | Everything stops at once. | The services restart; dispatches are reconciled, stalled builders resumed ([operations.md](operations.md#restarts)). |
+| Only the factory's Omnigent host is down | Omnigent refuses messages (`503 runner_unavailable`) and new sessions (`400`) for that host, and queues nothing. Other hosts carry on. | The survey returns `go: false` and the status is `down` until `GET /v1/hosts` shows the host online. A dispatch that got the `400` is rolled back like any failed one. Once the host is back, a message relaunches a session with its conversation, in its worktree ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). |
 
 ## Deployment
 

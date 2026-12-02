@@ -78,8 +78,9 @@ worktrees ([Claims and worktrees](#claims-and-worktrees)).
 
 Every survey, whatever its mode, first applies `/answer` comments and expired
 defaults, and checks the kill switch, the control issue's `halt` label, the
-budget, the host limits, and the last check of each credential the mode
-depends on ([operations.md](operations.md#credential-health)). When it returns
+budget, the host limits, whether the factory's Omnigent host is online, and the
+last check of each credential the mode depends on
+([operations.md](operations.md#credential-health)). When it returns
 `go: false`, `reason` is the factory's status reason
 ([operations.md](operations.md#why-did-it-stop)).
 
@@ -109,10 +110,11 @@ named `<omnigent.project_prefix> · <phase>`.
   itself would be neither filed nor labelled (spike S13), which is one more
   reason no bundle gets `spawn: true`.
 - **Plan's config** is `{agent_id: <factory>-intake, host_id, workspace: <clone>,
-  use_worktree: false}`, the keys the web UI's project settings save. The web
-  UI's new-chat composer reads all four (S13b checks it in the browser). Over
-  REST, Omnigent applies only the agent and the workspace, so `aif` and the
-  Brain always pass `host_id` themselves.
+  use_worktree: false}`, the keys the web UI's project settings save. A new
+  session started from the project in the web UI (its "+", or "New session" in
+  its menu) gets all four; the sidebar's top "New session" ignores projects
+  (spike S13b). Over REST, Omnigent applies only the agent and the workspace,
+  so `aif` and the Brain always pass `host_id` themselves.
 - **Custom roles** follow their wiring: a check role goes to Review, a daily
   role to Build.
 - **Projects are for display only.** Anyone can drag a session into another
