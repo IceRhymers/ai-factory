@@ -11,7 +11,7 @@ factory built by `aif` avoids each of those. It follows
 
 | Host | Good for | Notes |
 |---|---|---|
-| Your laptop | trying a factory, first light, developing `ai-factory` | It sleeps, and launchd user services stop when you log out. Run `aif drain` before you close the lid. |
+| Your laptop | trying a factory, first light, developing `ai-factory` | It sleeps, and launchd user services stop when you log out. Run `aif drain` before you close the lid. A work laptop whose organisation manages Claude Code's or Codex's config can't run the factory's agents as the factory (below). |
 | A small always-on VM or server | running a factory 24/7 | Linux with `systemd --user` and lingering on (`loginctl enable-linger <user>`), so services run without a login. A few cores, and disk for `limits.host.max_worktrees` worktrees, cover the default limits. |
 | Databricks Apps (M5) | running without a machine to look after | The Brain on Lakebase, and a self-managed Omnigent on Databricks Apps ([brain.md](brain.md#deployment)). |
 
@@ -21,16 +21,34 @@ manager, so it comes back after a crash or a reboot:
 | Process | Installed by |
 |---|---|
 | Omnigent server | you, or your platform team |
-| Omnigent host (the process that starts agent sessions) | you, or your platform team |
+| Omnigent host (the process that starts agent sessions) | you, or your platform team, with the factory-only environment that `aif apply` writes ([Isolation](#several-factories-on-one-omnigent)) |
 | The Brain (`aif brain serve`) | `aif apply` |
 
 `aif doctor` warns when the Omnigent server or host isn't run by a service
 manager, and prints a unit file for it.
 
-Run the factory as its own Unix user ([Q14](open-questions.md)). Its agents
-then don't load your Claude Code plugins, its shells can't read your home
-directory, and only that user can read the factory's credentials. Factories
-that share one host may share that user, or each have their own
+**No org-managed harness config.** Claude Code's managed settings
+(`managed-settings.json`) and Codex's managed config
+(`/etc/codex/managed_config.toml`, or macOS managed preferences for
+`com.openai.codex`) win over everything Omnigent passes. Many organisations use
+them to pin the model route to each employee's own login. On such a host every
+agent's inference runs as that employee, not as the factory
+([spike S10](spike-results.md#s10-factory-identities-in-a-session)). Managed
+Claude Code settings can also turn bypass mode off, and then claude-native
+agents run in `auto` whatever their role says. `aif doctor` refuses a host
+where either config pins the model route or bypass mode is off. It lists the
+other managed settings it finds, such as hooks, plugins, permission rules,
+attribution and telemetry, because they apply to every agent too. Run the
+factory on a VM or server without managed config.
+
+**Factory-only config.** The factory's agents run on an Omnigent host of
+their own, not the host your own sessions use. It starts with its own `HOME`
+and its own Claude Code, Codex, `gh`, git and Databricks config
+([Isolation](#several-factories-on-one-omnigent)). Its agents then don't load
+your plugins, hooks, MCP servers, instructions or logins (spike S10b). Running
+it as its own Unix user also keeps its shells out of your home directory, and
+lets only that user read the factory's credentials ([Q14](open-questions.md)).
+Factories that share one host may share that user, or each have their own
 ([Several factories on one Omnigent](#several-factories-on-one-omnigent)).
 
 Workers share the host in v1, one worktree each. Omnigent can also run each
@@ -65,20 +83,43 @@ What this buys:
   own ([Spend](#spend)).
 - What the factory can reach is exactly what its identities can reach. Agents
   run with full permissions (decision 8), so these grants are the real
-  boundary. The App gets only the two repos. The principal gets `CAN QUERY` on
-  the factory's model endpoints, `USE CONNECTION` on its connections, and the
+  boundary. The App gets only the two repos. The principal gets the
+  `workspace-consume` entitlement, `USE CONNECTION` on its connections, and the
   dev catalog and schemas its bundles deploy to. It never gets staging or prod.
+  The AI Gateway needs that entitlement, but no grant per model (spike S10), so
+  the principal can call any model the workspace serves; the gateway's rate
+  limit and the [spend](#spend) checks bound its use.
 
 How agents use them:
 
-- **git**: the clone's config names `aif credential git` as the credential
-  helper and the App's bot as the commit author. Worktrees share that config.
-- **`gh`**: a shim first on the factory user's `PATH` runs the real `gh` with
+- **git**: the clone's config sets an empty `credential.helper`, which drops
+  the helpers from any other git config, then names `aif credential git`. It
+  also sets the App's bot as the commit author. Worktrees share that config.
+  The host's own `GIT_CONFIG_GLOBAL` keeps your global hooks and helpers out.
+- **`gh`**: a shim first on the factory host's `PATH` runs the real `gh` with
   a fresh token in `GH_TOKEN`. It finds the factory from the clone's git
   config (`aif.factory`), so factories that share a Unix user each get their
-  own App's token.
-- **Databricks**: the CLI profile in `identity.databricks.profile`. The
-  harness and the Databricks CLI refresh tokens themselves.
+  own App's token. Claude Code and Omnigent's runners call `gh` too, and get
+  the App. The shim passes `gh auth token` through unchanged, because the
+  Omnigent host calls it every 60 s. Codex's login shell would put your own
+  `gh` first again, so the factory's Codex config turns it off
+  (`allow_login_shell = false`).
+- **Databricks**: the profile `identity.databricks.profile`, in a factory-only
+  file, `~/.config/ai-factory/<factory>/databrickscfg`. The host names it in
+  `DATABRICKS_CONFIG_FILE` and lists that variable in
+  `OMNIGENT_RUNNER_ENV_PASSTHROUGH`, without which Codex sessions don't get
+  it. Omnigent removes `DATABRICKS_CONFIG_PROFILE` from sessions, so commands
+  pass `--profile`; writing the profile as the file's `[DEFAULT]` too would
+  make that optional (untested). The harness and the Databricks CLI refresh
+  tokens themselves.
+- **Inference**: each harness is routed by a provider of kind `databricks` in
+  the host's Omnigent config, with the factory's profile, which the bundles
+  name. A bundle's `auth: {type: databricks}` alone gives claude-native no
+  route (spike S10; S10d confirms the provider route). For an M2M profile,
+  Omnigent mints tokens by running `python3 -m omnigent.inner.databricks_token`,
+  so a `python3` that can import `omnigent` comes first on the host's `PATH`.
+  The factory's `HOME` holds no per-user gateway setup state for the
+  workspace: Omnigent would use that state's login instead of the profile.
 - **Sources**: each source MCP server in a bundle is a stdio entry that runs
   `aif mcp-bridge <connection>`. The bridge forwards to
   `https://<workspace>/ai-gateway/mcp-services/<catalog>.<schema>.<service>`
@@ -86,8 +127,11 @@ How agents use them:
   directly, because Omnigent sends static MCP headers and the token lasts an
   hour ([spike S4](spike-results.md)).
 
-Spikes S10 and S11 check these paths before M2 and M4
-([open questions](open-questions.md#to-run)).
+Spike S10 showed the git, `gh` and Databricks CLI paths working past the
+first token's hour
+([spike S10](spike-results.md#s10-factory-identities-in-a-session)).
+Inference as the principal is spike S10d, before M2, and sources are S11,
+before M4 ([open questions](open-questions.md#to-run)).
 
 Where a provider has no machine credential, a connection can share one
 person's login (`auth: u2m_shared`, with `owner` naming that person). It is the
@@ -104,7 +148,10 @@ connections needs a Databricks workspace admin. When you aren't one,
 Every 10 minutes, and before an automation that depends on one runs, the Brain
 checks each credential with the cheapest real call: an installation token from
 GitHub, a token and an endpoint lookup from Databricks, `tools/list` on each
-connection. A failure stops only what depends on that credential:
+connection. A check retries a few times before it counts as failed: in a new
+workspace, the principal's token request failed about half the time for the
+first few minutes (spike S10). A failure stops only what depends on that
+credential:
 
 | Credential fails | Stops | Keeps running |
 |---|---|---|
@@ -170,9 +217,11 @@ resumed builder, even on another host, loses at most the step it was in.
 When only the factory's Omnigent host goes down, Omnigent refuses work for it
 and queues nothing, so the factory is `down` until the host is back. Its
 sessions aren't lost: the next message relaunches each with its conversation,
-in its worktree. A relaunched claude-native session would come back in `auto`
-mode, which is why the Brain keeps pinning the launch mode of the sessions it
-starts ([brain.md](brain.md#background-loops), spike S13b).
+in its worktree. In spike S13b a relaunched claude-native session came back in
+`auto` mode, which is why the Brain pins the launch mode of the sessions it
+starts ([brain.md](brain.md#background-loops)). That host's managed Claude
+Code settings had turned bypass mode off, which probably caused it; S10d
+checks on a host without them.
 
 **Planned** (OS updates, an Omnigent upgrade, moving hosts):
 
@@ -186,8 +235,20 @@ With several factories on the host, `aif drain --all` drains every one
 ([below](#several-factories-on-one-omnigent)). A drained factory resumes once
 the Brain sees Omnigent go away and come back, or when the Brain itself
 restarts; `aif resume` resumes it by hand. A worker
-waiting on the owner doesn't hold up a drain. Spike S9 tests whether its
-question survives a restart; if it doesn't, the answer still reaches the item.
+waiting on the owner doesn't hold up a drain. Its question survives a restart
+of the Omnigent server (spike S9). It is lost only if the worker's host goes
+down, and then the answer still reaches the item.
+
+Restart Omnigent only through Omnigent: its service unit, the desktop app, or
+`omnigent server stop` and `omnigent server --background`. Never signal the
+server and run its command line again. Hosts started with
+`omnigent host --server <url>`, which `aif` uses for factory hosts, find the
+server by URL. But the host daemon that Omnigent starts for its own local
+server finds the server through `~/.omnigent/local_server.pid`. A server
+started any other way doesn't write that file, so the daemon won't reconnect,
+and a running desktop app starts a second server on another port
+([spike S9](spike-results.md#s9-long-waits)). On a host where the desktop app
+runs, leave the server to the app rather than adding a service unit.
 
 **Upgrading `ai-factory`**: `aif upgrade` opens a PR on the factory repo. Once
 it is merged, `aif apply` drains the factory, restarts the Brain on the new
@@ -259,7 +320,7 @@ other work too, so a factory only ever touches what it created.
 
 | | Shared | Each factory's own |
 |---|---|---|
-| Omnigent | the server, the host (by default), the owner's Inbox | agents `<factory>-<role>`, automations `<factory>:<key>`, four projects ([protocol.md](protocol.md#omnigent-projects)), session labels, Inbox topics `<factory>:<notice_id>` |
+| Omnigent | the server, the factory host (by default), the owner's Inbox | agents `<factory>-<role>`, automations `<factory>:<key>`, four projects ([protocol.md](protocol.md#omnigent-projects)), session labels, Inbox topics `<factory>:<notice_id>` |
 | Brain | | the process, its port, store, kill switch and status |
 | GitHub | | the App, the factory repo, the monorepo |
 | Databricks | the workspace; a connection, if both name the same service | service principals, the budget, the gateway limit |
@@ -287,20 +348,55 @@ other work too, so a factory only ever touches what it created.
   `max_worktrees` with the others in mind; `aif doctor` shows the totals across
   factories.
 
-**Isolation.** By default the factories share the host and its Unix user. Each
-has its own credentials, and nothing in the factory makes one act as another:
-the git credential helper is set per clone, the `gh` shim reads the clone's
-factory, and each bundle names its own Databricks profile and connections. But
-agents run with full permissions, so one factory's agents *could* read another
-factory's App key or secret. That is fine when one person owns both, as in a
-demo. When the factories belong to different teams, run each as its own Unix
-user with its own `omnigent host` against the same server, and name that host
-in `omnigent.host`. Omnigent keeps a host's identity per Unix user, so the
-hosts don't clash. `aif doctor` recommends this when two factories that share a
-Unix user have different owners. Spike S13b ran two factories with a host each
-on one server: their builders ran at the same time, each on its own host, and
-stopping one host left the other factory working. Omnigent 0.23 can't delete a
-connected host, so a host you retire stays listed as offline.
+**Isolation.** Factory sessions never run on the host your own sessions use,
+because that host loads your own setup and logins
+([spike S10](spike-results.md#s10-factory-identities-in-a-session)). They run
+on a factory host, an `omnigent host --server <url>` started with its own
+config and data folders (`OMNIGENT_CONFIG_HOME`, `OMNIGENT_DATA_DIR`) and the
+factory-only environment that `aif apply` writes to
+`~/.config/ai-factory/<factory>/host.env`:
+
+| Setting | Keeps out |
+|---|---|
+| `HOME`, a factory directory | your dotfiles, your login shell's `PATH`, per-user gateway setup state |
+| `CLAUDE_CONFIG_DIR` | your Claude Code plugins, hooks, MCP servers and instructions |
+| `CODEX_HOME`, whose config sets `allow_login_shell = false` | your Codex plugins, MCP servers and skills, and your login shell's `PATH` |
+| `GH_CONFIG_DIR` | your `gh` login |
+| `GIT_CONFIG_GLOBAL` | your global git hooks and credential helpers |
+| `DATABRICKS_CONFIG_FILE`, named in `OMNIGENT_RUNNER_ENV_PASSTHROUGH` | your Databricks profiles |
+| `PATH`, starting with the `gh` shim and a `python3` that can import `omnigent` | your own `gh`, and a `python3` that can't mint the principal's tokens |
+
+Each bundle also sets `skills: none`. The claude-native worker sessions the
+Brain creates launch with `--strict-mcp-config`. A bundle can't add launch
+args beyond the permission mode, so automation runs rely on the factory's
+`CLAUDE_CONFIG_DIR` holding no MCP servers (not yet tested on its own).
+Org-managed Claude Code and Codex config wins over all of this
+([Where to run it](#where-to-run-it)).
+
+By default the factories on a server share one factory host and its Unix user
+(decision 23). They then share the first factory's environment, and
+`aif apply` adds each later factory's profile to the Databricks file it names.
+Each factory has its own credentials, and
+nothing in the factory makes one act as another: the git credential helper is
+set per clone, the `gh` shim reads the clone's factory, and each bundle names
+its own Databricks provider and connections. But agents run with full
+permissions, so one factory's agents *could* read another factory's App key or
+secret. That is fine when one person owns both, as in a demo. When the
+factories belong to different teams, run each as its own Unix user with its
+own factory host against the same server, and name that host in
+`omnigent.host`. Each host keeps its identity in its own config folder, so
+the hosts don't clash. `aif doctor` recommends this when two factories that
+share a Unix user have different owners. Spike S13b ran two factories with a
+host each on one server: their builders ran at the same time, each on its own
+host, and stopping one host left the other factory working. Omnigent 0.23
+can't delete a connected host, so a host you retire stays listed as offline.
+
+**Proposed, not yet decided: a factory host per factory.** Each factory would
+run its own factory host, even under one Unix user, as S13b's second host did.
+Its `HOME`, harness config and Databricks file would then be its own, no
+factory's profile would sit in another's file, and its host going down would
+stop only that factory. It costs one more process per factory, and changes
+decision 23's default.
 
 ## Scaling
 

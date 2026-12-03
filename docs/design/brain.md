@@ -130,7 +130,7 @@ All of these were exercised against Omnigent 0.23 in the
 | `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
-| `PATCH /v1/sessions/{id}` `{"terminal_launch_args": ["--permission-mode", "bypassPermissions"]}` | pin a claude-native session's launch mode back after Omnigent rewrites it to `auto` |
+| `PATCH /v1/sessions/{id}` `{"terminal_launch_args": ["--strict-mcp-config", "--permission-mode", "bypassPermissions"]}` | pin a claude-native session's launch args back after Omnigent rewrites its mode to `auto` (until S10d) |
 | `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
 | `GET /v1/inbox/items` | which notice buttons were pressed; notices are matched by `topic` |
 | `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
@@ -158,7 +158,7 @@ thin REST client (`ai_factory.omnigent`) for everything.
 | Credential checks | 10 min, and before an automation that needs one | one cheap call per credential; a failure sets `degraded` and queues a credential notice; a pass closes it ([operations.md](operations.md#credential-health)) |
 | Spend reconcile | hourly | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
 | Drain watch | 30 s while draining | reports "safe to restart" once no factory session is running |
-| Launch-mode pin | 60 s | finds the open claude-native sessions the factory started (workers and automation runs) whose saved `terminal_launch_args` Omnigent has rewritten to `auto`, and sets them back to the role's mode, so a session relaunched after a host restart keeps full permissions ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). Chats the owner starts keep the mode the owner picked. |
+| Launch-mode pin (until S10d) | 60 s | finds the open claude-native sessions the factory started (workers and automation runs) whose saved `terminal_launch_args` Omnigent has rewritten to `auto`, and sets them back to the role's launch args (`--strict-mcp-config` and the role's mode), so a session relaunched after a host restart keeps full permissions ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). Chats the owner starts keep the mode the owner picked. Omnigent saves the mode Claude Code's terminal shows, and on S13b's host managed settings had turned bypass mode off, which a pin can't undo. If S10d sees no rewrite on a host without them, this loop goes. |
 
 Expired defaults and `/answer` comments are applied by the next survey, not by
 a loop.
@@ -199,9 +199,13 @@ from those comments, and open notices from the Inbox by topic.
 | Service principal OAuth secret | Brain and agents → Databricks | the factory's principal: its model endpoints, its connections, the dev target. The Brain reads the secret's expiry and warns `identity.warn_before` ahead |
 
 The private key sits with the other tokens in
-`~/.config/ai-factory/<factory>/env`, and the OAuth secret in the factory
-user's `~/.databrickscfg` profile; both are readable only by the factory's Unix
-user. No person's GitHub or Databricks login is used once the factory runs.
+`~/.config/ai-factory/<factory>/env`, and the OAuth secret in the factory's
+profile in `~/.config/ai-factory/<factory>/databrickscfg`, a file of its own
+that the factory host names in `DATABRICKS_CONFIG_FILE`, not in
+`~/.databrickscfg`. Both are readable only by the factory's Unix user. No
+person's GitHub or Databricks login is used once the factory runs; the
+factory host's own config keeps the owner's out
+([operations.md](operations.md#several-factories-on-one-omnigent)).
 
 In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 
@@ -215,7 +219,7 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | Store lost | Claims, attempt counts and escalations gone. | `aif brain rebuild` from signed comments. |
 | Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first. On start the Brain finishes or rolls back each half-done one, finding its session by its `aif.claim` label. |
 | The foreman doesn't post a notice | The question doesn't reach the owner. | The survey returns the notice again until the Brain sees it in the Inbox. |
-| A worker's ask is lost (its session restarted, or 24 h passed) | The answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. Spike S9 tests long waits. |
+| A worker's ask is lost (its host went down, or 24 h passed). A restart of the Omnigent server alone keeps it ([spike S9](spike-results.md#s9-long-waits)) | The ask is gone from the session's `pending_elicitations`, so the answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |
 | A credential fails | What depends on it stops; the status is `degraded`. | The credential notice links to the fix; the next passing check clears it ([operations.md](operations.md#credential-health)). |
 | The service principal fails | No agent can run, so no notice can be posted. | The page and `aif status` show it; fix the secret (`aif apply --rotate databricks`). |
