@@ -1,3 +1,6 @@
 # Local logs inside .opencode (OpenCode config stays tracked)
 .opencode/*.log
 .opencode/auto-jev*
+
+# macOS Finder metadata
+.DS_Store
