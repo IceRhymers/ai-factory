@@ -1,0 +1,24 @@
+# expect: 18 limits.budget.gateway_tokens_per_hour
+# The gateway limit is on the principal, but inference runs as the owner.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  identity: owner
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+limits:
+  budget: {gateway_tokens_per_hour: 1000000}

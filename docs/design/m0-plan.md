@@ -107,10 +107,15 @@ written for an agent as much as for a person.
   rule 1 with its path. Defaults live in the models, not in the templates.
 - **Types.** `Duration` takes `30m`, `12h`, `3d`. `Percent` takes `80%`.
   `Slug` is lowercase, at most 20 characters for `factory.name`. `RRule` is
-  parsed with python-dateutil. `timezone` must be an IANA zone.
-- **Rule 6** (at most every 10 minutes) expands each RRULE over 14 days in
-  `factory.timezone` and checks the smallest gap, so `BYHOUR` and `BYMINUTE`
-  lists are covered.
+  one line of `KEY=value` parts; rule 6 checks the rest. `timezone` must be an
+  IANA zone.
+- **Rule 6** (at most every 10 minutes) asks Omnigent's validator, which
+  checks a day of fires from a fixed UTC start. It then expands the RRULE over
+  14 days with python-dateutil, from the same start, and checks the smallest
+  gap, so `BYDAY`, `BYHOUR` and `BYMINUTE` lists are covered. It uses UTC, not
+  `factory.timezone`: Omnigent's verdict doesn't depend on the zone, and a
+  check in local time refuses rules Omnigent accepts, such as
+  `FREQ=MINUTELY;INTERVAL=13` on the day the clocks change.
 - **Rules 2 and 11** read `runtime/lifecycle.py`. A test compares it with the
   state table in [protocol.md](protocol.md#lifecycle), so the doc and the code
   can't drift apart.

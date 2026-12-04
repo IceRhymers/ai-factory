@@ -1,0 +1,23 @@
+# expect: 4 automations.intake
+# Settings for the intake automation, but the scout isn't listed.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+automations:
+  intake: {rrule: "FREQ=HOURLY;INTERVAL=6"}

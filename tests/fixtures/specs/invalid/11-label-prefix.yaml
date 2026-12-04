@@ -1,0 +1,23 @@
+# expect: 11 tracker.label_prefix
+# factory:changes-requested with this prefix is over GitHub's 50 characters.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+tracker:
+  label_prefix: "mini-software-factory-work-state-label:"

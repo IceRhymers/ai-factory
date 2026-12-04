@@ -1,0 +1,34 @@
+# expect: 5 inference.models
+# A custom role without a model runs on strong, which isn't defined.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    big: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {model: fast}
+  builder:   {model: fast}
+  reviewer:  {model: fast}
+  ci_medic:  {model: fast}
+  release:   {model: fast}
+  clarifier: {model: fast}
+  janitor:   {model: fast}
+  custom:
+    changelog:
+      description: Keeps the changelog current
+      prompt: roles/changelog.md
+      wiring: daily

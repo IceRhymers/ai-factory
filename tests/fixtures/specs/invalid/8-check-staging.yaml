@@ -1,0 +1,41 @@
+# expect: 8 pipeline.checks[1].environment
+# A test check deploying to staging.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {}
+  builder:   {}
+  reviewer:  {}
+  ci_medic:  {}
+  release:   {}
+  clarifier: {}
+  janitor:   {}
+  tester:    {}
+
+release:
+  environments:
+    - {name: dev,     stage: test}
+    - {name: staging, stage: staging}
+    - {name: prod,    stage: prod}
+
+pipeline:
+  checks:
+    - {key: review, kind: review, role: reviewer}
+    - {key: e2e,    kind: test,   role: tester, environment: staging}

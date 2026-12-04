@@ -43,6 +43,7 @@ URL_PATTERN = r"^https?://[^\s/]+(/\S*)?$"
 HOST_PATH_PATTERN = r"^(~|/)\S*$"
 LISTEN_PATTERN = r"^[A-Za-z0-9.-]+:[0-9]{1,5}$"
 BRANCH_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+RRULE_PATTERN = r"^(RRULE:)?[A-Za-z]+=[^;\s]+(;[A-Za-z]+=[^;\s]+)*$"
 
 PATTERN_MESSAGES = {
     DURATION_PATTERN: "a duration is a whole number and a unit (m, h or d), such as 30m, 12h or 3d",
@@ -61,6 +62,7 @@ PATTERN_MESSAGES = {
     HOST_PATH_PATTERN: "an absolute path on the host, or one starting with ~",
     LISTEN_PATTERN: "an address and a port, such as 127.0.0.1:6790",
     BRANCH_PATTERN: "a git branch name",
+    RRULE_PATTERN: "one RFC 5545 RRULE line, such as FREQ=MINUTELY;INTERVAL=15",
 }
 
 CATALOG_ROLES: tuple[str, ...] = (
@@ -188,6 +190,7 @@ Slug = Annotated[str, _pattern(SLUG_PATTERN)]
 Name = Annotated[str, _pattern(NAME_PATTERN, max_length=30)]
 Repo = Annotated[str, _pattern(REPO_PATTERN)]
 Login = Annotated[str, _pattern(LOGIN_PATTERN)]
+RRule = Annotated[str, _pattern(RRULE_PATTERN)]
 Text = Annotated[str, StringConstraints(min_length=1)]
 Timezone = Annotated[str, AfterValidator(_check_timezone)]
 RepoPath = Annotated[str, AfterValidator(_check_repo_path)]
@@ -260,7 +263,7 @@ class Tracker(Model):
     """`github`; `jira` parses, but isn't supported until M5."""
     repo: Repo = derived()
     """The repo items live in. Defaults to the monorepo."""
-    label_prefix: Annotated[str, StringConstraints(min_length=1, max_length=30)] = "factory:"
+    label_prefix: Text = "factory:"
     """Prefix of the state and modifier labels."""
     close_on: Literal["merge", "release"] = "merge"
     """`merge`: the PR closes the item. `release`: the release train closes it."""
@@ -610,7 +613,7 @@ class Automation(Model):
 
     role: Name | None = None
     """The role it runs; fixed by its key."""
-    rrule: Text | None = None
+    rrule: RRule | None = None
     """Its schedule. Defaults to the protocol's."""
     prompt: RepoPath | None = None
     """A prompt file replacing the catalog's."""
@@ -782,6 +785,8 @@ class FactorySpec(Model):
         def fill(model: BaseModel, field: str, value: Any) -> None:
             if field not in model.model_fields_set:
                 setattr(model, field, value)
+                # setattr marks the field as set; it stays "set by the spec" only.
+                model.model_fields_set.discard(field)
 
         fill(self.factory, "display_name", name)
         fill(self.workspace, "clone", f"~/.local/share/ai-factory/{name}/monorepo")

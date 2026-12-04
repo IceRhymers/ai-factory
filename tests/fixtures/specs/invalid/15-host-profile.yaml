@@ -1,0 +1,26 @@
+# expect: 15 release.environments[1].profile
+# Staging deployed from the host without a profile.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+release:
+  environments:
+    - {name: dev,     stage: test}
+    - {name: staging, stage: staging, deploy_from: host}
+    - {name: prod,    stage: prod}

@@ -221,26 +221,36 @@ brain:
 
 1. Schema: unknown keys, wrong types, bad durations, `spec_version` unknown,
    and fields for a later milestone (`tracker.kind: jira`, a non-empty
-   `agents.guardrails`), which fail as not supported yet.
+   `agents.guardrails`), which fail as not supported yet. Fields that don't
+   apply fail too: `stacks` with `mode: adopt`, and the Jira-only tracker
+   fields on a GitHub tracker. A custom role can't take a catalog role's name.
 2. Every lifecycle state the spec uses has a lane and an enabled role that
    moves items out of it (for example, a `kind: test` check needs an enabled
    tester or custom check role, and `ready` needs the builder). The same
    holds for lanes and intake modes: the foreman runs the tick, a conversation
    needs the intake role, the scout the scout role, and a roadmap or goals the
-   product role. There is at least one `kind: review` check.
+   product role. There is at least one `kind: review` check. The foreman,
+   builder and release are always needed, and the clarifier whenever items can
+   reach `clarifying`; ci_medic, docs and daily custom roles are optional.
 3. A check's role is never `builder`, and no role appears twice in `checks`.
    Check keys are unique. A `review` check's role is the reviewer or a custom
    check role, and a `test` check's the tester or a custom check role.
 4. Every role referenced by `checks`, `automations` and gates is enabled.
    Custom roles with `wiring: check` are referenced by a check. Each
-   automation runs its key's role.
+   automation runs its key's role. Settings under `automations.<key>` need
+   that role listed in `roles`, but it may be `enabled: false`, so the
+   automation is ready when the role is turned on.
 5. Every model alias resolves; every harness is `claude-native` or
    `codex-native`.
-6. RRULEs parse and fire no more often than every 10 minutes.
-7. `veto` and `approve` gates have a deadline; `intake.triage.default` is
-   `keep` or `drop`; `escalation.deadline` is at most 23 hours.
+6. RRULEs parse, fire more than once, and fire no more often than every 10
+   minutes. Omnigent's own validator decides, and `aif` also checks 14 days of
+   fires, so a close pair later in the week is caught.
+7. `veto` and `approve` gates have a deadline, and `auto` and `human` gates
+   have none; `intake.triage.default` is `keep` or `drop`;
+   `escalation.deadline` is at most 23 hours.
 8. `release.environments`, when set, has one `staging` and one `prod`, and
-   unique names; every check's `environment` exists and has `stage: test`.
+   unique names. Only test checks set `environment`; it exists and has
+   `stage: test`.
 9. `trust.owner` is in `trust.directing_humans`.
 10. The scout has at least one source when enabled; `roadmap.docs` is
     non-empty when enabled.
@@ -255,7 +265,7 @@ brain:
     codex-native ([spike T0](spike-results.md#t0-tool-names-models-and-instruction-size)).
 14. Every scout source except `databricks` and `github` resolves to a
     connection; every `u2m_shared` connection has an `owner` in
-    `trust.directing_humans`.
+    `trust.directing_humans`, and no other connection has one.
 15. A `deploy_from: host` environment other than `stage: test` sets
     `profile`.
 16. Goal keys are unique slugs; `budget.warn_at` is below 100%.
@@ -263,6 +273,8 @@ brain:
     project names.
 18. `inference.identity` is `principal` or `owner`; with `owner`,
     `limits.budget.gateway_tokens_per_hour` is unset.
+
+GitHub logins and repo names compare without regard to case, as on GitHub.
 
 `aif doctor` checks what can't be known statically: that the identities and
 connections answer (and when their credentials expire), that inference runs as
