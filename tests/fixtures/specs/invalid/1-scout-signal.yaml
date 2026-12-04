@@ -1,0 +1,25 @@
+# expect: 1 intake.scout.sources[0].signals[0]
+# A signal another source kind has.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+intake:
+  scout:
+    sources:
+      - {kind: github, signals: [job_failures]}

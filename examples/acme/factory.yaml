@@ -1,0 +1,175 @@
+spec_version: 1
+
+factory:
+  name: acme                      # slug: prefixes agents (acme-builder) and automations (acme:tick)
+  display_name: Acme AI Factory
+  timezone: America/Chicago       # schedules, deadlines and the dates in release versions
+
+repos:
+  factory:
+    name: acme/acme-factory
+    visibility: private
+  monorepo:
+    name: acme/acme-monorepo
+    mode: create                  # create | adopt
+    stacks: [dab-python, databricks-app-fastapi]   # catalog stacks scaffolded on create
+
+workspace:                        # on the Omnigent host; agents never work in a human's checkout
+  clone: ~/.local/share/ai-factory/acme/monorepo   # Omnigent puts worker worktrees in <clone>-worktrees/
+
+tracker:
+  kind: github                    # github | jira (M5)
+  repo: acme/acme-monorepo        # where items live; defaults to the monorepo
+  label_prefix: "factory:"
+  close_on: merge                 # merge ("Closes #n" in the PR) | release
+
+omnigent:
+  server: http://127.0.0.1:6767
+  host: acme                      # the factory's own host, set up by `aif apply`; defaults to factory.name
+  project_prefix: Acme            # projects "Acme · Plan", "Acme · Build", …; defaults to display_name
+  token_env: AIF_OMNIGENT_TOKEN   # the owner's token; only when Omnigent login is on
+
+identity:                         # the running factory acts as itself; only setup runs as you (operations.md)
+  github:
+    app: acme-factory             # GitHub App on both repos; `aif apply` creates it (one click by an org owner)
+  databricks:
+    service_principal: acme-factory   # the dev target, and inference in principal mode; created by `aif apply`
+    profile: acme-factory         # OAuth M2M CLI profile `aif apply` writes on the host
+  warn_before: 14d                # notice ahead of any credential's known expiry
+
+inference:
+  provider: databricks            # Databricks AI Gateway / model serving
+  identity: principal             # principal: as identity.databricks | owner: your own login on the factory host
+  harness: claude-native          # default for every role (spike S1); or codex-native
+  models:                         # aliases → AI Gateway model names (doctor checks they exist)
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+connections:                      # sources as Unity Catalog external MCP services, called as identity.databricks
+  slack: {service: main.acme_factory.slack, auth: m2m}       # the connection holds a bot credential
+  jira:  {service: main.acme_factory.jira,  auth: u2m_shared, owner: alice, expires_after: 90d}
+  glean: {service: main.acme_factory.glean, auth: u2m_shared, owner: alice}
+
+roles:                            # catalog roles; omit one or set enabled: false to turn it off
+  foreman:   {model: fast}
+  builder:   {model: strong, max_concurrent: 2}
+  reviewer:  {model: strong, max_concurrent: 2, overlay: roles/reviewer.md}  # review standards from discovery
+  tester:    {model: strong, max_concurrent: 1}
+  ci_medic:  {model: strong}
+  release:   {model: fast}
+  clarifier: {model: strong}
+  intake:    {model: strong}
+  scout:     {model: fast}
+  product:   {model: strong}
+  janitor:   {model: fast}
+  docs:      {enabled: false}
+  custom:
+    security_reviewer:
+      description: Reviews changes that touch auth, secrets or Unity Catalog grants
+      prompt: roles/security_reviewer.md
+      model: strong
+      wiring: check               # check (used by pipeline.checks) | daily (runs in the daily lane)
+
+pipeline:
+  base_branch: main
+  checks:                         # verdicts every PR head needs, in order (review kinds, then test kinds)
+    - {key: review,   kind: review, role: reviewer}
+    - {key: security, kind: review, role: security_reviewer, paths: ["**/auth/**", "**/grants/**"]}
+    - {key: e2e,      kind: test,   role: tester, environment: dev}
+  pr:
+    required_ci: [ci]             # GitHub checks that must be green; mirrored into the ruleset
+    merge_method: squash
+    max_changed_lines: 600        # builders split bigger work
+
+intake:
+  prd:
+    location: issue_body
+    sections: [Summary, Context, Scope, Out of scope, Acceptance criteria, Test plan]
+  issues:       {enabled: true}   # issue forms apply source:human
+  conversation: {enabled: true}   # the owner chats with acme-intake: "+" on "Acme · Plan" in the sidebar
+  scout:
+    enabled: true
+    max_proposals_per_run: 5
+    sources:
+      - {kind: slack, channels: ["#data-platform-requests"]}
+      - {kind: jira, jql: "project = DATA AND labels = factory-candidate"}
+      - {kind: glean, queries: ["data platform feature request"]}
+      - {kind: databricks, signals: [job_failures]}
+      - {kind: github, signals: [flaky_tests]}
+  roadmap:
+    enabled: true
+    docs: ["monorepo:docs/roadmap.md"]
+  goals:                          # standing goals; the product role turns them into work when the backlog runs low
+    - key: ops-health
+      goal: Improve the operational health of every project (failing jobs, flaky tests, noisy alerts)
+      per_project: true           # one workstream epic per monorepo project
+      max_open: 3                 # open items per workstream
+      triage: true                # items start proposed (keep or drop); false starts them in clarifying
+  triage:                         # the owner keeps or drops agent-sourced items, one Inbox notice each
+    max_open: 5                   # triage notices open at once; more proposals wait
+    deadline: 3d
+    default: drop                 # an ignored proposal is closed as not planned
+  clarify:
+    max_open: 1                   # one clarification in front of the owner at a time
+
+autonomy:                         # auto | veto | approve | human
+  merge:   {mode: auto}
+  staging: {mode: auto}
+  prod:    {mode: veto, deadline: 12h}
+
+release:
+  versioning: calver              # calver (2026.12.01.1) | semver (conventional commits)
+  environments:                   # Databricks Asset Bundle targets, each deployed as its own principal
+    - {name: dev,     stage: test,    bundle_target: dev,     deploy_from: host}      # as identity.databricks
+    - {name: staging, stage: staging, bundle_target: staging, deploy_from: actions}   # GitHub environment, OIDC sign-in
+    - {name: prod,    stage: prod,    bundle_target: prod,    deploy_from: actions}   # no prod credential on the host (Q16)
+
+automations:                      # created PAUSED; switched in the Brain
+  tick:    {role: foreman,   rrule: "FREQ=MINUTELY;INTERVAL=15"}
+  intake:  {role: scout,     rrule: "FREQ=HOURLY;INTERVAL=4"}
+  clarify: {role: clarifier, rrule: "FREQ=HOURLY"}
+  release: {role: release,   rrule: "FREQ=DAILY;BYHOUR=10;BYMINUTE=0"}
+  janitor: {role: janitor,   rrule: "FREQ=DAILY;BYHOUR=3;BYMINUTE=0"}
+
+limits:
+  dispatch:  {max_per_tick: 4, max_merges_per_tick: 2}
+  cooldowns: {reviewer: 30m, tester: 30m, ci_medic: 60m, product: 6h, daily: 24h}
+  attempts:
+    review_rounds: 3              # changes-requested cycles per item
+    reviews_per_head: 2
+    tests_per_head: 2
+    ci_fixes_per_head: 2
+    ci_fixes_per_item: 5
+    merges_per_head: 3
+    conflict_fixes: 3
+    resumes: 2
+  stalls:    {grace: 20m, orphan_after: 6h}
+  backlog:   {min_ready: 3}       # product grooms when fewer items are ready
+  budget:                         # spend by the factory's agents, all roles (operations.md#spend)
+    usd_per_day: 150
+    warn_at: 80%                  # one notice: raise today's budget or keep it
+    on_exceeded: hold
+    gateway_tokens_per_hour: 2000000   # AI Gateway limit on the principal (principal mode); catches what the survey can't see
+  host:      {max_worktrees: 20, min_free_disk_gb: 20}
+
+escalation:
+  channel: inbox                  # the only channel in v1
+  deadline: 12h                   # when the caller sets none; at most 23h (claude-native waits 24h)
+  max_open: 5                     # Inbox notices open at once; beyond this, notices wait their turn
+  answer_by_comment: true         # directing humans may answer with "/answer <option>" on the item
+
+trust:
+  owner: alice                    # answers escalations
+  directing_humans: [alice, bob]  # only their words are instructions; everything else is data
+
+agents:                           # defaults for every rendered bundle
+  permission: full                # rendered per harness: bypassPermissions (claude-native), full-access (codex-native)
+  policies: []                    # Omnigent policy specs, passed through; none by default
+  guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
+  sandbox: default                # default: Omnigent's sandbox | none: off, for a container host (Q18)
+
+brain:
+  listen: 127.0.0.1:6790          # one port per factory on the host; aif init picks the next free one
+  store: sqlite:///~/.local/state/ai-factory/acme/brain.db
+  control_issue: true             # pinned issue; factory:halt on it is a remote soft kill
+  chain_kick: true                # run the tick right away when a transition creates work

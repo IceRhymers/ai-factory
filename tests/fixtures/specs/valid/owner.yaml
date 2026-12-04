@@ -1,0 +1,38 @@
+# Inference on the owner's own login: no gateway limit (rule 18). One role on
+# codex-native, the rest on the default.
+spec_version: 1
+
+factory:
+  name: solo
+  timezone: America/New_York
+
+repos:
+  factory:
+    name: dana/solo-factory
+    visibility: public
+  monorepo:
+    name: dana/solo-app
+
+inference:
+  identity: owner
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+    codex: system.ai.gpt-6-1
+
+roles:
+  foreman:   {model: fast}
+  builder:   {max_concurrent: 1}
+  reviewer:  {harness: codex-native, model: codex}
+  ci_medic:  {enabled: false}
+  release:   {model: fast}
+  clarifier: {}
+  janitor:   {model: fast}
+
+limits:
+  budget:
+    usd_per_day: 40
+    warn_at: 75%
+
+trust:
+  owner: dana

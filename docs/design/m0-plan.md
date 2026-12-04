@@ -70,8 +70,8 @@ src/ai_factory/
   runtime/
     lifecycle.py        states, edges, lanes (data only in M0)
 tests/
-  fixtures/specs/       valid/*.yaml; invalid/<rule>-<case>.yaml, each naming its expected issue
-  golden/<spec>/        the rendered tree for each sample spec
+  fixtures/specs/       valid/*.yaml; invalid/<rule>-<case>.yaml, each naming its expected issues
+  golden/<spec>/        the rendered tree for each sample spec but acme
 examples/acme/          the annotated example, as a factory repo would hold it
 ```
 
@@ -229,6 +229,11 @@ instructions: instructions.md
 skills: none
 tool_groups:
   scheduled_tasks: false
+  memory: false
+  policies: false
+  projects: false
+  browser: false
+  user_inbox: false
 ```
 
 Output is deterministic: fixed key order, LF line endings, no timestamps.
@@ -280,14 +285,16 @@ instead of a factory.
 | Test | Checks |
 |---|---|
 | Spec | the factory-spec.md example validates; JSON Schema matches the committed file; every type rejects bad values |
-| Rules | at least one invalid fixture per rule, each failing with its rule and path; every valid fixture passes |
+| Rules | at least one invalid fixture per rule, each failing with exactly the issues its header names (`# expect: <rule> <path>`, one a line); every valid fixture passes |
 | Lifecycle | `runtime/lifecycle.py` matches protocol.md's state and lane tables; each `role.yaml` matches the Factory MCP tool table |
 | Rendering | the golden tree for each sample spec (`pytest --update-golden` rewrites it); every catalog role renders on both harnesses; StrictUndefined catches a misspelt variable |
 | Rule 13 | every rendered bundle passes all three parts; one broken bundle per part fails |
 | Prompts | no prompt edits `factory:*` labels; claude-native prompts start with the preamble; no prompt names an unregistered tool |
 | CLI | `validate --json` output, exit codes, `render --check` on a stale file |
 
-Sample specs, under `tests/fixtures/specs/valid/`:
+Sample specs: `acme` is `examples/acme/factory.yaml`, and its rendered tree
+next to it is its golden tree. The others are under
+`tests/fixtures/specs/valid/`, with golden trees in `tests/golden/<spec>/`.
 
 | Spec | Covers |
 |---|---|
@@ -296,7 +303,7 @@ Sample specs, under `tests/fixtures/specs/valid/`:
 | `codex` | every role on codex-native |
 | `owner` | `inference.identity: owner`, no gateway limit (rule 18) |
 | `container` | the sandbox off |
-| `no-tests` | no test checks and no environments: `in-review` goes to `ready-to-merge`, and the train only tags |
+| `no-tests` | no test checks and no environments: `in-review` goes to `ready-to-merge`, and the train only tags; a custom check role and a custom daily role |
 
 ## Tasks
 
@@ -324,7 +331,6 @@ they can run on any host:
    `executor.model`, or only from the provider's `models` map. S10d used the
    provider's default model, so per-role models (`strong`, `fast`) are
    untested.
-
 3. How long the instructions can be on each harness (added: see the risks).
 
 If the second shows that `executor.model` is ignored, the factory host's

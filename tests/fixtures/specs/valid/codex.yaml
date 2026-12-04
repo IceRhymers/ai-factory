@@ -1,0 +1,77 @@
+# Every catalog role on codex-native, with every intake mode on.
+spec_version: 1
+
+factory:
+  name: orbit
+  display_name: Orbit Factory
+  timezone: Europe/London
+
+repos:
+  factory:
+    name: orbit-labs/orbit-factory
+  monorepo:
+    name: orbit-labs/orbit
+    mode: create
+    stacks: [dab-python]
+
+inference:
+  harness: codex-native
+  models:
+    strong: system.ai.gpt-6-1
+    fast: system.ai.gpt-6-1-mini
+
+connections:
+  glean: {service: main.orbit_factory.glean, auth: m2m}
+
+roles:
+  foreman:   {model: fast}
+  builder:   {max_concurrent: 3}
+  reviewer:  {}
+  tester:    {}
+  ci_medic:  {}
+  release:   {model: fast}
+  clarifier: {}
+  intake:    {}
+  scout:     {model: fast}
+  product:   {}
+  janitor:   {model: fast}
+  docs:      {model: fast}
+
+pipeline:
+  checks:
+    - {key: review, kind: review, role: reviewer}
+    - {key: e2e,    kind: test,   role: tester, environment: dev}
+
+intake:
+  conversation: {enabled: true}
+  scout:
+    enabled: true
+    sources:
+      - {kind: glean, queries: ["orbit feature request"]}
+      - {kind: github, signals: [flaky_tests]}
+      - {kind: databricks, signals: [job_failures]}
+  roadmap:
+    enabled: true
+    docs: ["monorepo:docs/roadmap.md"]
+  goals:
+    - {key: ops-health, goal: Keep every job green, per_project: true}
+
+autonomy:
+  merge:   {mode: veto, deadline: 4h}
+  staging: {mode: auto}
+  prod:    {mode: approve, deadline: 2d}
+
+release:
+  versioning: semver
+  environments:
+    - {name: dev,     stage: test}
+    - {name: staging, stage: staging}
+    - {name: prod,    stage: prod}
+
+automations:
+  intake:  {rrule: "FREQ=DAILY;BYHOUR=8,16;BYMINUTE=30", max_cost_usd: 5}
+  release: {model: strong}
+
+trust:
+  owner: carol
+  directing_humans: [carol, dan]
