@@ -727,8 +727,9 @@ class Agents(Model):
 
     permission: Literal["full"] = "full"
     """Each harness's full-access mode."""
-    policies: list[dict[str, Any]] = []
-    """Omnigent policy specs, passed through."""
+    policies: dict[Text, dict[str, Any]] = {}
+    """Omnigent policies by name, passed through as the bundle's `guardrails.policies`.
+    Omnigent's loader checks them (rule 13)."""
     guardrails: list[Literal["blast-radius", "spawn-bounds", "cost-cap"]] = []
     """Opt-in catalog packs; not supported yet."""
     sandbox: Literal["default", "none"] = "default"

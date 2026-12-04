@@ -181,7 +181,7 @@ trust:
 
 agents:                           # defaults for every rendered bundle
   permission: full                # rendered per harness: bypassPermissions (claude-native), full-access (codex-native)
-  policies: []                    # Omnigent policy specs, passed through; none by default
+  policies: {}                    # Omnigent policies by name, passed through as guardrails.policies
   guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
   sandbox: default                # default: Omnigent's sandbox | none: off, for a container host (Q18)
 
@@ -267,7 +267,8 @@ brain:
     codex-native ([spike T0](spike-results.md#t0-tool-names-models-and-instruction-size)).
 14. Every scout source except `databricks` and `github` resolves to a
     connection; every `u2m_shared` connection has an `owner` in
-    `trust.directing_humans`, and no other connection has one.
+    `trust.directing_humans`, and no other connection has one. No connection
+    is named `factory`, the Brain's MCP server in every bundle.
 15. A `deploy_from: host` environment other than `stage: test` sets
     `profile`.
 16. Goal keys are unique slugs; `budget.warn_at` is below 100%.

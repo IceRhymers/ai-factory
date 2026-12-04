@@ -164,7 +164,7 @@ trust:
 
 agents:                           # defaults for every rendered bundle
   permission: full                # rendered per harness: bypassPermissions (claude-native), full-access (codex-native)
-  policies: []                    # Omnigent policy specs, passed through; none by default
+  policies: {}                    # Omnigent policies by name, passed through as guardrails.policies
   guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
   sandbox: default                # default: Omnigent's sandbox | none: off, for a container host (Q18)
 

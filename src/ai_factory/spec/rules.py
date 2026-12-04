@@ -549,6 +549,15 @@ def rule_14_connections(spec: FactorySpec) -> Iterator[Issue]:
                 f"add connections.{name}"
                 + ("" if source.connection else ", or name another with connection:"),
             )
+    from ai_factory.catalog.load import FACTORY_SERVER
+
+    if FACTORY_SERVER in spec.connections:
+        yield Issue(
+            14,
+            ("connections", FACTORY_SERVER),
+            f"`{FACTORY_SERVER}` is the name of the Brain's MCP server in every bundle",
+            "rename the connection, and the sources that name it",
+        )
     humans = spec.trust.directing_humans
     for key, conn in spec.connections.items():
         loc = ("connections", key, "owner")
