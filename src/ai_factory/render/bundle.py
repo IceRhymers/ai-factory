@@ -8,7 +8,7 @@ models lack, such as `spawn`, can't be rendered, and rule 13
 
 import shlex
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -19,7 +19,8 @@ from ai_factory.catalog.load import FACTORY_SERVER, PREAMBLE_TEMPLATE
 from ai_factory.render.context import Role, agent_name, roles
 from ai_factory.render.jinja import Helpers, RenderError, render, render_text
 from ai_factory.render.protocol import role_protocol
-from ai_factory.render.tree import with_header, yaml_text
+from ai_factory.render.tree import OWNED_DIRS, with_header, yaml_text
+from ai_factory.spec.issues import Loc
 from ai_factory.spec.model import FactorySpec, Harness
 from ai_factory.spec.resolve import source_connections
 
@@ -217,7 +218,7 @@ def instructions(spec: FactorySpec, role: Role, root: Path) -> tuple[str, str | 
     parts.append(render(role.meta.template, context))
     overlay = None
     if role.prompt is not None:
-        source = _read_prompt(root, role.prompt, role)
+        source = read_prompt(root, role.prompt, role.prompt_loc)
         overlay = _paragraphs(render_text(source, role.prompt, context, role.prompt_loc))
         parts.append(overlay)
     parts.append(role_protocol(spec, role.meta, role.harness))
@@ -239,13 +240,19 @@ def read_server(text: str) -> HttpServer | StdioServer:
     return _SERVER.validate_python(_load(text))
 
 
-def _read_prompt(root: Path, path: str, role: Role) -> str:
+def read_prompt(root: Path, path: str, loc: Loc) -> str:
+    """A prompt file the spec names at `loc`, from the factory repo at `root`."""
+    top = PurePosixPath(path).parts[0]
+    if top in OWNED_DIRS:
+        raise RenderError(
+            f"{path} is in {top}/, which aif render rewrites; keep prompts in roles/", loc
+        )
     try:
         return (root / path).read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise RenderError(f"{path}: no such file in the factory repo", role.prompt_loc) from None
+        raise RenderError(f"{path}: no such file in the factory repo", loc) from None
     except (OSError, UnicodeDecodeError) as error:
-        raise RenderError(f"{path}: {error}", role.prompt_loc) from None
+        raise RenderError(f"{path}: {error}", loc) from None
 
 
 def _paragraphs(text: str) -> str:

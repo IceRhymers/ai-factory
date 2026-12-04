@@ -1,5 +1,6 @@
 # No test checks and no environments: in-review goes to ready-to-merge, and the
-# release train only tags. A custom check role and a custom daily role.
+# release train only tags. A custom check role, a custom daily role, and a
+# prompt of its own for the janitor automation.
 spec_version: 1
 
 factory:
@@ -46,6 +47,9 @@ pipeline:
 
 autonomy:
   merge: {mode: human}
+
+automations:
+  janitor: {prompt: prompts/janitor.md}
 
 trust:
   owner: frank

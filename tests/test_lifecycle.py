@@ -1,4 +1,5 @@
-"""runtime/lifecycle.py says what protocol.md's Lifecycle, Intake routing and Lanes tables say."""
+"""runtime/lifecycle.py says what protocol.md's Lifecycle, Intake routing, Lanes
+and gate tables say."""
 
 import re
 from pathlib import Path
@@ -13,6 +14,8 @@ from ai_factory.runtime.lifecycle import (
     ROUTES,
     STATE,
     STATE_NAMES,
+    edges,
+    gates,
     reachable,
 )
 from ai_factory.spec.model import CATALOG_ROLES
@@ -169,3 +172,14 @@ def test_every_route_starts_in_a_state() -> None:
     for route in ROUTES:
         assert set(route.first_states) <= set(STATE_NAMES)
     assert ROUTE["factory"].role is None
+
+
+def test_gates() -> None:
+    table = {row["Gate"].strip("`"): _ticked(row["Guards"]) for row in _table("Gate")}
+    assert {gate: list(edge) for gate, edge in gates(environments=True).items()} == table
+    leads_to = edges(test_checks=True, environments=True)
+    for before, after in gates(environments=True).values():
+        assert after in leads_to[before]
+    short = gates(environments=False)
+    assert short == {"merge": ("ready-to-merge", "integrated"), "prod": ("integrated", "released")}
+    assert edges(test_checks=True, environments=False)["integrated"] == ("released",)
