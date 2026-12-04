@@ -17,6 +17,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
 from ai_factory.provision import registration
 from ai_factory.provision.context import Clients, Context, Provider, Waiting
@@ -39,13 +40,15 @@ def providers() -> list[Provider]:
 
 @dataclass
 class Machine:
-    """What `plan` and `apply` run against: this machine's home and platform,
-    the providers and the clients. Tests give a machine of their own."""
+    """What `doctor`, `plan` and `apply` run against: this machine's home and
+    platform, the providers, the clients and, for `doctor`, the rest of the
+    system. Tests give a machine of their own."""
 
     home: Path = field(default_factory=Path.home)
     platform: str = sys.platform
     providers: Sequence[Provider] = field(default_factory=providers)
     clients: Callable[[FactorySpec, str | None], Clients] = Clients.of
+    system: System = field(default_factory=System)
 
 
 def ordered(available: Sequence[Provider], only: str | None = None) -> list[Provider]:

@@ -1,0 +1,826 @@
+"""`aif doctor`'s checks, and its output.
+
+The setup checks run before `aif apply`: the Omnigent server, your logins,
+the names the factory will use, org-managed harness config, the models, the
+tools and the machine. Each provider task adds the checks of what it
+creates (docs/design/m1-plan.md, `aif doctor`).
+
+Each check gives findings: a pass, a warning or a failure, with a fix for
+what isn't a pass; or a skip, when what it needs failed first. A check that
+raises an AifError or a failed call fails with it.
+"""
+
+import dataclasses
+import difflib
+import re
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+from typing import Any, Literal
+
+from ai_factory.catalog.load import PROJECT_NAMES
+from ai_factory.clients.command import MISSING
+from ai_factory.clients.databricks import workspace_host
+from ai_factory.clients.http import HttpError
+from ai_factory.doctor import managed
+from ai_factory.doctor.system import System
+from ai_factory.errors import AifError
+from ai_factory.provision import registration
+from ai_factory.provision.context import Clients
+from ai_factory.provision.paths import Paths
+from ai_factory.provision.registration import Registration
+from ai_factory.provision.state import State
+from ai_factory.render.context import project_name, roles
+from ai_factory.render.files import Tree
+from ai_factory.spec.issues import format_loc
+from ai_factory.spec.load import SpecReadError, load
+from ai_factory.spec.model import SLUG_PATTERN, FactorySpec, Harness, is_alias
+from ai_factory.spec.resolve import automations, model_refs, resolve_model
+
+Status = Literal["pass", "warn", "fail", "skip"]
+
+
+@dataclass(frozen=True)
+class Finding:
+    status: Status
+    message: str
+    fix: str | None = None
+    check: str = ""
+    """The check's key, which `run` sets."""
+
+    def as_dict(self) -> dict[str, str | None]:
+        return {
+            "check": self.check,
+            "result": self.status,
+            "message": self.message,
+            "fix": self.fix,
+        }
+
+
+def passed(message: str) -> Finding:
+    return Finding("pass", message)
+
+
+def warned(message: str, fix: str | None = None) -> Finding:
+    return Finding("warn", message, fix)
+
+
+def failed(message: str, fix: str | None = None) -> Finding:
+    return Finding("fail", message, fix)
+
+
+def skipped(message: str) -> Finding:
+    return Finding("skip", message)
+
+
+@dataclass(frozen=True)
+class Other:
+    """Another factory registered on this machine, under this Unix user."""
+
+    name: str
+    spec: FactorySpec | None
+    problem: str | None = None
+    """Why its spec can't be read."""
+
+
+@dataclass
+class Doctor:
+    """What the checks read, and what the first checks found."""
+
+    spec: FactorySpec
+    root: Path
+    """The factory repo."""
+    tree: Tree
+    state: State
+    paths: Paths
+    clients: Clients
+    system: System
+    omnigent_read: bool = False
+    """Whether the Omnigent check read the server, with login off."""
+    databricks_read: bool = False
+    """Whether your Databricks login worked."""
+
+    @cached_property
+    def harnesses(self) -> list[Harness]:
+        """The harnesses the enabled roles run on."""
+        return sorted({r.harness for r in roles(self.spec).values() if r.enabled})
+
+    @cached_property
+    def others(self) -> list[Other]:
+        """The other factories registered on this machine, by name."""
+        try:
+            entries = sorted(self.paths.config.parent.iterdir())
+        except OSError:
+            return []
+        found = []
+        for entry in entries:
+            name = entry.name
+            if name == self.spec.factory.name or not re.match(SLUG_PATTERN, name):
+                continue
+            paths = Paths(name, self.paths.home, self.paths.platform)
+            try:
+                mine = registration.read(paths)
+            except AifError as error:
+                found.append(Other(name, None, error.message))
+                continue
+            if mine is None:
+                continue
+            path = mine.repo / registration.SPEC
+            try:
+                loaded = load(path)
+            except SpecReadError as error:
+                found.append(Other(name, None, f"{path}: {error.message}"))
+                continue
+            if loaded.spec is None:
+                found.append(Other(name, None, f"{path} isn't a valid spec"))
+                continue
+            if loaded.spec.factory.name != name:
+                renamed = loaded.spec.factory.name
+                found.append(Other(name, None, f"{path} now names the factory {renamed}"))
+                continue
+            found.append(Other(name, loaded.spec))
+        return found
+
+
+# Omnigent
+
+MIN_OMNIGENT = (0, 23)
+FEATURES = (
+    "automations_enabled",
+    "inbox_items_available",
+    "session_orchestration",
+    "archive_worktree_cleanup",
+)
+"""What aif needs in /v1/info, at its top level or under `features`."""
+
+
+def omnigent(d: Doctor) -> Iterator[Finding]:
+    server = d.spec.omnigent.server
+    try:
+        info = d.clients.omnigent.info()
+    except HttpError as error:
+        yield failed(
+            f"can't read the Omnigent server at {server}: {_said(error)}",
+            "start the server, or set omnigent.server to its URL",
+        )
+        return
+    except ValueError:
+        yield failed(
+            f"{server} answered /v1/info with something other than Omnigent's info",
+            "set omnigent.server to the Omnigent server's URL",
+        )
+        return
+    version = str(info.get("server_version") or "")
+    parsed = _version(version)
+    good = True
+    if parsed is None or parsed[:2] < MIN_OMNIGENT:
+        good = False
+        which = f"is {version}" if version else "doesn't say its version"
+        yield failed(
+            f"the Omnigent server at {server} {which}; aif needs 0.23 or newer",
+            "upgrade the server to Omnigent 0.23 or newer",
+        )
+    features = info.get("features")
+    features = features if isinstance(features, dict) else {}
+    missing = [k for k in FEATURES if info.get(k, features.get(k)) is not True]
+    if missing:
+        good = False
+        yield failed(
+            f"the Omnigent server at {server} lacks {_and(missing)} in /v1/info",
+            "run Omnigent 0.23 or newer, with those features on",
+        )
+    if info.get("accounts_enabled") is True:
+        yield failed(
+            f"the Omnigent server at {server} has login on (accounts_enabled); "
+            "M1 supports login off only",
+            "use an Omnigent server with login off",
+        )
+        return
+    d.omnigent_read = True
+    if good:
+        yield passed(f"Omnigent {version} at {server}, with login off and the features aif needs")
+
+
+# your logins
+
+GITHUB_SCOPES: dict[str, tuple[str, ...]] = {
+    "repo": ("repo",),
+    "read:org": ("read:org", "write:org", "admin:org"),
+    "workflow": ("workflow",),
+}
+"""The scopes `aif apply` needs of your gh login, each with those that include
+it: to create the repos and their rulesets, to read your organisations, and
+to push the workflow files."""
+
+
+def logins(d: Doctor) -> Iterator[Finding]:
+    yield _github(d)
+    yield _databricks(d)
+
+
+def _github(d: Doctor) -> Finding:
+    github = d.clients.github
+    try:
+        login = str(github.user().get("login"))
+        scopes = github.scopes()
+    except AifError as error:
+        return failed(f"GitHub: {error.message}", error.fix)
+    except HttpError as error:
+        if error.status == 401:
+            return failed("GitHub: GitHub refused your gh login's token", "run gh auth login")
+        raise
+    if scopes is None:
+        return warned(
+            f"GitHub: logged in to gh as {login}, with a token whose scopes GitHub doesn't list",
+            "check that it can create repos, read your organisations and push workflow files",
+        )
+    lacking = [s for s, covered in GITHUB_SCOPES.items() if not set(covered) & set(scopes)]
+    if lacking:
+        return failed(
+            f"GitHub: your gh login, {login}, lacks the {_and(lacking)} "
+            f"{_plural(len(lacking), 'scope')} that aif apply needs",
+            f"run gh auth refresh --scopes {','.join(lacking)}",
+        )
+    return passed(f"GitHub: logged in to gh as {login}, with the scopes aif apply needs")
+
+
+def _databricks(d: Doctor) -> Finding:
+    workspace = workspace_host(d.spec.identity.databricks.workspace)
+    try:
+        profile = d.clients.profile
+        me = d.clients.databricks.me()
+    except AifError as error:
+        return failed(f"Databricks: {error.message}", error.fix)
+    except HttpError as error:
+        if error.status is None:
+            return failed(
+                f"Databricks: can't reach {workspace}: {error.detail}",
+                "check identity.databricks.workspace, and your network",
+            )
+        if error.status in (401, 403):
+            name = d.clients.profile.name
+            return failed(
+                f"Databricks: {workspace} refused the token of your profile {name}",
+                f"run databricks auth login --profile {name}",
+            )
+        raise
+    d.databricks_read = True
+    who = me.get("userName") or me.get("displayName") or "you"
+    return passed(f"Databricks: {who} at {workspace}, through the profile {profile.name}")
+
+
+# names
+
+STATE: dict[str, tuple[str, str]] = {
+    "agent": ("omnigent", "agent"),
+    "automation": ("omnigent", "automation"),
+    "project": ("omnigent", "project"),
+    "host": ("host", "host"),
+}
+"""Where `.aif/state.json` records, by name, the id of what `apply` made: the
+Omnigent and host providers' records. A resource with a factory's name is its
+own only when the state records that id."""
+FIRST_BRAIN_PORT = 6790
+
+
+def names(d: Doctor) -> Iterator[Finding]:
+    """Another factory, or anything of yours, using this factory's names. In M1
+    no Brain runs yet, so anything on the Brain's port is something else."""
+    spec = d.spec
+    local = list(_registered(d))
+    host, port = _listen(spec)
+    if d.system.listening(host, port):
+        local.append(
+            failed(
+                f"something already listens on {spec.brain.listen}, the Brain's address",
+                f"set brain.listen to a free port, such as {_free_listen(d)}",
+            )
+        )
+    if not local:
+        local.append(
+            passed(
+                f"no other factory on this machine uses {spec.factory.name}'s project prefix, "
+                f"host or port, and nothing listens on port {port}"
+            )
+        )
+    yield from local
+    if not d.omnigent_read:
+        yield skipped("the names on the Omnigent server: not checked, since it can't be read")
+        return
+    on_server = list(_on_server(d))
+    yield from on_server or [
+        passed(
+            f"nothing on the Omnigent server but {spec.factory.name}'s own uses its agent, "
+            "automation, project or host names"
+        )
+    ]
+
+
+def _registered(d: Doctor) -> Iterator[Finding]:
+    spec = d.spec
+    try:
+        registration.check(d.paths, Registration.of(spec, d.root))
+    except AifError as error:
+        yield failed(error.message, error.fix)
+    server = _server(spec.omnigent.server)
+    for other in d.others:
+        if other.spec is None:
+            gone = Paths(other.name, d.paths.home, d.paths.platform).registration
+            yield warned(
+                f"can't compare names with {other.name}, registered on this machine: "
+                f"{other.problem}",
+                f"fix its spec; if that factory is gone, delete {gone}",
+            )
+            continue
+        theirs = other.spec
+        shared = _server(theirs.omnigent.server) == server
+        if shared and theirs.omnigent.project_prefix == spec.omnigent.project_prefix:
+            yield failed(
+                f"{other.name}, on the same Omnigent server, uses the project prefix "
+                f"{spec.omnigent.project_prefix!r} too",
+                "set omnigent.project_prefix to another name",
+            )
+        if shared and theirs.omnigent.host == spec.omnigent.host:
+            yield failed(
+                f"{other.name}, on the same Omnigent server, uses the host name "
+                f"{spec.omnigent.host} too",
+                "set omnigent.host to another name",
+            )
+        if theirs.brain.port == spec.brain.port:
+            yield failed(
+                f"{other.name}'s Brain uses port {spec.brain.port} too",
+                f"set brain.listen to another port, such as {_free_listen(d)}",
+            )
+
+
+def _on_server(d: Doctor) -> Iterator[Finding]:
+    spec = d.spec
+    factory = spec.factory.name
+    omnigent = d.clients.omnigent
+    agents = {bundle.name for bundle in d.tree.bundles}
+    taken = _taken(d, "agent", [a for a in omnigent.agents() if a.get("name") in agents])
+    if taken:
+        yield failed(
+            f"the Omnigent server already has {_count(len(taken), 'agent')} named "
+            f"{_and(taken)}, not made by {factory}'s apply, which would replace them",
+            "set factory.name to another name",
+        )
+    tasks = [t for t in omnigent.scheduled_tasks() if str(t.get("name")).startswith(f"{factory}:")]
+    taken = _taken(d, "automation", tasks)
+    if taken:
+        yield failed(
+            f"the Omnigent server already has {_count(len(taken), 'automation')} named "
+            f"{_and(taken)}, not made by {factory}'s apply",
+            "set factory.name to another name",
+        )
+    projects = {project_name(spec, p) for p in PROJECT_NAMES}
+    taken = _taken(d, "project", [p for p in omnigent.projects() if p.get("name") in projects])
+    if taken:
+        yield failed(
+            f"the Omnigent server already has {_count(len(taken), 'project')} named "
+            f"{_and([repr(t) for t in taken])}, not made by {factory}'s apply",
+            "set omnigent.project_prefix to another name",
+        )
+    host = spec.omnigent.host
+    hosts = [
+        h
+        for h in omnigent.hosts()
+        if h.get("name") == host and not _ours(d, "host", host, h.get("host_id"))
+    ]
+    if any(h.get("status") == "online" for h in hosts):
+        yield failed(
+            f"a host named {host} that isn't {factory}'s own is connected to the Omnigent server",
+            "set omnigent.host to another name",
+        )
+    elif hosts:
+        yield warned(
+            f"the Omnigent server lists an offline host named {host} that isn't {factory}'s "
+            "own. A retired factory's host stays listed, so this may be harmless",
+            "unless that host is gone for good, set omnigent.host to another name",
+        )
+
+
+def _taken(d: Doctor, kind: str, found: list[dict[str, Any]]) -> list[str]:
+    return sorted(
+        {str(r["name"]) for r in found if not _ours(d, kind, str(r["name"]), r.get("id"))}
+    )
+
+
+def _ours(d: Doctor, kind: str, name: str, found_id: Any) -> bool:
+    provider, state_kind = STATE[kind]
+    record = d.state.get(provider, state_kind, name)
+    return record is not None and found_id is not None and record.get("id") == found_id
+
+
+def _listen(spec: FactorySpec) -> tuple[str, int]:
+    host = spec.brain.listen.rsplit(":", 1)[0]
+    return ("127.0.0.1" if host == "0.0.0.0" else host), spec.brain.port
+
+
+def _free_listen(d: Doctor) -> str:
+    """The Brain's address on the first port from 6790 that no factory here
+    uses and nothing listens on."""
+    host, _ = _listen(d.spec)
+    used = {d.spec.brain.port, *(o.spec.brain.port for o in d.others if o.spec)}
+    port = FIRST_BRAIN_PORT
+    while port in used or d.system.listening(host, port):
+        port += 1
+    return f"{d.spec.brain.listen.rsplit(':', 1)[0]}:{port}"
+
+
+def _server(url: str) -> str:
+    return url.rstrip("/").lower()
+
+
+# managed config
+
+SOURCE_NAMES: dict[Harness, str] = {"claude-native": "Claude Code", "codex-native": "Codex"}
+BYPASS_OFF: dict[Harness, str] = {
+    "claude-native": "claude-native agents run in auto, not bypassPermissions",
+    "codex-native": "codex-native agents run with the approvals and sandbox it allows",
+}
+ELSEWHERE = (
+    "run the factory on a machine without org-managed harness config, or set "
+    "inference.identity: owner to run inference as you"
+)
+
+
+def managed_config(d: Doctor) -> Iterator[Finding]:
+    """Org-managed config of a harness the factory uses. It names keys only:
+    managed values may hold secrets or internal URLs."""
+    principal = d.spec.inference.identity == "principal"
+    found = [
+        s
+        for s in managed.sources(d.system.root, d.paths.platform, d.system.user)
+        if s.harness in d.harnesses
+    ]
+    if not found:
+        used = _and([SOURCE_NAMES[h] for h in d.harnesses])
+        yield passed(f"no org-managed {used} config")
+        return
+    for source in found:
+        where = f"{SOURCE_NAMES[source.harness]}: {source.where}"
+        if source.error is not None:
+            message = f"{where} can't be read ({source.error})"
+            if principal:
+                yield failed(f"{message}, so it may pin inference", ELSEWHERE)
+            else:
+                yield warned(message)
+            continue
+        if source.pins:
+            pins = f"{where} pins inference with {_and(list(source.pins))}"
+            if principal:
+                yield failed(
+                    f"{pins}: {source.harness} agents would run on its route and login, "
+                    "not as the factory's principal",
+                    ELSEWHERE,
+                )
+            else:
+                yield warned(
+                    f"{pins}: {source.harness} agents use its route and login, "
+                    "not the factory's workspace"
+                )
+        if source.bypass_off:
+            off = f"{where} turns bypass mode off with {_and(list(source.bypass_off))}"
+            effect = BYPASS_OFF[source.harness]
+            if principal:
+                yield failed(f"{off}: {effect}", ELSEWHERE)
+            else:
+                yield warned(f"{off}: {effect}")
+        if source.others:
+            yield warned(
+                f"{where} also sets {_keys(source.others)} for every {source.harness} agent"
+            )
+        if not (source.pins or source.bypass_off or source.others):
+            yield passed(f"{where} sets nothing")
+
+
+def _keys(keys: tuple[str, ...]) -> str:
+    """The keys, with Claude Code's environment variables counted, not named."""
+    env = [k for k in keys if k.startswith("env.")]
+    shown = [k for k in keys if not k.startswith("env.")]
+    if env:
+        shown.append(_count(len(env), "env variable"))
+    return _and(shown)
+
+
+# models
+
+ROUTES: dict[Harness, str] = {
+    "claude-native": "anthropic/v1/messages",
+    "codex-native": "codex/v1/responses",
+}
+"""The AI Gateway route each harness uses, as `api_types` names it."""
+
+
+def models(d: Doctor) -> Iterator[Finding]:
+    if not d.databricks_read:
+        yield skipped("not checked: needs your Databricks login")
+        return
+    spec = d.spec
+    served = {str(m["query_name"]): m for m in d.clients.databricks.models() if m.get("query_name")}
+    problems = False
+    named = _named_models(spec)
+    for model, where in named.items():
+        if model not in served:
+            problems = True
+            close = difflib.get_close_matches(model, list(served), n=1)
+            yield failed(
+                f"the AI Gateway doesn't serve {model} ({_and(where)})",
+                "set it to a model the AI Gateway serves"
+                + (f", such as {close[0]}" if close else ""),
+            )
+    for (model, harness), where in _routes(spec).items():
+        api_types = served.get(model, {}).get("api_types")
+        if model in served and ROUTES[harness] not in (api_types or []):
+            problems = True
+            yield warned(
+                f"{model} doesn't list {ROUTES[harness]}, the route {harness} uses, "
+                f"in its api_types ({_and(where)})",
+                "if its sessions fail, pick a model that lists it",
+            )
+    if not problems:
+        yield passed(f"the AI Gateway serves {_and(list(named))}")
+
+
+def _named_models(spec: FactorySpec) -> dict[str, list[str]]:
+    """Every model the spec names, with where it names it."""
+    named: dict[str, list[str]] = {}
+    for alias, model in spec.inference.models.items():
+        named.setdefault(model, []).append(f"inference.models.{alias}")
+    for loc, ref in model_refs(spec):
+        if not is_alias(ref):
+            named.setdefault(ref, []).append(format_loc(loc))
+    for role in roles(spec).values():
+        if role.enabled and role.model not in named:
+            named[role.model] = [format_loc(role.loc)]
+    return named
+
+
+def _routes(spec: FactorySpec) -> dict[tuple[str, Harness], list[str]]:
+    """Each model the enabled roles and their automations run, on each harness."""
+    listed = roles(spec)
+    used: dict[tuple[str, Harness], list[str]] = {}
+    for role in listed.values():
+        if role.enabled:
+            used.setdefault((role.model, role.harness), []).append(format_loc(role.loc))
+    for automation in automations(spec):
+        ref = automation.settings.model
+        model = resolve_model(spec, ref) if ref is not None else None
+        if model is not None:
+            harness = listed[automation.role].harness
+            used.setdefault((model, harness), []).append(f"automations.{automation.key}")
+    return used
+
+
+# tools
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    args: tuple[str, ...]
+    """The command that prints its version."""
+    install: str
+    minimum: tuple[int, int] | None = None
+
+
+HARNESS_TOOLS: dict[Harness, Tool] = {
+    "claude-native": Tool(
+        "Claude Code", ("claude", "--version"), "install Claude Code, with claude on PATH"
+    ),
+    "codex-native": Tool(
+        "Codex",
+        ("codex", "--version"),
+        "install Codex 0.146 or newer: npm install -g @openai/codex",
+        (0, 146),
+    ),
+}
+TOOLS = (
+    Tool("git", ("git", "--version"), "install git"),
+    Tool("gh", ("gh", "--version"), "install the GitHub CLI, gh"),
+    Tool("the Databricks CLI", ("databricks", "--version"), "install the Databricks CLI"),
+    Tool("tmux", ("tmux", "-V"), "install tmux 3.3 or newer", (3, 3)),
+)
+"""The factory host's tools besides the harnesses (T0)."""
+
+
+def tools(d: Doctor) -> Iterator[Finding]:
+    for harness in d.harnesses:
+        yield _tool(d, HARNESS_TOOLS[harness])
+    for tool in TOOLS:
+        yield _tool(d, tool)
+    yield _service_manager(d)
+
+
+def _tool(d: Doctor, tool: Tool) -> Finding:
+    result = d.system.command(tool.args)
+    if result.returncode == MISSING:
+        return failed(f"{tool.name} isn't installed, or isn't on PATH", tool.install)
+    if not result.ok:
+        said = _last_line(result.stderr)
+        return failed(f"{' '.join(tool.args)} failed" + (f": {said}" if said else ""), tool.install)
+    version = _version_text(result.stdout or result.stderr)
+    if tool.minimum is not None:
+        parsed = _version(version)
+        if parsed is None or parsed[:2] < tool.minimum:
+            least = ".".join(map(str, tool.minimum))
+            return failed(
+                f"{tool.name} is {version or 'of an unknown version'}; aif needs {least} or newer",
+                f"upgrade {tool.name} to {least} or newer",
+            )
+    return passed(f"{tool.name} {version}" if version else f"{tool.name} is installed")
+
+
+def _service_manager(d: Doctor) -> Finding:
+    if d.paths.platform == "darwin":
+        result = d.system.command(("launchctl", "version"))
+        if not result.ok:
+            return failed(
+                "launchctl isn't on PATH, so launchd can't run the factory's services",
+                "put /bin on PATH",
+            )
+        return passed("launchd, to run the factory's services")
+    user = d.system.user
+    result = d.system.command(("systemctl", "--user", "show-environment"))
+    if result.returncode == MISSING:
+        return failed(
+            "there is no systemd to run the factory's services",
+            "run the factory on Linux with systemd --user, or on a Mac",
+        )
+    if not result.ok:
+        return failed(
+            f"systemd --user isn't running for {user}",
+            f"run loginctl enable-linger {user}, then log in again",
+        )
+    linger = d.system.command(("loginctl", "show-user", user, "--property=Linger"))
+    if linger.stdout.strip() != "Linger=yes":
+        return failed(
+            f"lingering is off for {user}, so its services stop when it logs out",
+            f"run loginctl enable-linger {user}",
+        )
+    return passed("systemd --user, with lingering on, to run the factory's services")
+
+
+# the machine
+
+GB = 2**30
+SESSION_MEMORY = GB // 2
+"""What each session that can run at once needs (operations.md, Where to run it)."""
+HOST_MEMORY = GB // 2
+"""What each factory host needs."""
+
+
+def machine(d: Doctor) -> Iterator[Finding]:
+    """The totals across this machine's factories, and their owners."""
+    factories = [d.spec, *(o.spec for o in d.others if o.spec is not None)]
+    sessions = sum(_sessions(s) for s in factories)
+    worktrees = sum(s.limits.host.max_worktrees for s in factories)
+    need = sessions * SESSION_MEMORY + len(factories) * HOST_MEMORY
+    which = d.spec.factory.name if len(factories) == 1 else f"the {len(factories)} factories here"
+    totals = (
+        f"{which}: {sessions} sessions at once (max_concurrent, and the automations) and "
+        f"{worktrees} worktrees (max_worktrees), needing about {_gb(need)} of memory"
+    )
+    have = d.system.memory()
+    if have is None:
+        yield warned(f"{totals}; how much this machine has can't be read")
+    elif need > have:
+        yield warned(
+            f"{totals}, more than this machine's {_gb(have)}",
+            "lower roles.<role>.max_concurrent, or run on a machine with more memory",
+        )
+    else:
+        yield passed(f"{totals}, of this machine's {_gb(have)}")
+    owners: dict[str, list[str]] = {}
+    for spec in factories:
+        owners.setdefault(spec.trust.owner.lower(), []).append(
+            f"{spec.factory.name} ({spec.trust.owner})"
+        )
+    if len(owners) > 1:
+        each = [name for group in owners.values() for name in group]
+        yield warned(
+            f"{_and(each)} share this Unix user but have different owners, and each "
+            "factory's agents could read the others' credentials",
+            "run each factory host as its own Unix user "
+            "(operations.md: Several factories on one Omnigent)",
+        )
+
+
+def _sessions(spec: FactorySpec) -> int:
+    listed = roles(spec).values()
+    return sum(r.max_concurrent for r in listed if r.enabled) + len(automations(spec))
+
+
+def _gb(n: int) -> str:
+    return f"{n / GB:.1f} GB"
+
+
+# running them
+
+CheckFunction = Callable[[Doctor], Iterable[Finding]]
+SETUP: tuple[tuple[str, str, CheckFunction], ...] = (
+    ("omnigent", "Omnigent", omnigent),
+    ("logins", "Your logins", logins),
+    ("names", "Names", names),
+    ("managed", "Managed config", managed_config),
+    ("models", "Models", models),
+    ("tools", "Tools", tools),
+    ("machine", "The machine", machine),
+)
+"""Each check's key, its title and its function, in the order they run."""
+
+
+def run(d: Doctor) -> list[Finding]:
+    """Every check's findings."""
+    found: list[Finding] = []
+    for key, _, check in SETUP:
+        try:
+            for finding in check(d):
+                found.append(dataclasses.replace(finding, check=key))
+        except AifError as error:
+            found.append(Finding("fail", error.message, error.fix, key))
+        except HttpError as error:
+            found.append(Finding("fail", str(error), None, key))
+    return found
+
+
+def show(findings: list[Finding], factory: str, echo: Callable[[str], None]) -> None:
+    """The findings by check, each failure's and warning's fix, and a summary."""
+    for key, title, _ in SETUP:
+        mine = [f for f in findings if f.check == key]
+        if not mine:
+            continue
+        echo(title)
+        for finding in mine:
+            echo(f"  {finding.status}  {finding.message}")
+            if finding.fix:
+                echo(f"        fix: {finding.fix}")
+        echo("")
+    echo(summary(findings, factory))
+
+
+def summary(findings: list[Finding], factory: str) -> str:
+    counts = {s: sum(f.status == s for f in findings) for s in ("fail", "warn", "pass", "skip")}
+    words = {"fail": "failed", "warn": "", "pass": "passed", "skip": "not checked"}
+    parts = [
+        _count(n, "warning") if s == "warn" else f"{n} {words[s]}" for s, n in counts.items() if n
+    ]
+    return f"{factory}: {', '.join(parts)}."
+
+
+def as_dict(findings: list[Finding], factory: str) -> dict[str, Any]:
+    return {
+        "factory": factory,
+        "passed": not any(f.status == "fail" for f in findings),
+        "checks": [f.as_dict() for f in findings],
+    }
+
+
+def any_failed(findings: list[Finding]) -> bool:
+    return any(f.status == "fail" for f in findings)
+
+
+# helpers
+
+_VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?([a-z]?)")
+
+
+def _version_text(text: str) -> str:
+    """The first version number in the first line, such as 2.50.1 or 3.6b."""
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    match = _VERSION.search(first)
+    return match.group(0) if match else ""
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    match = _VERSION.search(text)
+    if match is None:
+        return None
+    return tuple(int(n) for n in match.groups()[:3] if n is not None)
+
+
+def _said(error: HttpError) -> str:
+    if error.status is None:
+        return error.detail
+    return f"it returned {error.status}" + (f": {error.detail}" if error.detail else "")
+
+
+def _last_line(text: str) -> str:
+    lines = text.strip().splitlines()
+    return lines[-1].strip() if lines else ""
+
+
+def _and(names: list[str]) -> str:
+    if not names:
+        return ""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _plural(n: int, noun: str) -> str:
+    return noun if n == 1 else f"{noun}s"
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {_plural(n, noun)}"
