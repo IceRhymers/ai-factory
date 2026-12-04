@@ -195,10 +195,19 @@ A bundle is rendered for every role the spec lists, even with
 spec leaves out gets none.
 
 **Prompt templates.** Jinja runs sandboxed with `StrictUndefined`, so a
-misspelt variable fails the render. Prompts never spell a tool name out: they
-call `tool("factory_verdict")`, which writes the name the harness shows and
-records the use. Overlays and custom prompts go through the same environment,
-so they can use `tool()` too; literal `{{` needs `{% raw %}`.
+misspelt variable fails the render, and immutable, so a template can't change
+the spec. Prompts never spell a tool name out: they call
+`tool("factory_verdict")`, which writes the name the harness shows, and fails
+for a tool the role lacks. Overlays and custom prompts go through the same
+environment, so they can use `tool()` too; literal `{{` needs `{% raw %}`.
+
+**PROTOCOL.md** is rendered once for people, with tools by their short names,
+and once per role. A role keeps only the sections its `role.yaml` lists, cut
+from its own render, so they name its tools as its harness shows them. There,
+`tool()` writes a marker for a tool the role lacks instead of failing, and the
+render fails only if a marker is in a section the role keeps. Markdown files
+start with the generated line as an HTML comment; `instructions.md` has none,
+since the harness reads it verbatim and the preamble must come first.
 
 **What each bundle gets.** Every value comes from the ADR and the spikes:
 
