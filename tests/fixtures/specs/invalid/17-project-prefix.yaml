@@ -1,0 +1,23 @@
+# expect: 17 omnigent.project_prefix
+# A project prefix too long for Omnigent's project names.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+omnigent:
+  project_prefix: Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Mini Factory

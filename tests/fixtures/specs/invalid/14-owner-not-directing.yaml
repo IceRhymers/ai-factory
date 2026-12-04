@@ -1,0 +1,23 @@
+# expect: 14 connections.glean.owner
+# A shared login owned by someone who isn't a directing human.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+connections:
+  glean: {service: main.mini.glean, auth: u2m_shared, owner: zed}

@@ -1,0 +1,36 @@
+# expect: 14 intake.scout.sources[0]
+# A slack source with no slack connection.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {}
+  builder:   {}
+  reviewer:  {}
+  ci_medic:  {}
+  release:   {}
+  clarifier: {}
+  janitor:   {}
+  scout:     {}
+
+intake:
+  scout:
+    enabled: true
+    sources:
+      - {kind: slack, channels: ["#requests"]}

@@ -1,0 +1,23 @@
+# expect: 6 automations.tick.rrule
+# A tick every 5 minutes.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+automations:
+  tick: {rrule: "FREQ=MINUTELY;INTERVAL=5"}

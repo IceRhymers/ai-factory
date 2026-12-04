@@ -47,7 +47,15 @@ def _doc_example() -> str:
     return match.group(1)
 
 
+def _model(extra: str = "") -> FactorySpec:
+    """minimal.yaml plus `extra`, which must pass the schema."""
+    loaded = parse(MINIMAL.read_text(encoding="utf-8") + extra)
+    assert loaded.spec is not None, loaded.schema_issues
+    return loaded.spec
+
+
 def _spec(extra: str = "") -> FactorySpec:
+    """minimal.yaml plus `extra`, which must be valid."""
     loaded = parse(MINIMAL.read_text(encoding="utf-8") + extra)
     assert not validate(loaded), validate(loaded)
     assert loaded.spec is not None
@@ -104,6 +112,8 @@ def test_derived_defaults_follow_set_values() -> None:
     assert loaded.spec is not None
     assert loaded.spec.omnigent.project_prefix == "Mini Factory"
     assert loaded.spec.omnigent.host == "mini"
+    assert "project_prefix" not in loaded.spec.omnigent.model_fields_set
+    assert "display_name" in loaded.spec.factory.model_fields_set
 
 
 def test_set_values_are_kept() -> None:
@@ -121,7 +131,7 @@ def test_environment_defaults() -> None:
 
 
 def test_a_roles_section_lists_only_its_roles() -> None:
-    spec = _spec("\nroles:\n  foreman: {}\n  builder: {enabled: false}\n  reviewer:\n")
+    spec = _model("\nroles:\n  foreman: {}\n  builder: {enabled: false}\n  reviewer:\n")
     assert list(spec.roles.listed()) == ["foreman", "builder", "reviewer"]
     assert spec.roles.enabled() == {"foreman", "reviewer"}
 

@@ -128,7 +128,7 @@
         "rrule": {
           "anyOf": [
             {
-              "minLength": 1,
+              "pattern": "^(RRULE:)?[A-Za-z]+=[^;\\s]+(;[A-Za-z]+=[^;\\s]+)*$",
               "type": "string"
             },
             {
@@ -1805,7 +1805,6 @@
         "label_prefix": {
           "default": "factory:",
           "description": "Prefix of the state and modifier labels.",
-          "maxLength": 30,
           "minLength": 1,
           "title": "Label Prefix",
           "type": "string"

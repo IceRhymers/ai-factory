@@ -1,0 +1,31 @@
+# expect: 4 pipeline.checks[1].role
+# A test check whose role isn't listed (the tester isn't a core role).
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+release:
+  environments:
+    - {name: dev,     stage: test}
+    - {name: staging, stage: staging}
+    - {name: prod,    stage: prod}
+
+pipeline:
+  checks:
+    - {key: review, kind: review, role: reviewer}
+    - {key: e2e,    kind: test,   role: tester, environment: dev}

@@ -1,0 +1,21 @@
+# expect: 17 factory.display_name
+# A display name too long for the project names it gives.
+spec_version: 1
+
+factory:
+  name: mini
+  display_name: Mini Factory Mini Factory Mini Factory Mini Factory Mini Factory Mini Factory Mini Factory for the platform team
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice

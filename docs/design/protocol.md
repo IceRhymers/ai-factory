@@ -209,8 +209,8 @@ first across all lanes, then everyone else's. Within a lane, oldest first.
 | # | Lane | Picks | Role | Claim moves item | Capped by |
 |---|---|---|---|---|---|
 | 1 | merge | `ready-to-merge`, CI green, merge gate open | release | stays (lock) | `max_merges_per_tick`, `merges_per_head` |
-| 2 | test | `ready-for-test` | tester or custom test role | → `testing` | `max_concurrent`, `tests_per_head` |
-| 3 | review | `in-review`, CI green, a review check lacks a verdict on the head | the check's role | stays (lock) | `max_concurrent`, cooldown, `reviews_per_head` |
+| 2 | test | `ready-for-test` | the check's role: tester or a custom check role | → `testing` | `max_concurrent`, `tests_per_head` |
+| 3 | review | `in-review`, CI green, a review check lacks a verdict on the head | the check's role: reviewer or a custom check role | stays (lock) | `max_concurrent`, cooldown, `reviews_per_head` |
 | 4 | conflict | PR conflicts with the base | builder | → `building` | builder slots, `conflict_fixes` |
 | 5 | rework | `changes-requested` | builder | → `building` | builder slots, `review_rounds` |
 | 6 | resume | `building`, claim's session gone for `stalls.grace` | builder | stays (new claim, same worktree) | `resumes` |

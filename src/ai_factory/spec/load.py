@@ -128,6 +128,7 @@ _RULE_BY_PATH: list[tuple[Loc, int]] = [
     (("roles", "*", "harness"), 5),
     (("roles", "custom", "*", "harness"), 5),
     (("intake", "goals", "*", "key"), 16),
+    (("automations", "*", "rrule"), 6),
 ]
 
 

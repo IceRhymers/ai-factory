@@ -1,0 +1,27 @@
+# expect: 8 release.environments[2].stage
+# Two staging environments.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+release:
+  environments:
+    - {name: dev,     stage: test}
+    - {name: staging, stage: staging}
+    - {name: preprod, stage: staging}
+    - {name: prod,    stage: prod}

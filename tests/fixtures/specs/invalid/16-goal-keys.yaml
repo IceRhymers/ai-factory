@@ -1,0 +1,35 @@
+# expect: 16 intake.goals[1].key
+# Two goals with one key.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {}
+  builder:   {}
+  reviewer:  {}
+  ci_medic:  {}
+  release:   {}
+  clarifier: {}
+  janitor:   {}
+  product:   {}
+
+intake:
+  goals:
+    - {key: ops-health, goal: Keep every job green}
+    - {key: ops-health, goal: Cut flaky tests}
