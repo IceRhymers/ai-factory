@@ -1,28 +1,34 @@
-# Spike results: S1–S7, S9, S10, S13 and S13b
+# Spike results: S1–S7, S9, S10, S10d, S13 and S13b
 
-S1–S7 ran on 2026-12-01, S13 and S13b on 2026-12-02, and S9 and S10 on
-2026-12-02 and 2026-12-03. All ran against a local Omnigent 0.23.0 server on
-macOS, with Claude Code 2.1.325 and Codex 0.172.0. Inference went through the
-Databricks AI Gateway. The spike bundles and the REST driver were throwaway and
-are not in this repo. The spikes themselves are defined in
-[open-questions.md](open-questions.md#spikes).
+S1–S7 ran on 2026-12-01, S13 and S13b on 2026-12-02, S9 and S10 on 2026-12-02
+and 2026-12-03, and S10d on 2026-12-03. All ran against a local Omnigent 0.23.0
+server on macOS, with Claude Code 2.1.325 and Codex 0.172.0. Inference went
+through the Databricks AI Gateway. Every spike but S10d also ran its Omnigent
+hosts on that Mac, where Omnigent's seatbelt sandbox wrapped each session's
+terminal. S10d ran its host in a Linux container
+([below](#s10d-inference-as-the-principal-on-a-clean-host)). The spike bundles
+and the REST driver were throwaway and are not in this repo. The spikes
+themselves are defined in [open-questions.md](open-questions.md#spikes).
 
-**Whose config this was.** The spikes ran on an employee laptop. Its
-organisation manages Claude Code's and Codex's config there, and managed config
-overrides what Omnigent passes. Both managed configs pin the model route to the
-owner's own AI Gateway login. So every harness turn in these spikes used the
-owner's route, whatever its bundle said, and none ran as a factory's service
-principal ([S10](#s10-factory-identities-in-a-session)). The results show that
-the harnesses work on the AI Gateway. They don't show Omnigent's own routing.
+**Whose config this was.** The spikes before S10d ran on an employee laptop.
+Its organisation manages Claude Code's and Codex's config there, and managed
+config overrides what Omnigent passes. Both managed configs pin the model
+route to the owner's own AI Gateway login. So every harness turn in those
+spikes used the owner's route, whatever its bundle said, and none ran as a
+factory's service principal ([S10](#s10-factory-identities-in-a-session)).
+Those results show that the harnesses work on the AI Gateway, and that a
+factory can run on the owner's login. They don't show Omnigent's own routing;
+S10d does.
 
 The managed Claude Code settings also turn off bypass mode
 (`permissions.disableBypassPermissionsMode`), allow only the managed permission
 rules, turn on Claude Code's command sandbox, and add hooks, plugins, telemetry
-and commit and PR attribution. So no claude-native session in these spikes ran
+and commit and PR attribution. So no claude-native session in those spikes ran
 in `bypassPermissions`, although Omnigent launched them with it: they ran in
-`auto`. That probably explains S13b's launch-mode finding
-([below](#s13b-a-second-host-and-the-plan-chat)). The managed files predate all
-the spikes, so this applies to every one of them.
+`auto`. That explains S13b's launch-mode finding
+([below](#s13b-a-second-host-and-the-plan-chat)): on S10d's host, without
+managed settings, the mode held. The managed files predate all the spikes, so
+this applies to every one before S10d.
 
 ## Summary
 
@@ -36,9 +42,10 @@ the spikes, so this applies to every one of them.
 | S6 | **Pass** for every dispatch path, but workers start in the foreman's workspace. | Superseded by S7c: the Brain creates worker sessions (`factory_dispatch`). |
 | S7 | **Pass**. A fresh worktree per run; never removed unless the archive asks for it. | Only the `release` automation uses `base_branch`. Worker sessions get server-made worktrees; archiving with `delete_worktree` cleans them up. |
 | S9 | **Pass**. An ask waited 19 h 42 min across a restart of the Omnigent server, and was answered over REST. Notices stayed open, and their presses could be read back. An ask is lost when its host goes down. | `escalation.deadline` of up to 23 h stands. Restart Omnigent only through Omnigent. A lost ask's answer goes to the item, as planned. |
-| S10 | **Pass** for GitHub and the Databricks CLI: after the first installation token expired, pushes and PRs came from the App's bot, and the CLI ran as the principal. **Fail** for inference: the host's org-managed Claude Code and Codex config sent every turn through the owner's own login. Sessions also loaded the owner's own setup until factory-only config was set (S10b). | A factory host must have no org-managed harness config that pins inference or turns off bypass mode; `aif doctor` checks. Each factory host runs with factory-only config: its own `HOME`, Claude, Codex, `gh`, git and Databricks config. S10d runs inference as the principal on a clean host. |
+| S10 | **Pass** for GitHub and the Databricks CLI: after the first installation token expired, pushes and PRs came from the App's bot, and the CLI ran as the principal. **Fail** for inference: the host's org-managed Claude Code and Codex config sent every turn through the owner's own login. Sessions also loaded the owner's own setup until factory-only config was set (S10b). | To run as the principal, a factory host must have no org-managed harness config that pins inference or turns off bypass mode; `aif doctor` checks. Each factory host runs with factory-only config: its own `HOME`, Claude, Codex, `gh`, git and Databricks config. S10d ran inference as the principal on a clean host. |
+| S10d | **Pass** for inference as the principal on both harnesses, on a clean Linux container, through a `gateway` provider; a `databricks`-kind provider gave claude-native no login. claude-native ran in `bypassPermissions`, and a relaunch after a host restart kept it. codex-native kept `full-access` too. The principal's usage is in `system.ai_gateway.usage`, not `system.serving.endpoint_usage`; so is the owner's, with each row's harness session ID. The same host ran inference as the owner from a login made on it; its processes ran past the token's hour and refreshed it, and a relaunch kept claude-native's other launch args. Omnigent's bubblewrap sandbox can't start in a rootless container. Four sessions in 2 GB ran out of memory. An idle session's processes stop after an hour, and its next message relaunches it. | The factory host's Omnigent config has a `gateway` provider named after the factory, minting with Omnigent's token helper. Inference identity is a per-factory choice (Q17). No launch-mode pin. The budget's record reads a view of the principal's rows (Q6). A factory host per factory, deployed with its Brain. Container hosts turn Omnigent's sandbox off (Q18). `aif doctor` checks memory. |
 | S13 | **Pass with gaps**: workers and automation runs are filed and keep their labels. Children are neither filed nor labelled, and deleting a project doesn't unfile its sessions. The second host and the web UI click are in S13b. | Plan's config uses the web UI's keys; the Brain always names the host and the project. `aif` deletes a project only after its sessions and automations, and re-points them when it re-creates one. |
-| S13b | **Pass with a gap**: two factories ran builders at once, each on its own host. Stopping one host didn't disturb the other, and its sessions carried on when it came back. A new session from Plan's "+" starts the intake agent on the factory's host, in the clone. But a claude-native session relaunched after its host restarts runs in `auto` mode, not `bypassPermissions`, probably because of the host's managed settings. | The Brain checks the factory's host before it dispatches. Until S10d shows the `auto` came from the host, the Brain pins the launch mode of the sessions it starts back to the role's mode. Owners start Plan chats from the project's "+". |
+| S13b | **Pass with a gap**: two factories ran builders at once, each on its own host. Stopping one host didn't disturb the other, and its sessions carried on when it came back. A new session from Plan's "+" starts the intake agent on the factory's host, in the clone. But a claude-native session relaunched after its host restarts ran in `auto` mode, not `bypassPermissions`, because of the host's managed settings (S10d). | The Brain checks the factory's host before it dispatches. No launch-mode pin: on a clean host the mode holds (S10d). Owners start Plan chats from the project's "+". |
 
 ## S1: harness and inference
 
@@ -56,13 +63,14 @@ executor:
 
 | Harness | Result |
 |---|---|
-| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. Omnigent launched the process with `--permission-mode bypassPermissions`, but this host's managed settings turn bypass mode off, so it ran in `auto` ([above](#spike-results-s1s7-s9-s10-s13-and-s13b)). The session label `omnigent.claude_native.permission_mode` says `auto` either way: Omnigent reads it from the terminal. S13b found that a relaunch uses `auto` too ([below](#s13b-a-second-host-and-the-plan-chat)). |
+| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. Omnigent launched the process with `--permission-mode bypassPermissions`, but this host's managed settings turn bypass mode off, so it ran in `auto` ([above](#spike-results-s1s7-s9-s10-s10d-s13-and-s13b)). The session label `omnigent.claude_native.permission_mode` says `auto` either way: Omnigent reads it from the terminal. S13b found that a relaunch uses `auto` too ([below](#s13b-a-second-host-and-the-plan-chat)). On S10d's host, without managed settings, it said `bypassPermissions` ([below](#s10d-inference-as-the-principal-on-a-clean-host)). |
 | `codex-native` | Pass on Codex 0.172.0 with `permission_mode: full-access`, which launches `--sandbox danger-full-access --ask-for-approval never`. Omnigent passed model provider `omnigent_databricks` and model `system.ai.gpt-6-2-sol`. |
 | `codex` | Fail. Inference works, but writes are blocked: Codex's read-only sandbox and a crashing seatbelt helper ("Lost the os_env helper"). `os_env: {type: caller_process, sandbox: {type: none}}` didn't help. Codex 0.142.0-alpha was refused outright ("brokered authentication requires a stable Codex 0.146.0 or newer"). |
 | `claude-sdk` | Fail. The model replies but has no shell or file tools without extra `tools` config. |
 | `opencode-native` | Not run: the host's opencode is older than the harness requires. |
 
-Not checked: whether the usage shows up in Databricks. That moves to Q6.
+Not checked: whether the usage shows up in Databricks. That moves to Q6, and
+S10d found it ([below](#s10d-inference-as-the-principal-on-a-clean-host)).
 
 S10 later found where these routes came from. Claude Code's requests went
 where the host's org-managed Claude Code settings point, and Codex used the
@@ -339,9 +347,11 @@ own logs and the config each harness read showed where inference had gone:
   (`/Library/Application Support/ClaudeCode/managed-settings.json`). Its
   `env.ANTHROPIC_BASE_URL` and `apiKeyHelper` are the owner's gateway and
   login. Managed settings also win over the `--settings` that Omnigent passes,
-  so no bundle could have changed this on this host. Omnigent's source shows
-  the route it would apply itself: a named provider of kind `databricks` in the
-  host's Omnigent config, which the bundle refers to. S10d tests it.
+  so no bundle could have changed this on this host. Omnigent's source
+  suggested the route it would apply itself: a named provider of kind
+  `databricks` in the host's Omnigent config, which the bundle refers to. On
+  S10d's clean host that gave no route either; a provider of kind `gateway`
+  did ([below](#s10d-inference-as-the-principal-on-a-clean-host)).
 - **codex-native.** Omnigent wrote an `omnigent_databricks` provider for the
   factory's workspace and passed `-c model_provider="omnigent_databricks"`.
   Its token command came from the owner's per-user gateway setup state for
@@ -377,17 +387,139 @@ provider, whose helper found no owner login under the factory `HOME`, and got
 
 What this means for the design:
 
-- A factory's host must have no org-managed Claude Code or Codex config that
-  pins the model route, or every agent runs as whoever that config names.
-  Nor may managed Claude Code settings turn off bypass mode, or claude-native
-  agents run in `auto` whatever their role says. Employee laptops often have
-  both. `aif doctor` refuses such a host, and lists any other managed settings
-  it finds (hooks, plugins, permission rules, sandbox, attribution,
+- To run as the principal, a factory's host must have no org-managed Claude
+  Code or Codex config that pins the model route, or every agent runs as
+  whoever that config names. Nor may managed Claude Code settings turn off
+  bypass mode, or claude-native agents run in `auto` whatever their role says.
+  Employee laptops often have both. `aif doctor` refuses such a host in
+  `principal` mode and warns in `owner` mode (Q17), and lists any other managed
+  settings it finds (hooks, plugins, permission rules, sandbox, attribution,
   telemetry), since they reach every agent too.
-- Each factory's host runs with factory-only config: its own `HOME`, the S10b
-  settings, and a `python3` first on `PATH` that can import `omnigent`.
-- S10d runs both harnesses as the principal on a VM or container without
-  managed config.
+- Each factory's host runs with factory-only config: its own `HOME` and the
+  S10b settings. S10d's `gateway` provider runs the token helper with
+  Omnigent's own Python, so no `python3` needs to come first on `PATH`.
+- S10d ran both harnesses as the principal in a container without managed
+  config.
+
+## S10d: inference as the principal on a clean host
+
+S10d ran a factory host where no org-managed config could change the route: a
+Linux container on the Mac, connected to the Mac's Omnigent server. It used
+S10's principal, and checked where each turn's inference went and whose token
+it carried. Arm A ran as the principal. Arm B ran as the owner, from a login
+made on the host.
+
+| Part | Set up as |
+|---|---|
+| The machine | Debian 12 (arm64) in a rootless container with about 2 GB of memory: Claude Code 2.1.325, Codex 0.172.0, Omnigent 0.23.0 in a Python environment of its own, the Databricks CLI, git and tmux. No `/etc/claude-code` and no `/etc/codex` |
+| The factory host | `omnigent host --server <the Mac's server> --no-open --non-interactive`, as one Unix user whose `HOME` held no person's login, profile, per-user gateway setup state or harness config |
+| Databricks | S10's principal, still with only `workspace-consume`, and its M2M profile in the host's Databricks file, mounted read-only |
+| Bundles | for each provider below, a claude-native agent in `bypassPermissions` and a codex-native agent in `full-access`, each naming the provider with `auth: {type: provider, name: <provider>}` and each with `os_env: {sandbox: {type: none}}` (below) |
+
+The providers, in the host's Omnigent config:
+
+```yaml
+providers:
+  factory-sp:                       # arm A: the principal
+    kind: gateway
+    anthropic:
+      base_url: https://<workspace>/ai-gateway/anthropic
+      auth_command: <Omnigent's python> -m omnigent.inner.databricks_token --profile <factory profile> --host https://<workspace>
+      models: {default: system.ai.claude-sonnet-5-5, sonnet: …, opus: …, haiku: …}
+    openai:
+      base_url: https://<workspace>/ai-gateway/codex/v1
+      wire_api: responses
+      auth_command: <the same command>
+      models: {default: system.ai.gpt-6-1-sol}
+  factory-dbx:                      # control: the route S10 expected
+    kind: databricks
+    profile: <factory profile>
+  factory-owner:                    # arm B: as factory-sp, minting from the owner's profile
+    kind: gateway
+    …
+```
+
+| When (UTC) | Step | Result |
+|---|---|---|
+| 12-03 21:54 | the first two sessions, with Omnigent's default sandbox | routing resolved to `factory-sp` for both, but no terminal started: "linux_bwrap sandbox requires the 'bwrap' binary on PATH" |
+| 22:37 | t0: two new arm A sessions with the sandbox off. Each turn listed the names of its model and Databricks environment variables and what its `HOME` held, and wrote a file in its worktree | pass (below) |
+| 22:39 | the control: a session per harness on `factory-dbx` | claude-native: Omnigent found the profile but configured no route (no base URL, no `apiKeyHelper`), and Claude Code showed "Not logged in · Run /login". codex-native's ended in the next step, before its first turn |
+| 22:40 | four sessions at once | the container ran out of memory. The host process was killed, and every session ended with it |
+| 22:42 | the host started again, with the same folders | same host id. The two control sessions were archived |
+| 22:43 | t2: a message to each arm A session | each relaunched in its worktree with its conversation, and answered. claude-native ran `claude --resume … --permission-mode bypassPermissions`, and its saved `terminal_launch_args` still said `bypassPermissions`. codex-native's resumed thread ran with sandbox `danger-full-access` and approval `never`, as Codex's log shows |
+| 22:45 | arm B: `databricks auth login` on the host, as the host's user | the owner's U2M profile, in a Databricks file of its own, with its token cache under the factory `HOME` |
+| 23:43 | none: both arm A sessions had been idle for an hour | each session's runner, and its harness with it, stopped: "runner idle timeout reached after 3600.0s with no active work; shutting down" ([Other findings](#other-findings)) |
+| 23:50 | t1: a message to each arm A session | each relaunched, resumed and answered, as at t2: routing `factory-sp`, claude-native in `bypassPermissions`, codex-native in `danger-full-access` and `never`. So no process had lived past the hour; arm B checked that |
+| 23:52 | arm A archived; `runner.idle_timeout_s: 9000` added to the host's config, so arm B's processes outlive the hour; t0: two arm B sessions, claude-native's created with `terminal_launch_args` `["--strict-mcp-config", "--permission-mode", "bypassPermissions"]` | pass (below) |
+| 12-04 01:00 | t1: a message to each arm B session, 68 min after its processes started | the same processes answered, with routing `factory-owner`, claude-native in `bypassPermissions` and codex-native in `danger-full-access` and `never`. The owner's token had expired; the turn refreshed it on the host (the token cache was rewritten at 01:00:05, with a new expiry an hour later). No auth errors in Codex's log |
+| 01:01 | the host process stopped with SIGTERM, and started again; t2: a message to each arm B session | each relaunched, resumed, with routing `factory-owner`. claude-native ran `claude --resume … --strict-mcp-config --permission-mode bypassPermissions`, and its saved `terminal_launch_args` were unchanged; codex-native ran `danger-full-access` and `never` |
+
+**t0, arm A.** Every source agreed that inference ran as the principal, in the
+factory's workspace:
+
+| Check | claude-native | codex-native |
+|---|---|---|
+| Omnigent's routing (runner log) | "native-claude routing: provider 'factory-sp'", with the workspace's `/ai-gateway/anthropic` and the factory's model | "native-codex routing: provider 'factory-sp' (spec auth)" |
+| What the harness got | `ANTHROPIC_BASE_URL`, the three model names and an `apiKeyHelper` that runs the provider's `auth_command`. No API key in its environment and no `.credentials.json` | `-c model_provider="omnigent_provider"`, with the provider's base URL and `auth_command` |
+| Where requests went | the provider's base URL | every workspace named in Codex's own log is the factory's |
+| Permission mode | footer "bypass permissions on"; label `bypassPermissions` | "YOLO mode": `--sandbox danger-full-access --ask-for-approval never` |
+| Whose token | the `auth_command`, run on the host: SCIM `Me` is the principal | the same |
+
+**Usage (Q6).** Every one of arm A's requests, from t0, t2 and t1, was in
+`system.ai_gateway.usage` within about half an hour; the table's newest rows
+were 18 to 26 minutes old. None was in
+`system.serving.endpoint_usage`. Each row has:
+
+| Column | Arm A's rows |
+|---|---|
+| `requester`, `requester_type`, `auth_mode` | the principal's application ID (not its numeric ID or name), `SERVICE_PRINCIPAL`, `OAUTH` |
+| `workspace_id` | the factory's workspace. The table holds the whole account's requests, by everyone |
+| `destination_model`, `api_type` | `claude-sonnet-5-5` on `anthropic/v1/messages`, and one request to `claude-haiku-5-5`, the provider's `haiku` model; `gpt-6-1-sol` on `openai/v1/responses` |
+| `user_agent`, `session_metadata.coding_agent` | `claude-cli/2.1.325 (external, cli, client-app/omnigent)` and `claude-code`; `omnigent-probe/0.172.0 …` and `codex` |
+| `session_metadata.client_session_id` | the harness's own session ID, which Omnigent keeps as the session's `external_session_id`, on every request but one per codex-native session: its first turn also made one small request (about 4,100 input tokens) on a side thread with an ID of its own |
+| `input_tokens`, `output_tokens`, `token_details` | token counts, with cache reads; no price |
+
+Omnigent's own figure, on each session, had a cost for both, but token counts
+only for codex-native.
+
+**Arm B login.** The host can't see the owner's own profiles or token cache, so
+the owner logged in again, as the host's user. `databricks auth login` printed
+a URL. The login's callback port, 8020, was forwarded from the Mac into the
+container, so the Mac's browser finished the login. The `factory-owner`
+provider's `auth_command` sets `DATABRICKS_CONFIG_FILE` to that file and names
+its profile; run on the host, its token's SCIM `Me` is the owner.
+
+**t0, arm B.** Both sessions ran as the owner, through the same host:
+
+| Check | claude-native | codex-native |
+|---|---|---|
+| Omnigent's routing (runner log) | "native-claude routing: provider 'factory-owner'" | "native-codex routing: provider 'factory-owner' (spec auth)" |
+| What the harness got | an `apiKeyHelper` that runs the owner's `auth_command`, with its `DATABRICKS_CONFIG_FILE` and profile | the same command as `omnigent_provider`'s auth |
+| Permission mode | footer "bypass permissions on"; label `bypassPermissions` | `danger-full-access` and `never`, in Codex's log |
+| Other launch args | `--strict-mcp-config` kept, in the saved `terminal_launch_args` and on the running process, and after a relaunch (01:01) | |
+
+Arm B's requests were in `system.ai_gateway.usage` too, with the owner's user
+name as the requester, `USER` and `OAUTH`. Matching `client_session_id` to the
+two sessions' `external_session_id` found all but codex-native's side request,
+about 5% of its tokens. So in `owner` mode the record could count the
+factory's sessions apart from the owner's own use, missing only those side
+requests.
+
+**Memory.** With nothing running, the container used about 480 MB; with an
+idle factory host, about 840 MB; with two sessions, about 1.45 GB. Claude Code
+took about 200–250 MB, Codex under 100 MB, and each of Omnigent's processes
+(the host, and each session's runner and bridges) about 160–200 MB. Those
+figures count shared memory more than once. Four sessions in 2 GB ran out of
+memory, and the kernel killed the host. That is why the control's codex-native
+session never took a turn.
+
+**Sandbox.** Omnigent's default sandbox on Linux is bubblewrap (`linux_bwrap`).
+Without `bwrap` on `PATH`, Omnigent starts no terminal. In a default rootless
+container with bubblewrap installed, `bwrap --dev /dev` can't mount a new
+`/dev/pts` ("Permission denied"), and Omnigent's `bwrap` arguments include
+`--dev /dev`, so it would fail the same way; that wasn't run through Omnigent.
+So every S10d bundle had `os_env.sandbox.type: none`. Every spike before ran
+under seatbelt on macOS.
 
 ## S13: Omnigent projects
 
@@ -540,10 +672,12 @@ Omnigent reads a claude-native session's mode from the footer of Claude Code's
 terminal and saves it into `terminal_launch_args`, replacing an existing
 `--permission-mode` and keeping the other args. On this host, the managed
 settings turn bypass mode off, so Claude Code ran in `auto` from the start, and
-the footer said so ([above](#spike-results-s1s7-s9-s10-s13-and-s13b)). The
-pinned args then relaunched into the same `auto`. On a host without managed
-settings the footer would say `bypassPermissions` and nothing would change.
-S10d checks this. If it holds, the Brain's launch-mode pin isn't needed.
+the footer said so ([above](#spike-results-s1s7-s9-s10-s10d-s13-and-s13b)). The
+pinned args then relaunched into the same `auto`. On S10d's host, without
+managed settings, the footer said `bypassPermissions`, the saved args kept it,
+and a relaunch after a host restart ran in it
+([S10d](#s10d-inference-as-the-principal-on-a-clean-host)). So the Brain needs
+no launch-mode pin.
 
 **Cleanup.** Archiving the builders with `delete_worktree` removed each
 worktree within 20 s, each by its own host; the branches stayed. Omnigent 0.23
@@ -561,6 +695,12 @@ has no route to delete a connected host, so host 2 stays listed as offline.
 | `GET /v1/info` reports `session_orchestration: true`, `scripted_sessions: false` and `session_message_max_chars: 32000`. | `aif doctor` reads these. |
 | In a new workspace, the principal's OAuth token request answered `400` about half the time for the first few minutes, then always worked. | A credential check retries a few times before it reports a failure, and `aif apply` waits for one good token after creating a secret. |
 | The Omnigent host runs `gh auth token` every 60 s, to see whether the Copilot harness is ready. With the shim first on the host's `PATH`, these calls reach the shim. | The shim passes `gh auth token` through to the real `gh` without minting a token. |
+| The AI Gateway records its requests in `system.ai_gateway.usage`, not `system.serving.endpoint_usage` (S10d). | The budget's record layer reads the new table, through a view of the principal's rows (Q6). |
+| Codex has no metadata for the gateway's model names: "Unknown model system.ai.gpt-6-1-sol is used. This will use fallback model metadata" (S10d). | Turns worked. Codex's context-window figure may be the fallback's, so watch compaction in long codex-native sessions. |
+| An idle session's runner stops after an hour with no work, and its harness with it: "runner idle timeout reached after 3600.0s with no active work; shutting down" (S10d). The timeout is `runner.idle_timeout_s` in the host's Omnigent config. The next message relaunched each session, resumed and in its launch mode. In Omnigent's source, turns, async tools, timers and approvals count as work, and a pending ask holds the runner for up to 24 h. | `aif` keeps the default, so idle sessions free their memory. It fits S9: an ask waited 19 h 42 min, and `escalation.deadline` stays at most 23 h. |
+| A host process stopped with SIGTERM, or killed for memory, ends its sessions' harnesses but leaves their tmux servers running, a few MB each (S10d). | On Linux the factory host's systemd unit stops every process in its cgroup, systemd's default (`KillMode=control-group`), and a container stops with its processes. Not checked under launchd. |
+| Without a ChatGPT login, Codex logs "remote control requires ChatGPT authentication" about once a second for as long as it runs (S10d). | Noise only: turns weren't affected. |
+| On Linux without bubblewrap, Codex logs "Codex could not find bubblewrap on PATH … Codex will use the bundled bubblewrap" (S10d), even in `full-access`, which runs no Codex sandbox. | Noise in `full-access`. A Linux factory host installs bubblewrap anyway, for Omnigent's sandbox (Q18). |
 
 ## Decisions taken from the results
 
@@ -582,16 +722,16 @@ Decided with the owner on 2026-12-01 (recorded in the ADR, decisions 16–18):
 
 ## Still open
 
-- Q6: whether gateway usage can be measured per factory (S1 didn't check, and
-  no spike's inference ran as a principal).
+- Q6: pricing the principal's rows and comparing them with Omnigent's figure
+  over a real day; and whether `owner` mode's budget uses the record, matched
+  to the factory's sessions by `client_session_id` (S10d matched all but
+  codex-native's side requests).
 - S8: scout deduplication (before M4).
-- S10d (new): both harnesses' inference as the factory's principal, on a VM or
-  container without org-managed Claude Code or Codex config, routed by a named
-  `databricks` provider in the host's Omnigent config (before M2). The same
-  run checks that claude-native runs in `bypassPermissions` and keeps it after
-  a relaunch, without the Brain's pin.
+- Q17: whether `owner` mode also deploys the dev target as the owner.
+- Q18: Omnigent's bubblewrap sandbox on a Linux VM, with the git, `gh` and
+  Databricks CLI calls a worker makes under it.
 - After S13b: a second host as a real second Unix user (S13b used one Unix
-  user with separate folders), and codex-native's saved launch mode after a
-  relaunch.
+  user with separate folders).
 - Q14: S10b's settings keep the owner's setup out of a session, except
-  org-managed config. S10d confirms them on a clean host.
+  org-managed config. S10d's host had none of the owner's setup to keep out,
+  so it didn't test them further.

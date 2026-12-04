@@ -1,6 +1,7 @@
 # ADR 0001: ai-factory, an initializer for AI factories
 
-- Status: accepted, 2026-12-02
+- Status: accepted, 2026-12-02; decisions 19 and 23 amended, and decision
+  20's table name corrected, 2026-12-03
 - Date: 2026-12-01
 
 ## Context
@@ -51,31 +52,47 @@ up a factory for your business, rooted in code.
 | 16 | **The Brain creates worker sessions.** The foreman calls `factory_dispatch(action_id)`. The Brain claims the item, creates the session over REST with a `git` block so Omnigent makes the worker's worktree, sends the first message, and binds the claim to the session. | Claude Code resets its shell to the session's workspace, so a worker must start in its own worktree. Claims are never pending. Nothing changes when the Brain becomes a Databricks App, since Omnigent makes the worktree on the host. ([spike results](../design/spike-results.md)) | The foreman creating `same_host` sessions (workers start in the foreman's workspace); `sys_session_create(placement="host")` (needs the `scripted_sessions` server feature, off by default). |
 | 17 | **Owner questions take two routes.** A worker that needs the answer asks with AskUserQuestion in its own session; an answer that arrives by comment or deadline is delivered to that session over REST. Gates, triage and the escalations the survey opens itself are Inbox notices with one button per option, posted by the foreman; the Brain polls for the pressed button. | An ask keeps the worker's context. A notice needs no session to wait for it and survives the session that posted it. No session waits hours only to relay a question. | A clarifier session in "ask" mode for every escalation (holds a session for up to the 24-hour limit); interrupting a waiting worker when the answer arrives another way. |
 | 18 | **Escalations have two or three options.** | Inbox items take at most three buttons and AskUserQuestion at most four, so three fits both. Anything else goes in a comment ending in `/answer <option>`. | Two to four options (the fourth would have no Inbox button). |
-| 19 | **The factory acts as itself; setup runs as you.** `aif init` and `aif apply` use your GitHub and Databricks logins. The running factory uses only its own identities: a GitHub App installed on its two repos, a Databricks service principal for inference and the dev target, one principal per staging and prod environment that signs in from GitHub Actions through federation, and Unity Catalog connections for sources ([operations.md](../design/operations.md#identity-the-factory-acts-as-itself)). | Nothing stops when a person's login expires or a person leaves. The bot's authorship lets the owner approve the factory's PRs. Access and spend belong to the factory, so they can be granted, measured and limited on their own. Agents run with full permissions (decision 8), so these grants are the real boundary. | The owner's `gh` login and Databricks profile (mercury); personal access tokens; staging or prod credentials on the host. |
-| 20 | **Spend is measured per principal and capped twice.** The survey uses Omnigent's live usage; the Brain reconciles the principal's rows in `system.serving.endpoint_usage` hourly, and the higher figure counts. An AI Gateway rate limit on the principal is the backstop ([operations.md](../design/operations.md#spend)). | The survey only sees sessions it knows about; the gateway limit holds whatever sent the requests. | A budget tied to one person; Omnigent's usage alone. |
+| 19 | **The factory acts as itself; setup runs as you.** `aif init` and `aif apply` use your GitHub and Databricks logins. The running factory uses only its own identities: a GitHub App installed on its two repos, a Databricks service principal for inference and the dev target, one principal per staging and prod environment that signs in from GitHub Actions through federation, and Unity Catalog connections for sources ([operations.md](../design/operations.md#identity-the-factory-acts-as-itself)). *Amended 2026-12-03: inference may run as the owner instead, chosen per factory ([below](#amendments)).* | Nothing stops when a person's login expires or a person leaves. The bot's authorship lets the owner approve the factory's PRs. Access and spend belong to the factory, so they can be granted, measured and limited on their own. Agents run with full permissions (decision 8), so these grants are the real boundary. | The owner's `gh` login and Databricks profile (mercury); personal access tokens; staging or prod credentials on the host. |
+| 20 | **Spend is measured per principal and capped twice.** The survey uses Omnigent's live usage; the Brain reconciles the principal's rows in `system.ai_gateway.usage` hourly, and the higher figure counts. An AI Gateway rate limit on the principal is the backstop ([operations.md](../design/operations.md#spend)). *Table corrected 2026-12-03 ([below](#notes-from-later-spikes)).* | The survey only sees sessions it knows about; the gateway limit holds whatever sent the requests. | A budget tied to one person; Omnigent's usage alone. |
 | 21 | **Unattended by default.** Every process runs under a service manager. `aif drain` makes a planned restart safe, and the factory resumes by itself. The Brain always has one status and one reason, with history. A failing credential stops only what depends on it ([operations.md](../design/operations.md#why-did-it-stop)). | A 24/7 factory is mostly unwatched. When it stops, the owner needs the reason in one line, not a search through logs. | Manual restarts with a bootstrap script; a single healthy/unhealthy flag. |
 | 22 | **Each factory files its sessions into four Omnigent projects**: Plan (intake, clarification, the scout, grooming, the Architect), Build (builders, ci_medic, daily roles), Review (reviewers, testers, custom checks) and Operations (ticks, the release train, the janitor) ([protocol.md](../design/protocol.md#omnigent-projects)). | The owner sees planning, building and reviewing apart, with the factory's own machinery out of the way. Projects are flat, so each phase is a project rather than a folder inside one. | One project per factory; five, with Release separate; using projects to decide which sessions belong to the factory (anyone can move a session). |
-| 23 | **One Omnigent server can run several factories.** Each has its own Brain (process, port, store, kill switch), App, principals, clone, agents, automations, projects and Inbox topics, all named after the factory, and acts only on sessions running its own agents. They share the host and its Unix user by default; a Unix user and `omnigent host` per factory is the option when owners differ ([operations.md](../design/operations.md#several-factories-on-one-omnigent)). | Omnigent is the owner's platform for more than the factory, and demos run two factories side by side. Each factory repo pins its own `ai-factory` version, so each needs its own Brain. | One Brain for several factories; an Omnigent server per factory; a Unix user per factory by default. |
+| 23 | **One Omnigent server can run several factories.** Each has its own Brain (process, port, store, kill switch), factory host (an `omnigent host`), App, principals, clone, agents, automations, projects and Inbox topics, all named after the factory, and acts only on sessions running its own agents. They may share a Unix user; a Unix user per factory is the option when owners differ ([operations.md](../design/operations.md#several-factories-on-one-omnigent)). *Amended 2026-12-03: a factory host per factory ([below](#amendments)).* | Omnigent is the owner's platform for more than the factory, and demos run two factories side by side. Each factory repo pins its own `ai-factory` version, so each needs its own Brain. | One Brain for several factories; an Omnigent server per factory; a Unix user per factory by default; one factory host for several factories. |
+
+### Amendments
+
+Agreed with the owner on 2026-12-03, after spike S10d
+([spike results](../design/spike-results.md#s10d-inference-as-the-principal-on-a-clean-host)).
+
+| # | Amendment | Why | Rejected |
+|---|---|---|---|
+| 19 | **Whose login runs inference is chosen per factory** (`inference.identity`, [Q17](../design/open-questions.md)). `principal` is decision 19 as written: the factory's service principal. `owner` runs inference with the owner's own Databricks login, made once on the factory host. `aif init` asks, suggesting `owner` for trying a factory and `principal` for one that runs 24/7. GitHub is the factory's App in both. | Owners want to try a factory with the Databricks login they already have, and many work laptops can only run inference as their user. A factory that runs 24/7 still needs the principal: nothing then stops when a person's login expires, and its spend is its own. | Principal only; the owner's login only. |
+| 23 | **A factory host per factory**, deployed with its Brain as one unit: two services on a laptop or VM, one Databricks App in M5. A second factory is a second deployment against the same server. The host is a service of its own, not a child process of the Brain. | The host is the factory's working half, so its `HOME`, harness config and Databricks file are the factory's alone, and a host going down stops only its own factory. A host stops with its parent process (spike S9), and its sessions stop with it (S10d), so a Brain restart must not take the host down. | One factory host shared by the factories on a server (the earlier default); the host as a child process of the Brain. |
 
 ### Notes from later spikes
 
-These don't change the decisions above. Spike S10 ran after the ADR was
-accepted ([spike results](../design/spike-results.md#s10-factory-identities-in-a-session)).
+These don't change the decisions above. Spikes S10 and S10d ran after the ADR
+was accepted
+([spike results](../design/spike-results.md#s10-factory-identities-in-a-session)).
 
 - **Decision 8.** Org-managed Claude Code settings can turn bypass mode off
   (`permissions.disableBypassPermissionsMode`), and then claude-native agents
-  run in `auto` whatever their role says. No spike's claude-native agent ran in
-  `bypassPermissions`. `aif doctor` refuses such a host for the factory's
-  agents.
-- **Decision 19.** Shown for GitHub and the Databricks CLI, past the first
-  token's hour. Not yet shown for inference: on the test laptop, org-managed
-  harness config sent every turn through the owner's login. Spike S10d tests
-  inference as the principal on a host without it.
-- **Decision 23.** Factory sessions never run on the host the owner's own
-  sessions use: they run on a factory host with factory-only config
-  ([operations.md](../design/operations.md#several-factories-on-one-omnigent)).
-  Proposed, not yet decided: a factory host per factory by default, even under
-  one Unix user.
+  run in `auto` whatever their role says. That is why no claude-native agent
+  ran in `bypassPermissions` before S10d. On a host without managed settings it
+  did, and kept it after a relaunch (S10d). `aif doctor` refuses a host whose
+  managed settings turn it off in `principal` mode, and warns in `owner` mode.
+- **Decision 19.** Shown for GitHub and the Databricks CLI past the first
+  token's hour (S10), and for inference on both harnesses (S10d): on a clean
+  Linux host, every turn ran as the principal, in the factory's workspace,
+  through a `gateway` provider. The same host also ran inference as the owner,
+  and a session's harness ran past the owner's token's hour, refreshing it on
+  the host. The principal's sessions relaunched after Omnigent's idle timeout
+  instead (below), so no one process ran past the hour as the principal; its
+  profile mints a new token each time, through the same command.
+- **Decision 20.** The AI Gateway records its requests in
+  `system.ai_gateway.usage`, not `system.serving.endpoint_usage`: the
+  principal's S10d requests were in the first only, about half an hour later,
+  with its application ID as the requester. The table name is corrected above;
+  the decision stands.
 
 ## What carries over from mercury-factory
 
@@ -160,22 +177,38 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   host with factory-only config: its own `HOME`, Claude Code, Codex, `gh`, git
   and Databricks config (Q14,
   [operations.md](../design/operations.md#several-factories-on-one-omnigent)).
-- **A bundle's `auth: {type: databricks}` gives claude-native no model
-  route**, and codex-native's token command prefers the per-user gateway setup
-  state under `HOME` to the bundle's profile (spike S10). → Each harness is
-  routed by a named `databricks` provider in the factory host's Omnigent
-  config, which the bundles name, and the factory `HOME` holds no per-user
-  state. Spike S10d tests this.
+- **A bundle's `auth: {type: databricks}` gives claude-native no model route,
+  and nor does a provider of kind `databricks`**: on a factory `HOME`, Claude
+  Code starts "Not logged in" (spikes S10 and S10d). codex-native's token
+  command prefers the per-user gateway setup state under `HOME` to the
+  bundle's profile (S10). → The factory host's Omnigent config declares a
+  provider of kind `gateway`, which every bundle names. It gives the
+  workspace's `/ai-gateway/anthropic` and `/ai-gateway/codex/v1` routes, the
+  factory's model names and one `auth_command` that mints from the profile
+  `inference.identity` picks. Omnigent passes that command to Claude Code as
+  its `apiKeyHelper` and to Codex as its provider's auth command (S10d). The
+  factory `HOME` holds no per-user state.
 - **codex-native gives its app server a deny-by-default environment, and runs
   commands in a login shell.** → The factory host lists
   `DATABRICKS_CONFIG_FILE` in `OMNIGENT_RUNNER_ENV_PASSTHROUGH`, and the
   factory's Codex config sets `allow_login_shell = false`.
 - **Sessions don't get `DATABRICKS_CONFIG_PROFILE`.** → Commands pass
   `--profile`.
-- **For an M2M profile, Omnigent mints tokens with
-  `python3 -m omnigent.inner.databricks_token`**, run with whichever `python3`
-  comes first on `PATH`. → A `python3` that can import `omnigent` comes first
-  on the factory host's `PATH`; `aif doctor` checks.
+- **Omnigent's token helper, `python -m omnigent.inner.databricks_token`,
+  needs `--host` as well as `--profile`**, or it prints nothing. With a
+  `databricks` provider, Omnigent runs it with whichever `python3` comes first
+  on `PATH` (spike S10). → The `gateway` provider's `auth_command` runs it with
+  the Python of Omnigent's own environment, by full path, and both flags;
+  `aif doctor` runs the command and checks whose token it returns (S10d).
+- **Omnigent runs every session's terminal in a sandbox by default**: seatbelt
+  on macOS, bubblewrap (`linux_bwrap`) on Linux. Without `bwrap` on `PATH`, no
+  terminal starts, and Omnigent's `bwrap` call can't mount `/dev/pts` in a
+  default rootless container (spike S10d). Every earlier spike ran under
+  seatbelt. → A Linux factory host installs bubblewrap. A container host, a
+  Databricks App included (M5), renders `os_env.sandbox.type: none` into every
+  bundle, and the container is the boundary
+  ([Q18](../design/open-questions.md)). `aif doctor` starts a terminal on the
+  factory host to check.
 - **Signalling the Omnigent server breaks its restart.** The pidfile goes with
   the old server, a desktop app starts a second server on another port, and
   the host refuses to reconnect (spike S9). → Restart Omnigent only through
@@ -203,13 +236,19 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   get `503` and new sessions on it get `400`; other hosts carry on, and its
   sessions resume with their conversation once it is back (spike S13b). → The
   survey checks the factory's host; the factory is `down` while it is offline.
-- **Omnigent rewrites a claude-native session's saved launch mode to `auto`**
-  soon after its terminal starts, whatever the bundle says, and a relaunch
-  uses the saved mode (spike S13b). Omnigent saves the mode Claude Code's
-  terminal shows, and that host's managed settings had turned bypass mode off,
-  which probably caused it (spike S10). → Until S10d checks on a host without
-  managed settings, the Brain pins it back to the role's mode on the sessions
-  the factory starts.
+- **Omnigent saves a claude-native session's launch mode from its terminal's
+  footer**, and a relaunch uses the saved mode. Where managed settings turn
+  bypass mode off, that is `auto`, whatever the bundle says (spike S13b). On a
+  host without them it stays `bypassPermissions`, and a relaunch after a host
+  restart kept it, with the session's other launch args (spike S10d). → No launch-mode pin; the managed settings are
+  `aif doctor`'s check (below).
+- **A session's runner stops after an hour with no work**
+  (`runner.idle_timeout_s` in the host's Omnigent config, 3600 by default),
+  and its harness with it. Its next message relaunches it, resumed and in its
+  launch mode (spike S10d). Turns, async tools, timers and approvals count as
+  work, and, in Omnigent's source, a pending ask holds the runner for up to
+  24 hours. → `aif` keeps the default, so idle sessions free their memory; an
+  `escalation.deadline` stays under 24 hours (above).
 - **No native Jira integration.** → A Jira tracker adapter in the Brain; a
   Jira MCP server for discovery and the scout.
 - **Managed Omnigent on Databricks** has no recurring schedules and no custom
@@ -217,16 +256,20 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
 
 ## Harness constraints (Claude Code and Codex)
 
-From spike S10 ([spike results](../design/spike-results.md#s10-factory-identities-in-a-session)).
+From spikes S10 and S10d ([spike results](../design/spike-results.md#s10-factory-identities-in-a-session)).
 
 - **Org-managed config wins over Omnigent.** Claude Code's managed settings and
   Codex's managed config override the launch args, `--settings` and `-c`
   values that Omnigent passes, and a factory's own config too. Organisations
   use them to pin the model route to each employee's login, turn off bypass
   mode, and add hooks, plugins, permission rules, attribution and telemetry. →
-  A factory host has no managed config that pins inference or turns off bypass
-  mode; `aif doctor` refuses one that does, and lists the other managed
-  settings it finds. Many employee laptops can't be factory hosts.
+  In `principal` mode, `aif doctor` refuses a factory host whose managed config
+  pins inference or turns off bypass mode, since every agent would run as the
+  employee. In `owner` mode it warns, and lists what applies instead: the
+  organisation's route and workspace, `auto` instead of `bypassPermissions`,
+  and the managed rules, hooks, plugins, attribution and telemetry. Every spike
+  before S10d ran that way and passed. In both modes it lists the other
+  managed settings it finds.
 - **Claude Code's `--mcp-config` adds to the user's MCP servers** unless
   `--strict-mcp-config` is passed too, and a bundle can't add launch args
   beyond the permission mode. → The Brain launches worker sessions with
@@ -247,7 +290,8 @@ From the public Databricks and GitHub documentation, and spike S10.
   default, and a manifest can't narrow it.** → `aif apply` checks that the
   installation lists only the two repos, and mints tokens for them by name.
 - **`databricks auth token` refuses an M2M profile** ("only supports U2M"). →
-  Omnigent's `python3` fallback mints the principal's token (above).
+  The provider's `auth_command` is Omnigent's own token helper (above), which
+  mints for M2M and U2M profiles alike.
 - **The AI Gateway refuses a principal without the `workspace-consume`
   entitlement**; S10 needed no grant per model. → `aif apply` grants the
   entitlement.
@@ -257,9 +301,10 @@ From the public Databricks and GitHub documentation, and spike S10.
 - **A U2M connection holds a person's refresh token.** → `m2m` wherever the
   provider has a machine credential. `u2m_shared` names its owner, and the
   Brain checks it and shows whose login it is.
-- **`system.serving.endpoint_usage` is readable only by admins by default.** →
-  `aif apply` asks for `SELECT` for the factory's principal; without it, the
-  budget uses Omnigent's figure alone.
+- **`system.ai_gateway.usage` is readable only by admins by default, and holds
+  the whole account's gateway requests.** → `aif apply` asks an admin for a
+  view of the factory principal's own rows, and `SELECT` on it for the
+  principal; without it, the budget uses Omnigent's figure alone.
 - **AI Gateway rate limits count per minute or per hour, not per day.** → The
   gateway limit catches runaways; the daily budget is the survey's.
 - **Databricks access tokens last an hour, and bundle MCP servers get static
@@ -281,17 +326,24 @@ From the public Databricks and GitHub documentation, and spike S10.
   two repos, its model endpoints, its connections and the dev target. Per-role
   tokens would narrow it further, later.
 - Setting a factory up needs an org owner and a workspace admin once: for the
-  App, the principals, the connections and the system table grant.
-- Factories that share a Unix user and a factory host share what it can read,
-  so one factory's agents could read another's App key and principal secret.
-  That is fine when one person owns both; for different owners, `aif doctor`
-  recommends a Unix user and factory host per factory.
-- A factory host must have no org-managed Claude Code or Codex config that
-  pins inference or turns off bypass mode. Many employee laptops have one, so
-  trying a factory may need a VM or container.
-- If the factory's service principal fails, no agent can run, so no Inbox
-  notice can be posted. The problem then shows only on the Brain page and in
-  `aif status`.
+  App, the principals, the connections, and the usage view and its grant.
+- Each factory runs its own Omnigent host, so a second factory costs a second
+  host process and its memory.
+- Factories that share a Unix user share what it can read, even with a factory
+  host each, so one factory's agents could read another's App key and
+  principal secret. That is fine when one person owns both; for different
+  owners, `aif doctor` recommends a Unix user per factory.
+- In `principal` mode, a factory host must have no org-managed Claude Code or
+  Codex config that pins inference or turns off bypass mode. Many employee
+  laptops have one, so they run a factory in `owner` mode, or the factory runs
+  on a VM or in a container.
+- In `owner` mode, the factory's agents can use the owner's Databricks login
+  for anything the owner can reach, not only inference, because they run with
+  full permissions as the user that holds it. Its spend is mixed with the
+  owner's own, and inference stops when that login does.
+- If the identity that runs inference fails (the principal, or the owner's
+  login in `owner` mode), no agent can run, so no Inbox notice can be posted.
+  The problem then shows only on the Brain page and in `aif status`.
 - With Inbox-only notifications, nothing reaches the owner's phone in v1 unless
   they open Omnigent.
 - Notices reach the Inbox only through a tick, so a gate or a triage question

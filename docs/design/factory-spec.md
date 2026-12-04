@@ -39,7 +39,7 @@ tracker:
 
 omnigent:
   server: http://127.0.0.1:6767
-  host: auto                      # host that runs agents; auto needs exactly one connected, else name it
+  host: acme                      # the factory's own host, set up by `aif apply`; defaults to factory.name
   project_prefix: Acme            # projects "Acme · Plan", "Acme · Build", …; defaults to display_name
   token_env: AIF_OMNIGENT_TOKEN   # the owner's token; only when Omnigent login is on
 
@@ -47,12 +47,13 @@ identity:                         # the running factory acts as itself; only set
   github:
     app: acme-factory             # GitHub App on both repos; `aif apply` creates it (one click by an org owner)
   databricks:
-    service_principal: acme-factory   # inference and the dev target; created by `aif apply`
+    service_principal: acme-factory   # the dev target, and inference in principal mode; created by `aif apply`
     profile: acme-factory         # OAuth M2M CLI profile `aif apply` writes on the host
   warn_before: 14d                # notice ahead of any credential's known expiry
 
 inference:
-  provider: databricks            # Databricks AI Gateway / model serving, as identity.databricks
+  provider: databricks            # Databricks AI Gateway / model serving
+  identity: principal             # principal: as identity.databricks | owner: your own login on the factory host
   harness: claude-native          # default for every role (spike S1); or codex-native
   models:                         # aliases → AI Gateway model names (doctor checks they exist)
     strong: system.ai.claude-opus-4-8
@@ -158,11 +159,11 @@ limits:
     resumes: 2
   stalls:    {grace: 20m, orphan_after: 6h}
   backlog:   {min_ready: 3}       # product grooms when fewer items are ready
-  budget:                         # spend by the factory's principals, all roles (operations.md#spend)
+  budget:                         # spend by the factory's agents, all roles (operations.md#spend)
     usd_per_day: 150
     warn_at: 80%                  # one notice: raise today's budget or keep it
     on_exceeded: hold
-    gateway_tokens_per_hour: 2000000   # AI Gateway limit on the principal; catches what the survey can't see
+    gateway_tokens_per_hour: 2000000   # AI Gateway limit on the principal (principal mode); catches what the survey can't see
   host:      {max_worktrees: 20, min_free_disk_gb: 20}
 
 escalation:
@@ -194,10 +195,10 @@ brain:
 | `factory` | `name` is a lowercase slug of at most 20 characters, unique among the factories on the Omnigent server ([operations.md](operations.md#several-factories-on-one-omnigent)). |
 | `repos` | `adopt` requires an existing repo with a default branch; `stacks` apply only to `create`. |
 | `workspace` | `clone` must be outside every human checkout. Worker worktrees aren't configured: Omnigent creates them in `<clone>-worktrees/` ([protocol.md](protocol.md#claims-and-worktrees)). |
-| `omnigent` | `host` must be named when more than one host is connected, as when each factory runs as its own Unix user. `project_prefix` names the factory's four projects ([protocol.md](protocol.md#omnigent-projects)) and must be unique on the server. |
+| `omnigent` | `host` names the factory's own host, which `aif apply` sets up and runs as a service next to the Brain ([operations.md](operations.md#several-factories-on-one-omnigent)). It defaults to `factory.name` and must be unique on the server; a host that runs another factory's or your own sessions is refused. `project_prefix` names the factory's four projects ([protocol.md](protocol.md#omnigent-projects)) and must be unique on the server. |
 | `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses. |
-| `identity` | What the running factory acts as ([operations.md](operations.md#identity-the-factory-acts-as-itself)). `aif apply` creates the App and the service principal when they don't exist, asking for an org owner or workspace admin when you aren't one. `databricks.profile` may name an existing profile instead; if it is a person's, `aif doctor` warns that the factory runs as that person. Staging and prod principals are named `<factory>-<environment>` unless an environment sets `service_principal`. |
-| `inference` | Every role resolves to a harness and a model, and every call runs as `identity.databricks`. A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
+| `identity` | What the running factory acts as ([operations.md](operations.md#identity-the-factory-acts-as-itself)). `aif apply` creates the App and the service principal when they don't exist, asking for an org owner or workspace admin when you aren't one. `databricks.profile` may name an existing profile instead; if it is a person's, `aif doctor` warns that the factory runs as that person. Staging and prod principals are named `<factory>-<environment>` unless an environment sets `service_principal`. The factory's principal is created in both inference modes, since the dev target deploys as it ([Q17](open-questions.md)). |
+| `inference` | Every role resolves to a harness and a model. `identity` says whose login every call runs as: `principal`, the default, is `identity.databricks`; `owner` is your own Databricks login, made once on the factory host. `aif init` asks ([operations.md](operations.md#whose-login-runs-inference)). A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
 | `connections` | Each key is a source MCP server: a Unity Catalog external MCP service (`<catalog>.<schema>.<service>`) that `aif apply` registers, with `auth` `m2m` (a machine credential held by the connection) or `u2m_shared` (one person's login, shared; `owner` names them). `expires_after` is the provider's refresh-token lifetime, if it has one. A scout source of kind `slack` uses `connections.slack` unless it names another with `connection`. |
 | `roles` | Catalog roles take `enabled`, `model`, `harness`, `max_concurrent` and `overlay` (a file appended to the catalog prompt). Custom roles also need `description`, `prompt` and `wiring`. |
 | `pipeline.checks` | `kind: review` checks run in `in-review`, `kind: test` checks in `testing`. `paths` limits a check to PRs touching those globs. With no test checks, items go from `in-review` to `ready-to-merge`. |
@@ -205,10 +206,10 @@ brain:
 | `autonomy` | `merge`, `staging` and `prod` gate the release path. See [autonomy gates](protocol.md#autonomy-gates). Triage and clarification always go to the owner and are set under `intake`. |
 | `release.environments` | Optional: without it, the release train only merges and tags. When set, exactly one `staging` and one `prod` environment; any number of `test` ones. Each names a bundle target present in every stack's `databricks.yml`. `deploy_from: host` deploys from the host with `profile` (default: `identity.databricks.profile`); `deploy_from: actions` runs the monorepo's deploy workflow in the GitHub environment of the same name, signing in with workload identity federation ([operations.md](operations.md#environments-and-data), Q16). |
 | `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone, filed in their phase's project; `release` also gets `base_branch` for a fresh worktree per run. |
-| `limits` | Read by the survey on every call. `budget` is measured as in [operations.md](operations.md#spend); `gateway_tokens_per_hour` is set on the AI Gateway by `aif apply`. |
+| `limits` | Read by the survey on every call. `budget` is measured as in [operations.md](operations.md#spend); `gateway_tokens_per_hour` is set on the AI Gateway by `aif apply`, in `principal` mode only. |
 | `escalation` | Every escalation has two or three options, a default and a deadline; `approve` gates use `hold` as the default. `deadline` applies to worker asks and escalation notices; gates and triage have their own. |
 | `agents` | Everything here is rendered into every bundle. `permission: full` is the only value in v1 and becomes each harness's full-access mode. The renderer always adds `tool_groups.scheduled_tasks: false` (can't be overridden), writes tool names as the harness shows them (`mcp__omnigent__sys_*`, `mcp__omnigent__factory__*`), and starts every prompt with `WaitForMcpServers(["omnigent"])`. No bundle gets `spawn: true`: the Brain creates worker sessions, not the foreman. |
-| `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. `listen` is a port no other factory on the host uses. |
+| `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. `listen` is a port no other factory on the machine uses. |
 
 ## Validation rules
 
@@ -245,11 +246,14 @@ brain:
 16. Goal keys are unique slugs; `budget.warn_at` is below 100%.
 17. `omnigent.project_prefix` plus ` · Operations` fits Omnigent's 100-character
     project names.
+18. `inference.identity` is `principal` or `owner`; with `owner`,
+    `limits.budget.gateway_tokens_per_hour` is unset.
 
 `aif doctor` checks what can't be known statically: that the identities and
-connections answer (and when their credentials expire), endpoints and profiles
-exist, the bundle targets exist, and no other factory on the server already
-uses the `factory.name`, the `project_prefix` or the `brain.listen` port.
+connections answer (and when their credentials expire), that inference runs as
+`inference.identity` says, endpoints and profiles exist, the bundle targets
+exist, and no other factory on the server already uses the `factory.name`, the
+`omnigent.host`, the `project_prefix` or the `brain.listen` port.
 
 ## Runtime and structural fields
 

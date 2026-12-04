@@ -13,7 +13,8 @@ runs from the factory repo (`aif brain serve`). It has three jobs:
 Omnigent has no global pause ([ADR 0001](../adr/0001-ai-factory-initializer.md)),
 so the kill switch has to live here.
 
-Each factory has its own Brain, even when several share one Omnigent server.
+Each factory has its own Brain and its own Omnigent host, the factory host, even
+when several share one Omnigent server.
 **Factory sessions**, throughout, are the sessions running one of the
 factory's own agents (`<factory>-<role>`). The Brain never acts on any other
 session: not the owner's other work, and not another factory's
@@ -130,7 +131,6 @@ All of these were exercised against Omnigent 0.23 in the
 | `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
-| `PATCH /v1/sessions/{id}` `{"terminal_launch_args": ["--strict-mcp-config", "--permission-mode", "bypassPermissions"]}` | pin a claude-native session's launch args back after Omnigent rewrites its mode to `auto` (until S10d) |
 | `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
 | `GET /v1/inbox/items` | which notice buttons were pressed; notices are matched by `topic` |
 | `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
@@ -139,8 +139,11 @@ All of these were exercised against Omnigent 0.23 in the
 | `GET /v1/usage` | live spend for the budget (not yet exercised; Q6) |
 
 Outside Omnigent, the Brain calls GitHub as the factory's App, and Databricks
-as its service principal: credential checks, and an hourly query of the
-principal's rows in `system.serving.endpoint_usage` for the budget.
+as its service principal: credential checks, and in `principal` mode an hourly
+query of the principal's rows in `system.ai_gateway.usage`, through a view of
+its own rows, for the budget. In `owner` mode it also checks that your login on the factory host
+still mints a token
+([operations.md](operations.md#whose-login-runs-inference)).
 
 The Brain can't post Inbox items itself: Omnigent accepts posts only from agent
 sessions with the `user_inbox` tool group. That is why the survey hands notices
@@ -156,9 +159,8 @@ thin REST client (`ai_factory.omnigent`) for everything.
 | Inbox poll | about 60 s | reads `GET /v1/inbox/items` for the factory's topics; records when each notice was posted, which starts its deadline; applies pressed buttons (while killed it only records them, and the first survey after resume applies them) |
 | Chain kick retry | 2 min after a skipped kick | one retry ([protocol.md](protocol.md#automations)) |
 | Credential checks | 10 min, and before an automation that needs one | one cheap call per credential; a failure sets `degraded` and queues a credential notice; a pass closes it ([operations.md](operations.md#credential-health)) |
-| Spend reconcile | hourly | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
+| Spend reconcile | hourly, in `principal` mode | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
 | Drain watch | 30 s while draining | reports "safe to restart" once no factory session is running |
-| Launch-mode pin (until S10d) | 60 s | finds the open claude-native sessions the factory started (workers and automation runs) whose saved `terminal_launch_args` Omnigent has rewritten to `auto`, and sets them back to the role's launch args (`--strict-mcp-config` and the role's mode), so a session relaunched after a host restart keeps full permissions ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). Chats the owner starts keep the mode the owner picked. Omnigent saves the mode Claude Code's terminal shows, and on S13b's host managed settings had turned bypass mode off, which a pin can't undo. If S10d sees no rewrite on a host without them, this loop goes. |
 
 Expired defaults and `/answer` comments are applied by the next survey, not by
 a loop.
@@ -196,15 +198,17 @@ from those comments, and open notices from the Inbox by topic.
 | `mcp` token | agents, through their bundle's MCP config (by env var) | `/mcp` only, so an agent can't kill or resume the factory. `aif apply` writes it into each bundle before the upload, so the token sits in Omnigent's copy of each bundle; rotating it means `aif apply` re-adds the agents. |
 | Omnigent token | Brain → Omnigent | only when Omnigent login is on. It is the owner's, because projects and the Inbox belong to one Omnigent user |
 | GitHub App private key | Brain and agents → GitHub | the factory's App, installed on the factory repo and the monorepo only. `aif credential github` mints installation tokens (one hour) and caches them until five minutes before expiry; git gets them through a credential helper and `gh` through a shim ([operations.md](operations.md#identity-the-factory-acts-as-itself)) |
-| Service principal OAuth secret | Brain and agents → Databricks | the factory's principal: its model endpoints, its connections, the dev target. The Brain reads the secret's expiry and warns `identity.warn_before` ahead |
+| Service principal OAuth secret | Brain and agents → Databricks | the factory's principal: its model endpoints (in `principal` mode), its connections, the dev target. The Brain reads the secret's expiry and warns `identity.warn_before` ahead |
+| Your Databricks login on the factory host (`owner` mode only) | agents → the AI Gateway | inference. Agents could use it for anything you can reach, since they run as the user that holds it ([operations.md](operations.md#whose-login-runs-inference)). It refreshes itself; the Brain can't read when it expires, so it only checks it every 10 minutes |
 
 The private key sits with the other tokens in
 `~/.config/ai-factory/<factory>/env`, and the OAuth secret in the factory's
 profile in `~/.config/ai-factory/<factory>/databrickscfg`, a file of its own
 that the factory host names in `DATABRICKS_CONFIG_FILE`, not in
-`~/.databrickscfg`. Both are readable only by the factory's Unix user. No
-person's GitHub or Databricks login is used once the factory runs; the
-factory host's own config keeps the owner's out
+`~/.databrickscfg`. In `owner` mode your login is another profile in that file.
+All are readable only by the factory's Unix user. No person's GitHub login is
+used once the factory runs, nor, in `principal` mode, any person's Databricks
+login; the factory host's own config keeps the owner's own setup out
 ([operations.md](operations.md#several-factories-on-one-omnigent)).
 
 In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
@@ -222,27 +226,36 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | A worker's ask is lost (its host went down, or 24 h passed). A restart of the Omnigent server alone keeps it ([spike S9](spike-results.md#s9-long-waits)) | The ask is gone from the session's `pending_elicitations`, so the answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |
 | A credential fails | What depends on it stops; the status is `degraded`. | The credential notice links to the fix; the next passing check clears it ([operations.md](operations.md#credential-health)). |
-| The service principal fails | No agent can run, so no notice can be posted. | The page and `aif status` show it; fix the secret (`aif apply --rotate databricks`). |
-| Host reboots | Everything stops at once. | The services restart; dispatches are reconciled, stalled builders resumed ([operations.md](operations.md#restarts)). |
-| Only the factory's Omnigent host is down | Omnigent refuses messages (`503 runner_unavailable`) and new sessions (`400`) for that host, and queues nothing. Other hosts carry on. | The survey returns `go: false` and the status is `down` until `GET /v1/hosts` shows the host online. A dispatch that got the `400` is rolled back like any failed one. Once the host is back, a message relaunches a session with its conversation, in its worktree ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). |
+| The identity that runs inference fails: the principal, or your login in `owner` mode | No agent can run, so no notice can be posted. | The page and `aif status` show it. `aif apply --rotate databricks` replaces the principal's secret, or in `owner` mode logs you in on the factory host again. |
+| The machine reboots | Everything stops at once. | The services restart; dispatches are reconciled, stalled builders resumed ([operations.md](operations.md#restarts)). |
+| Only the factory host is down | Omnigent refuses messages (`503 runner_unavailable`) and new sessions (`400`) for that host, and queues nothing. Other factories, each on its own host, carry on. A Brain restart doesn't cause this: the host is a service of its own. | The survey returns `go: false` and the status is `down` until `GET /v1/hosts` shows the host online. A dispatch that got the `400` is rolled back like any failed one. Once the host is back, a message relaunches a session with its conversation, in its worktree ([spike S13b](spike-results.md#s13b-a-second-host-and-the-plan-chat)). |
 
 ## Deployment
 
-**v1, local.** `aif apply` installs a user service (launchd on macOS,
-`systemd --user` on Linux) that runs `aif brain serve` in the factory repo
-checkout on the Omnigent host, listening on `brain.listen`. Bundles reach it
-at `http://<brain.listen>/mcp`. Each factory on the host runs its own Brain as
-its own service, named after the factory; `aif init` gives each the next free
-port from 6790. For a factory that runs 24/7, the host is an always-on
-machine, not a laptop ([operations.md](operations.md#where-to-run-it)).
-SQLite is enough there, because the store can be rebuilt from the tracker.
+**v1, local.** A factory is deployed as two user services (launchd on macOS,
+`systemd --user` on Linux), both installed by `aif apply` and named after the
+factory: its factory host, `ai-factory-<factory>-host`, and its Brain,
+`ai-factory-<factory>`, which runs `aif brain serve` in the factory repo
+checkout, listening on `brain.listen`. They are separate services, not parent
+and child: a host stops with its parent process, and its sessions stop with it
+([operations.md](operations.md#where-to-run-it)), so the Brain can restart
+without ending the factory's work. Bundles reach the Brain at
+`http://<brain.listen>/mcp`. Each factory on the machine has its own pair;
+`aif init` gives each Brain the next free port from 6790. For a factory that
+runs 24/7, the machine is always on, not a laptop. SQLite is enough there,
+because the store can be rebuilt from the tracker.
 
-**Later, a Databricks App.** `brain/deploy/` gets an `app.yaml` and a
-`databricks.yml`; the store moves to Lakebase Postgres (`brain.store` becomes a
-Postgres URL); the page uses the App's OAuth and checks the user's email
-against `trust.directing_humans`; agents reach `/mcp` at the App URL with a
-service principal token. Omnigent moves with it to a self-managed deployment
-on Databricks Apps, which keeps automations. Dispatch doesn't change, because
-Omnigent creates worktrees on the host and the Brain only calls its REST API;
-worktree counts also come from Omnigent. The disk check moves from the Brain to
-the janitor, which reports it, because the Brain is no longer on the host.
+**Later, a Databricks App per factory.** One App holds a factory's Brain and its
+factory host, run as two processes under the App's own process manager; a
+second factory is a second App against the same Omnigent. `brain/deploy/` gets
+an `app.yaml` and a `databricks.yml`; the store moves to Lakebase Postgres
+(`brain.store` becomes a Postgres URL); the page uses the App's OAuth and
+checks the user's email against `trust.directing_humans`; agents reach `/mcp`
+at the App URL with a service principal token. The bundles render
+`os_env.sandbox.type: none`, because the App's container is the boundary
+([Q18](open-questions.md)), and the App's size bounds how many sessions can run
+at once ([operations.md](operations.md#where-to-run-it)). Omnigent moves to a
+self-managed deployment on Databricks Apps, which keeps automations. Dispatch
+doesn't change, because Omnigent creates worktrees on the factory host and the
+Brain only calls its REST API; worktree counts also come from Omnigent. The
+disk check stays with the Brain, which shares the App with the host.
