@@ -2,13 +2,16 @@
 
 An invalid fixture is `invalid/<rule>-<case>.yaml`. Its header names each
 issue it expects, one a line, as `# expect: <rule> <path>`; the path is left
-out for the spec as a whole. The issues must match exactly.
+out for the spec as a whole. The issues must match exactly. Fixtures run the
+full check, as `aif validate` does, so rule 13 fixtures render their bundles;
+their overlays are in `invalid/roles/`.
 """
 
 from pathlib import Path
 
 import pytest
 
+from ai_factory.render.files import check
 from ai_factory.spec import SpecReadError, load, parse, validate
 
 ROOT = Path(__file__).parent.parent
@@ -43,7 +46,7 @@ def test_invalid(path: Path) -> None:
     assert int(path.stem.split("-", 1)[0]) in {rule for rule, _ in expected}, (
         f"{path.name} expects no issue for the rule its name gives"
     )
-    issues = validate(load(path))
+    issues = check(load(path), path.parent).issues
     assert {(i.rule, i.path) for i in issues} == expected
     for issue in issues:
         assert issue.message

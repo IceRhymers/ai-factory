@@ -1,3 +1,6 @@
+"""The command line: aif render, validate and schema, their output and exit codes."""
+
+import json
 import shutil
 from pathlib import Path
 
@@ -11,6 +14,8 @@ runner = CliRunner()
 
 ROOT = Path(__file__).parent.parent
 ACME = ROOT / "examples" / "acme"
+VALID = ROOT / "tests" / "fixtures" / "specs" / "valid"
+INVALID = ROOT / "tests" / "fixtures" / "specs" / "invalid"
 
 
 @pytest.fixture
@@ -29,6 +34,9 @@ def test_version() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
     assert result.output.strip() == f"aif {__version__}"
+
+
+# aif render
 
 
 def test_render_writes_the_tree(factory: Path) -> None:
@@ -121,3 +129,76 @@ def test_render_warns_without_graphviz(factory: Path, monkeypatch: pytest.Monkey
     assert result.exit_code == 0
     assert "warning: Graphviz isn't installed, so docs/pipeline.svg isn't drawn" in result.stderr
     assert not (factory / "docs" / "pipeline.svg").exists()
+
+
+# aif validate
+
+
+def test_validate_a_valid_spec(factory: Path) -> None:
+    result = runner.invoke(app, ["validate", *_spec(factory)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"{factory / 'factory.yaml'} is valid.\n"
+    assert not (factory / "bundles").exists()
+
+    result = runner.invoke(app, ["validate", "--json", *_spec(factory)])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"valid": True, "issues": []}
+
+
+def test_validate_the_sample_specs() -> None:
+    for spec in (ACME / "factory.yaml", *sorted(VALID.glob("*.yaml"))):
+        result = runner.invoke(app, ["validate", "--spec", str(spec)])
+        assert result.exit_code == 0, result.output
+
+
+def test_validate_an_invalid_spec() -> None:
+    spec = INVALID / "3-builder-check.yaml"
+    result = runner.invoke(app, ["validate", "--spec", str(spec)])
+    assert result.exit_code == 1
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith(f"{spec}:")
+    assert lines[0].endswith("[rule 3]")
+    assert lines[-1] == "1 issue."
+
+    result = runner.invoke(app, ["validate", "--json", "--spec", str(spec)])
+    assert result.exit_code == 1
+    data = json.loads(result.stdout)
+    assert data["valid"] is False
+    [issue] = data["issues"]
+    assert list(issue) == ["rule", "path", "line", "message", "fix"]
+    assert issue["rule"] == 3
+    assert isinstance(issue["line"], int)
+
+
+def test_validate_runs_rule_13() -> None:
+    spec = INVALID / "13-overlay-tool.yaml"
+    result = runner.invoke(app, ["validate", "--json", "--spec", str(spec)])
+    assert result.exit_code == 1
+    [issue] = json.loads(result.stdout)["issues"]
+    assert issue["rule"] == 13
+    assert issue["path"] == "roles.reviewer.overlay"
+    assert issue["fix"] == "take it out of roles/reviewer-dispatch.md"
+
+
+def test_validate_a_spec_it_cant_read(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["validate", *_spec(tmp_path)])
+    assert result.exit_code == 2
+    assert result.stderr == f"{tmp_path / 'factory.yaml'} doesn't exist\n"
+
+    (tmp_path / "factory.yaml").write_text("spec_version: 1\nfactory: [\n")
+    result = runner.invoke(app, ["validate", "--json", *_spec(tmp_path)])
+    assert result.exit_code == 2
+    data = json.loads(result.stdout)
+    assert data["valid"] is False and data["issues"] == []
+    assert data["error"]["line"] == 3
+    assert data["error"]["message"].startswith("not valid YAML")
+
+
+# aif schema
+
+
+def test_schema() -> None:
+    result = runner.invoke(app, ["schema"])
+    assert result.exit_code == 0
+    assert result.stdout == (ROOT / "schema" / "factory-spec.v1.json").read_text(encoding="utf-8")
