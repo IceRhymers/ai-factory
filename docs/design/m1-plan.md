@@ -79,6 +79,7 @@ src/ai_factory/
   doctor/
     checks.py           each check: pass, warn or fail, with a fix
     managed.py          org-managed Claude Code and Codex config, read only
+    system.py           what doctor reads of the machine: memory, ports, commands
   provision/
     model.py            Resource, Change (create, update, delete, no-op, later, waiting), Plan
     context.py          what a provider is given, and the Provider protocol
@@ -132,7 +133,7 @@ generated file names the workspace. They change for `check.yml` (D7).
 
 | Command | Does | Exit codes |
 |---|---|---|
-| `aif doctor [--json]` | Runs the [checks below](#aif-doctor): the setup checks, then the factory's own once applied. Prints a fix for each failure | 0 nothing failed (warnings allowed), 1 a check failed, 2 can't read the spec |
+| `aif doctor [--json]` | Runs the [checks below](#aif-doctor): the setup checks, then the factory's own once applied. Prints a fix for each failure and warning. Writes nothing | 0 nothing failed (warnings allowed), 1 a check failed, 2 can't read the spec, or it's invalid |
 | `aif plan [--only <provider>] [--json] [--detailed-exitcode]` | Validates and renders in memory, reads the live state of each resource, and prints the changes. Writes nothing but `.aif/state.json` | 0; 1 an error; with `--detailed-exitcode`, 2 when there are changes |
 | `aif apply [--only <provider>] [--prune] [--yes]` | Plans, shows the plan and asks once, then applies it one provider at a time. `--prune` also deletes what the spec no longer has (D8) | 0 done, 1 failed, 3 stopped: waiting on someone else (D10) |
 | `aif retire --list [--write [--keep identities]]` | Lists what the factory has and its open work, into `.aif/retire/inventory.json`. `--write` also writes the default [retire plan](#the-retire-plan) | 0, 1 |
@@ -141,7 +142,7 @@ generated file names the workspace. They change for `check.yml` (D7).
 
 `aif retire` with neither flag starts the Architect, in M3; until then it says
 so. Every command takes `--spec <path>` and `--factory <name>`, which finds the
-factory repo through its registration. `plan` and `apply` take
+factory repo through its registration. `doctor`, `plan` and `apply` take
 `--databricks-profile` when more than one of your profiles points at the
 workspace. The providers for `--only` (D9) are `github`, `app`,
 `databricks`, `host` and `omnigent`, in the order `apply` runs them. With
@@ -231,7 +232,10 @@ Resources are found by deterministic names. `.aif/state.json`, git-ignored,
 caches their ids and the hash of each uploaded bundle; losing it costs one
 slower plan. A name that is taken on a server or account, but by nothing this
 factory's state or registration knows, is a clash: `plan` and `doctor` refuse
-it rather than adopt it.
+it rather than adopt it. The state keeps each resource by provider, kind and
+name, with the id the server gave it: agents, automations and projects under
+`omnigent`, and the factory host as `host`/`host`. Doctor's names check reads
+those ids, so T6 and T7 keep to them.
 
 ## Machine paths
 
@@ -308,20 +312,25 @@ the connections'. The setup checks run first; the factory's own run once
 
 | Check | Fails when | Task |
 |---|---|---|
-| Omnigent | the server can't be reached, is older than 0.23, or lacks `automations_enabled`, `inbox_items_available`, `session_orchestration` or `archive_worktree_cleanup` in `/v1/info`. Also when `accounts_enabled` is true: M1 supports login off only (T0) | T2 |
-| Your logins | `gh` has no login, or lacks a scope `apply` needs; no Databricks profile of yours points at the workspace, or its token is refused | T2 |
-| Names | another factory, or anything of yours, already uses the `factory.name` (agents, automations), the `project_prefix`, the `omnigent.host` or the Brain's port | T2 |
-| Managed config | in `principal` mode, Claude Code's or Codex's org-managed config pins inference, or turns bypass mode off. In `owner` mode this warns, and says what applies instead. Other managed settings are listed | T2 |
-| Models | a model in `inference.models` isn't in the AI Gateway's list, `GET /ai-gateway/v1/models`. Warns when a model's `api_types` lacks the harness's route; the list isn't strict, so that doesn't fail (T0) | T2 |
-| Tools | a tool is missing: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux`, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
-| The machine | warns with the `max_concurrent` and `max_worktrees` totals across the machine's factories, and the memory they need; recommends a Unix user per factory when two that share one have different owners | T2 |
+| Omnigent | the server can't be reached, is older than 0.23, or lacks `automations_enabled`, `inbox_items_available`, `session_orchestration` or `archive_worktree_cleanup` in `/v1/info`, at its top level or under `features`. Also when `accounts_enabled` is true: M1 supports login off only (T0), and the names on the server go unchecked | T2 |
+| Your logins | `gh` has no login, or lacks a scope `apply` needs: `repo`, `read:org` and `workflow`. Warns when GitHub lists no scopes for the token, as for a fine-grained one. No Databricks profile of yours points at the workspace, or its token is refused | T2 |
+| Names | the `factory.name` is registered to another repo; another factory on this machine, on the same server, uses the `project_prefix` or `omnigent.host`; any uses the Brain's port, or something listens on it. On the server: agents with the bundles' names, automations named `<factory>:…`, the four projects' names, or a connected host with the `omnigent.host`, that `.aif/state.json` doesn't record as the factory's own, by id. An offline host warns: a retired factory's stays listed | T2 |
+| Managed config | in `principal` mode, Claude Code's or Codex's org-managed config pins inference's route or login, turns bypass mode off, or can't be read. Bypass mode is off when Claude Code's `permissions.disableBypassPermissionsMode` is `disable`, or Codex's approval policy or sandbox allows less than `never` and `danger-full-access`. In `owner` mode these warn, and say what applies instead. Other managed keys warn, by name: values are never shown. The sources are Claude Code's managed settings, their drop-ins and `managed-mcp.json`; Codex's `managed_config.toml` and `requirements.toml`; and on macOS, both harnesses' managed preferences | T2 |
+| Models | a model the spec names, in `inference.models` or as a role's or automation's `model`, isn't in the AI Gateway's list, `GET /ai-gateway/v1/models`. Warns when a model's `api_types` lacks the harness's route; the list isn't strict, so that doesn't fail (T0) | T2 |
+| Tools | a tool is missing or too old: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux` 3.3 or newer, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
+| The machine | never fails. Totals `max_concurrent` (with the automations) and `max_worktrees` across the machine's factories, and the memory they need: 0.5 GB a session and 0.5 GB a factory host ([operations.md](operations.md#where-to-run-it)). Warns when that's more than the machine's memory, or a container's limit, or when the memory can't be read. Recommends a Unix user per factory when two that share one have different owners | T2 |
 | The App | it can't mint a token for the two repos by name, or its installation isn't `selected` with exactly those two | T4 |
 | The principal | its profile mints no token, SCIM `Me` isn't the principal, or the entitlement is missing. Warns `identity.warn_before` ahead of the secret's `expire_time` | T5 |
 | The factory host | it isn't connected, a `host.env` setting is missing, per-user gateway setup state for the workspace is under its `HOME`, or the provider's `auth_command` returns a token for anyone but `inference.identity`. Warns about plugins, hooks, MCP servers or skills under its `HOME` | T6 |
 | The sandbox | a command fails in a session of a `<factory>-doctor` agent on the factory host, or `agents.sandbox` doesn't match it (Q18). The agent has an `os_env` with the factory's sandbox, and the command runs through the session's shell route, with no model turn. Doctor deletes the session and the agent after (T0) | T6 |
 | The services | the factory host isn't under its unit | T6 |
 
-`--json` prints each check with its result, its message and its fix.
+Each finding passes, warns or fails, with a fix for each failure and most
+warnings. One that needs what failed is skipped: the models without your
+Databricks login, and the names on the server when it can't be read. `--json`
+prints each finding with its check, its result (`pass`, `warn`, `fail` or
+`skip`), its message and its fix. Doctor names the keys of managed config,
+never their values, and writes nothing.
 
 ## Tests
 
@@ -334,7 +343,7 @@ the connections'. The setup checks run first; the factory's own run once
 | Retire | the steps' order; what each `keep` leaves; a re-run after a stop; `--confirm`; the refusals |
 | Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim passes `gh auth token` through |
 | Host | `host.env`, the Omnigent config and the unit, for each mode and platform (golden files) |
-| Doctor | each check's pass, warning and failure, against the fakes and fixture config files |
+| Doctor | each check's pass, warning, failure and skip, against the fakes, managed config files under a test root, and a test machine's commands, memory and ports; the Omnigent and names checks against a real server too. No values from managed config in the output |
 | Omnigent | agents, projects and automations against a real Omnigent 0.23 server the test starts, with `opentelemetry-api` below 1.46 (T0). `pytest --omnigent` runs them; CI always does, and a plain `pytest` skips them |
 | Live | `pytest -m live`, never in CI: a test org or account, a workspace and an Omnigent server named by environment variables |
 
