@@ -4,3 +4,15 @@
 
 # macOS Finder metadata
 .DS_Store
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Not committed: a lock made here would record a private package index
+uv.lock
