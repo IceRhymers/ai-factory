@@ -64,9 +64,10 @@ src/ai_factory/
     context.py          spec + catalog → resolved roles: harness, model, project, tools
     jinja.py            sandboxed environment, StrictUndefined, the tool() helper
     bundle.py           a typed bundle model → config.yaml, instructions.md, tools/mcp/*.yaml
-    automations.py
+    automations.py      automations/<key>.yaml
     pipeline.py         DOT, then SVG through Graphviz
-    tree.py             writes the generated files; --check compares them
+    tree.py             the header and YAML; writes the generated files, --check compares them
+    files.py            every generated file, and the full check: rules 1–18 with 13
     omnigent_check.py   rule 13: Omnigent's loader and tool list, behind one module
   runtime/
     lifecycle.py        states, edges, lanes (data only in M0)
@@ -84,10 +85,13 @@ RRULEs) and `omnigent>=0.23,<0.24`. Graphviz is optional, for the SVG.
 | Command | Does | Exit codes |
 |---|---|---|
 | `aif validate [--json]` | Loads `factory.yaml`, checks rules 1–18, renders into a temporary directory and checks the bundles (rule 13). Never writes to the repo | 0 valid, 1 invalid, 2 can't read the spec |
-| `aif render [--check]` | Writes the generated files (below) into the factory repo. `--check` writes nothing and fails if a committed file differs from a fresh render | 0, 1 stale (`--check`), 2 invalid spec |
+| `aif render [--check]` | Checks the spec as `aif validate` does, then writes the generated files (below) into the factory repo. `--check` writes nothing and fails if a committed file differs from a fresh render | 0, 1 stale (`--check`), 2 invalid spec |
 | `aif schema` | Prints the FactorySpec's JSON Schema | 0 |
 
-`aif render` and `aif schema` are new; see [Decisions](#decisions).
+`aif render` and `aif schema` are new; see [Decisions](#decisions). Both
+`validate` and `render` take `--spec <path>`, default `factory.yaml`; the
+factory repo is the directory it is in. Results go to stdout; issues,
+warnings and errors to stderr.
 
 `--json` prints:
 
@@ -186,8 +190,8 @@ is tested in M2, when the canary runs.
 |---|---|
 | `PROTOCOL.md` | `protocol.md.j2` and the spec |
 | `bundles/<role>/config.yaml`, `instructions.md`, `tools/mcp/*.yaml` | the role's template, its overlay, `PROTOCOL.md` and the spec |
-| `automations/<key>.yaml` | the automation's template and the spec: name `<factory>:<key>`, agent, RRULE, time zone, prompt, project, `session_mode: new`, `base_branch` for `release`, `max_cost_usd`, model |
-| `docs/pipeline.dot`, `docs/pipeline.svg` | the spec: states, lanes with their roles, checks, gates with their modes, disabled roles in grey |
+| `automations/<key>.yaml` | the automation's template, or the prompt the spec names, and the spec (below) |
+| `docs/pipeline.dot`, `docs/pipeline.svg` | the spec: the intake modes that are on, the states items can reach, the checks in `in-review` and `testing`, the gates with their modes (the ones that aren't `auto` in orange), and the lanes with their roles, disabled roles in grey. The SVG only when Graphviz is installed |
 | `.github/workflows/check.yml` | `aif validate` and `aif render --check` on every PR. M1 adds `aif plan --detailed-exitcode` |
 
 A bundle is rendered for every role the spec lists, even with
@@ -206,9 +210,31 @@ environment, so they can use `tool()` too; literal `{{` needs `{% raw %}`.
 and once per role. A role keeps only the sections its `role.yaml` lists, cut
 from its own render, so they name its tools as its harness shows them. There,
 `tool()` writes a marker for a tool the role lacks instead of failing, and the
-render fails only if a marker is in a section the role keeps. Markdown files
-start with the generated line as an HTML comment; `instructions.md` has none,
-since the harness reads it verbatim and the preamble must come first.
+render fails only if a marker is in a section the role keeps.
+
+**The generated line.** Markdown files start with it as an HTML comment, then
+a blank line; YAML files as a `#` comment; DOT as a `//` comment; the SVG as
+an XML comment straight after its `<?xml …?>` declaration, which must come
+first. `instructions.md` has none, since the harness reads it verbatim and
+the preamble must come first.
+
+**Automations.** Each file holds what `aif apply` sends to
+`POST /v1/scheduled-tasks` (M1), with three keys it resolves first: `agent`
+and `project` are names, not ids, and `model` becomes `model_override`. The
+host and workspace are the factory host's, which the spec doesn't hold, and
+the file has no on/off state, since every task is created paused:
+
+| Key | Value |
+|---|---|
+| `name` | `<factory>:<key>` |
+| `agent` | `<factory>-<role>` |
+| `project` | the role's project, `<project_prefix> · <phase>` |
+| `rrule` | the spec's, or the key's default |
+| `timezone` | `factory.timezone` |
+| `session_mode` | `new` |
+| `base_branch` | `pipeline.base_branch`, for `release` only: a fresh worktree per run (S7) |
+| `max_cost_usd`, `model` | only when the spec sets them; `model` resolved from its alias |
+| `prompt` | a literal block. An automation prompt the spec names is rendered like an overlay, so it can use `tool()` |
 
 **What each bundle gets.** Every value comes from the ADR and the spikes:
 
@@ -262,7 +288,15 @@ Output is deterministic: fixed key order, LF line endings, no timestamps.
 Omnigent reads bundles with a YAML 1.1 loader, so YAML files quote any string
 that YAML 1.1 reads as something else, such as `on`, `yes`, `0755` or `12:30`.
 `--check` compares `pipeline.dot`, not the SVG, because Graphviz versions draw
-the same graph differently.
+the same graph differently. It ignores the version in the generated line;
+`aif render` rewrites a file whose version differs. `check.yml` pins
+`ai-factory==<version>`, so after an upgrade `--check` fails until the
+factory repo is rendered again, as it should.
+
+`aif render` owns `bundles/` and `automations/`: it removes any file in them
+it didn't render, such as a role taken out of the spec, and `--check` reports
+it. So overlays and prompts can't live there; the render refuses a prompt path
+under either.
 
 ## Rule 13: bundles Omnigent accepts
 
@@ -316,7 +350,7 @@ instead of a factory.
 | Spec | the factory-spec.md example validates; JSON Schema matches the committed file; every type rejects bad values |
 | Rules | at least one invalid fixture per rule, each failing with exactly the issues its header names (`# expect: <rule> <path>`, one a line); every valid fixture passes |
 | Lifecycle | `runtime/lifecycle.py` matches protocol.md's state and lane tables; each `role.yaml` matches the Factory MCP tool table |
-| Rendering | the golden tree for each sample spec (`pytest --update-golden` rewrites it); every catalog role renders on both harnesses; StrictUndefined catches a misspelt variable |
+| Rendering | the golden tree for each sample spec (`pytest --update-golden` rewrites it), compared as `--check` compares, so without the SVG; only acme's has one; every catalog role renders on both harnesses; StrictUndefined catches a misspelt variable |
 | Rule 13 | every rendered bundle passes all three parts; one broken bundle per part fails |
 | Prompts | no prompt edits `factory:*` labels; claude-native prompts start with the preamble; no prompt names an unregistered tool |
 | CLI | `validate --json` output, exit codes, `render --check` on a stale file |

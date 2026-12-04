@@ -106,22 +106,43 @@ A directing human can also label an issue `ready` themselves."""
 ROUTE = {route.mode: route for route in ROUTES}
 
 
-def reachable(first_states: set[str], *, test_checks: bool, environments: bool) -> list[str]:
-    """The states items can reach from `first_states`, in lifecycle order.
+def edges(*, test_checks: bool, environments: bool) -> dict[str, tuple[str, ...]]:
+    """The states each state leads to, in lifecycle order.
 
     With no test checks, `in-review` goes straight to `ready-to-merge`. With no
     environments, the release train tags `integrated` items as released.
     """
-    edges = {state.name: set(state.to) for state in STATES}
+    out = {state.name: state.to for state in STATES}
     if not test_checks:
-        edges["in-review"] = {"ready-to-merge", "changes-requested"}
+        out["in-review"] = ("ready-to-merge", "changes-requested")
     if not environments:
-        edges["integrated"] = {"released"}
+        out["integrated"] = ("released",)
+    return out
+
+
+Gate = Literal["merge", "staging", "prod"]
+
+
+def gates(*, environments: bool) -> dict[Gate, tuple[str, str]]:
+    """The edge each autonomy gate guards. With no environments there is no
+    staging, and the prod gate guards `integrated` to `released`."""
+    if not environments:
+        return {"merge": ("ready-to-merge", "integrated"), "prod": ("integrated", "released")}
+    return {
+        "merge": ("ready-to-merge", "integrated"),
+        "staging": ("integrated", "staged"),
+        "prod": ("staged", "released"),
+    }
+
+
+def reachable(first_states: set[str], *, test_checks: bool, environments: bool) -> list[str]:
+    """The states items can reach from `first_states`, in lifecycle order."""
+    leads_to = edges(test_checks=test_checks, environments=environments)
     seen: set[str] = set()
     todo = list(first_states)
     while todo:
         name = todo.pop()
         if name not in seen:
             seen.add(name)
-            todo.extend(edges[name])
+            todo.extend(leads_to[name])
     return [name for name in STATE_NAMES if name in seen]
