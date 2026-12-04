@@ -1,7 +1,8 @@
 # M0 plan: spec, catalog, rendering and `aif validate`
 
-**Status: draft for review, 2026-12-03.** No code is written until this plan is
-accepted.
+**Status: accepted, 2026-12-03**, with decisions 1–8 as proposed. T0 then
+changed decision 1: an agent gets the parts of `PROTOCOL.md` its role needs,
+not the whole file ([below](#decisions)).
 
 M0 is the first milestone in
 [initializer.md](initializer.md#milestones). It turns `factory.yaml` into the
@@ -85,7 +86,7 @@ RRULEs) and `omnigent>=0.23,<0.24`. Graphviz is optional, for the SVG.
 | `aif render [--check]` | Writes the generated files (below) into the factory repo. `--check` writes nothing and fails if a committed file differs from a fresh render | 0, 1 stale (`--check`), 2 invalid spec |
 | `aif schema` | Prints the FactorySpec's JSON Schema | 0 |
 
-`aif render` and `aif schema` are new; see [Decisions for you](#decisions-for-you).
+`aif render` and `aif schema` are new; see [Decisions](#decisions).
 
 `--json` prints:
 
@@ -201,10 +202,10 @@ so they can use `tool()` too; literal `{{` needs `{% raw %}`.
 | `executor.model` | the role's model, aliases resolved | `inference.models` |
 | `executor.config.harness` | `claude-native` or `codex-native` | S1 |
 | `executor.config.permission_mode` | `bypassPermissions` on claude-native, `full-access` on codex-native | decision 8, S1 |
-| `instructions` | `instructions.md`: the harness preamble, the role prompt with its overlay, then `PROTOCOL.md` | [Decisions for you](#decisions-for-you), 1 |
-| preamble | `WaitForMcpServers(["omnigent"])` on claude-native | Claude Code loads MCP tools on demand |
+| `instructions` | `instructions.md`: the harness preamble, the role prompt with its overlay, then the role's parts of `PROTOCOL.md`. At most 10,000 bytes on claude-native and 32,000 on codex-native | [Decisions](#decisions), 1; T0 |
+| preamble | on claude-native: `WaitForMcpServers` if offered, then one `ToolSearch` call that loads the role's tools. None on codex-native | Claude Code loads MCP tools on demand; Codex lists them at start (T0) |
 | `skills` | `none` | Q14 |
-| `tool_groups` | `scheduled_tasks: false`, always | agent-made automations wait for approval |
+| `tool_groups` | `scheduled_tasks`, `memory`, `policies`, `projects` and `browser` off for every role; `user_inbox` off for all but the foreman | agent-made automations wait for approval; [Decisions](#decisions), 3 |
 | `spawn` | never set | the Brain creates worker sessions (decision 16) |
 | `os_env` | `{sandbox: {type: none}}` on a container host, else absent | Q18 |
 | `tools/mcp/factory.yaml` | HTTP to `http://127.0.0.1:<brain.listen port>/mcp`, header `Authorization: Bearer ${AIF_MCP_TOKEN}` | S4. `aif apply` fills in the token before the upload, so it never enters git |
@@ -303,7 +304,7 @@ Each task is one PR, in this order. Sizes are relative.
 
 | # | Task | Size | Done when |
 |---|---|---|---|
-| T0 | Two checks on Omnigent 0.23 (below), on a throwaway agent that is deleted afterwards | S | the answers are in [spike-results.md](spike-results.md) |
+| T0 | Three checks on Omnigent 0.23 (below), on throwaway agents that are deleted afterwards | S | the answers are in [spike-results.md](spike-results.md#t0-tool-names-models-and-instruction-size) |
 | T1 | Package skeleton: `pyproject.toml`, `aif --version`, CI for this repo (ruff, mypy, pytest) | S | CI is green on an empty test |
 | T2 | Spec models, the loader with line numbers, JSON Schema, rule 1 | M | the example validates; rule 1 fixtures fail with their paths |
 | T3 | `runtime/lifecycle.py`; rules 2–12 and 14–18 | M | one fixture per rule fails as expected |
@@ -313,8 +314,8 @@ Each task is one PR, in this order. Sizes are relative.
 | T7 | Automations, the pipeline diagram, `check.yml`, `aif render [--check]` | M | golden trees for every sample spec |
 | T8 | `aif validate [--json]`, `aif schema`; docs updated | S | the done-when list at the top holds |
 
-**T0's checks.** Both are about what Omnigent passes to the harness, so they can
-run on any host:
+**T0's checks.** All three are about what Omnigent passes to the harness, so
+they can run on any host:
 
 1. What codex-native calls Omnigent's tools and a bundle's MCP tools, and
    whether it needs a preamble like `WaitForMcpServers`. Every spike recorded
@@ -324,17 +325,20 @@ run on any host:
    provider's default model, so per-role models (`strong`, `fast`) are
    untested.
 
+3. How long the instructions can be on each harness (added: see the risks).
+
 If the second shows that `executor.model` is ignored, the factory host's
-provider (M1) needs a model per role, and the renderer names it.
+provider (M1) needs a model per role, and the renderer names it. It isn't
+ignored ([T0](spike-results.md#t0-tool-names-models-and-instruction-size)).
 
-## Decisions for you
+## Decisions
 
-Proposals that M0 needs settled. On acceptance they go into factory-spec.md
-and initializer.md.
+Accepted on 2026-12-03, and recorded in factory-spec.md and initializer.md.
+Decision 1 is as T0 changed it.
 
 | # | Question | Proposal | Alternatives |
 |---|---|---|---|
-| 1 | How does an agent read `PROTOCOL.md`? Its sessions run in the monorepo clone, not the factory repo | Inline it: each bundle's `instructions.md` ends with the whole rendered `PROTOCOL.md` | a Factory MCP tool that returns it (needs the Brain up, and a model may skip the call); a path on the host (machine-specific bundles) |
+| 1 | How does an agent read `PROTOCOL.md`? Its sessions run in the monorepo clone, not the factory repo | Inline it: each bundle's `instructions.md` ends with the parts of the rendered `PROTOCOL.md` its role needs. The whole file is committed at the factory repo's root for people. **Changed by T0**: claude-native launches with the instructions on its command line, and tmux refuses a command over about 16 KB, so the whole file doesn't fit | a Factory MCP tool that returns it (needs the Brain up, and a model may skip the call); a path on the host (machine-specific bundles); the factory host's `$CLAUDE_CONFIG_DIR/CLAUDE.md` and `$CODEX_HOME/AGENTS.md` (untested: Omnigent's own launch config may skip them) |
 | 2 | How does the spec say a factory host is a container, so the sandbox is off (Q18)? | A new field `agents.sandbox: default \| none`, default `default`. `aif doctor` (M1) checks it against the host by starting a terminal | detect it at apply time (then the committed bundles don't show what runs) |
 | 3 | Which Omnigent tool groups do bundles turn off, beyond `scheduled_tasks`? | `memory` (agents are stateless; the tracker holds the state), `policies` (no policies by default, decision 8), `projects` (the Brain files sessions and can link PRs over REST) and `browser`, for every role; `user_inbox` for every role but the foreman, which posts the notices | only `scheduled_tasks`, as the docs say today |
 | 4 | New commands | `aif render [--check]` and `aif schema` | render only inside `plan` (M1), which leaves M0 nothing to show its output with |
@@ -350,6 +354,8 @@ and initializer.md.
   change then.
 - **Omnigent internals.** Rule 13 depends on two internal functions. The pin
   and the tests contain it; each Omnigent upgrade is a deliberate PR.
-- **The long instructions.** Inlining `PROTOCOL.md` (decision 1) makes every
-  prompt longer. A test caps `instructions.md` at a size T0 confirms Omnigent
-  and both harnesses take.
+- **The long instructions.** claude-native passes the instructions on the
+  command line it starts in tmux, which refuses commands over about 16 KB (T0).
+  Rule 13 caps `instructions.md` at 10,000 bytes on claude-native, as the shell
+  quotes it, which leaves room for Omnigent's other arguments. Overlays count
+  towards the cap.

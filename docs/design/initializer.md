@@ -19,7 +19,9 @@ with `--factory <name>`. One Omnigent server can run several factories
 | `aif init <name>` | both | Runs every step below in order, in a new local directory `<name>-factory/` that becomes the factory repo. Resumable: each step writes a checkpoint under `.aif/`, so a re-run continues where it stopped. `--recipe <name>` starts from a recipe; `--quick` skips discovery and the interview ([Recipes and the quick start](#recipes-and-the-quick-start)). |
 | `aif discover` | agentic | Runs (or re-runs) the Architect's crawl only and writes the discovery report. |
 | `aif propose` | agentic | Runs the interview and proposal steps from an existing discovery report. |
-| `aif validate` | code | Validates `factory.yaml` and the rendered bundles. `--json` for machine-readable errors (the Architect uses it). |
+| `aif validate` | code | Validates `factory.yaml` and the rendered bundles. `--json` for machine-readable errors (the Architect uses it). Writes nothing. |
+| `aif render` | code | Writes the generated files into the factory repo: `PROTOCOL.md`, `bundles/`, `automations/`, `docs/pipeline.dot` and `.svg`, and `check.yml`. `--check` writes nothing and fails if a committed file is stale; it compares the DOT, not the SVG. |
+| `aif schema` | code | Prints the FactorySpec's JSON Schema, for editors. |
 | `aif plan` | code | Renders, reads the current state of every resource, prints the diff. `--detailed-exitcode` for CI. |
 | `aif apply` | code | Applies the plan. Idempotent. Never changes an automation's on/off state except when creating it (paused). `--rotate <credential>` replaces one credential (`github`, `databricks`) and restarts what uses it. |
 | `aif upgrade` | code | Bumps the pinned `ai-factory` version in the factory repo, re-renders, opens a PR on the factory repo. |
@@ -222,17 +224,20 @@ every automation paused and updates the Brain's restore snapshot instead.
 ```
 factory.yaml            the FactorySpec (factory-spec.md)
 pyproject.toml          depends on ai-factory==<pinned>; uv.lock alongside
-PROTOCOL.md             rendered from the catalog and the spec; agents read it
+PROTOCOL.md             GENERATED: the protocol with the spec's values; each bundle
+                        inlines its role's parts of it
 roles/                  overlays: roles/<role>.md is appended to the catalog prompt
   <custom>.md           prompts for custom roles
 bundles/                GENERATED, committed for review, never edited by hand
   <role>/config.yaml …
+automations/            GENERATED: <key>.yaml, each automation's schedule and prompt
 docs/
   adr/0001-factory.md   why this factory looks the way it does
   discovery/report.md   findings with evidence links
-  pipeline.svg          rendered from the spec
+  pipeline.dot, .svg    GENERATED from the spec; `aif render --check` compares the DOT
 brain/deploy/           service unit now; app.yaml + databricks.yml later
-.github/workflows/check.yml   aif validate + aif plan --detailed-exitcode on PRs
+.github/workflows/check.yml   GENERATED: aif validate + aif render --check on PRs
+                        (M1 adds aif plan --detailed-exitcode)
 ```
 
 ### `<org>-monorepo`
@@ -260,7 +265,7 @@ factory labels through a PR, and the Architect records the existing layout in
 pyproject.toml
 src/ai_factory/
   cli/          Typer app: the commands above
-  spec/         pydantic FactorySpec, validation, JSON Schema export
+  spec/         pydantic FactorySpec, validation, JSON Schema export (schema/factory-spec.v1.json)
   catalog/
     roles/      Jinja prompt templates + role.yaml metadata (lanes, allowed transitions)
     automations/
@@ -280,7 +285,9 @@ src/ai_factory/
     ledger.py
   brain/        FastAPI app: UI, REST, MCP
 tests/
-  fixtures/     tracker snapshots and expected survey output
+  fixtures/     sample specs; tracker snapshots and expected survey output
+  golden/       the rendered tree for each sample spec
+examples/acme/  the factory-spec.md example, as a factory repo holds it
 ```
 
 Tests that matter most:

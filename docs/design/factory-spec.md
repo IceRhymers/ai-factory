@@ -183,6 +183,7 @@ agents:                           # defaults for every rendered bundle
   permission: full                # rendered per harness: bypassPermissions (claude-native), full-access (codex-native)
   policies: []                    # Omnigent policy specs, passed through; none by default
   guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
+  sandbox: default                # default: Omnigent's sandbox | none: off, for a container host (Q18)
 
 brain:
   listen: 127.0.0.1:6790          # one port per factory on the host; aif init picks the next free one
@@ -199,39 +200,47 @@ brain:
 | `repos` | `adopt` requires an existing repo with a default branch; `stacks` apply only to `create`. |
 | `workspace` | `clone` must be outside every human checkout. Worker worktrees aren't configured: Omnigent creates them in `<clone>-worktrees/` ([protocol.md](protocol.md#claims-and-worktrees)). |
 | `omnigent` | `host` names the factory's own host, which `aif apply` sets up and runs as a service next to the Brain ([operations.md](operations.md#several-factories-on-one-omnigent)). It defaults to `factory.name` and must be unique on the server; a host that runs another factory's or your own sessions is refused. `project_prefix` names the factory's four projects ([protocol.md](protocol.md#omnigent-projects)) and must be unique on the server. |
-| `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses. |
+| `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses; `kind: jira` parses, but fails as not supported yet until M5. |
 | `identity` | What the running factory acts as ([operations.md](operations.md#identity-the-factory-acts-as-itself)). `aif apply` creates the App and the service principal when they don't exist, asking for an org owner or workspace admin when you aren't one. `databricks.profile` may name an existing profile instead; if it is a person's, `aif doctor` warns that the factory runs as that person. Staging and prod principals are named `<factory>-<environment>` unless an environment sets `service_principal`. The factory's principal is created in both inference modes, since the dev target deploys as it ([Q17](open-questions.md)). |
 | `inference` | Every role resolves to a harness and a model. `identity` says whose login every call runs as: `principal`, the default, is `identity.databricks`; `owner` is your own Databricks login, made once on the factory host. `aif init` asks ([operations.md](operations.md#whose-login-runs-inference)). A role may set `harness` and `model` (an alias or a literal model name; the `databricks-*` serving-endpoint spellings work too). The v1 harnesses are `claude-native` and `codex-native`, the two that passed spike S1. |
 | `connections` | Each key is a source MCP server: a Unity Catalog external MCP service (`<catalog>.<schema>.<service>`) that `aif apply` registers, with `auth` `m2m` (a machine credential held by the connection) or `u2m_shared` (one person's login, shared; `owner` names them). `expires_after` is the provider's refresh-token lifetime, if it has one. A scout source of kind `slack` uses `connections.slack` unless it names another with `connection`. |
-| `roles` | Catalog roles take `enabled`, `model`, `harness`, `max_concurrent` and `overlay` (a file appended to the catalog prompt). Custom roles also need `description`, `prompt` and `wiring`. |
-| `pipeline.checks` | `kind: review` checks run in `in-review`, `kind: test` checks in `testing`. `paths` limits a check to PRs touching those globs. With no test checks, items go from `in-review` to `ready-to-merge`. |
+| `roles` | Catalog roles take `enabled`, `model`, `harness`, `max_concurrent` and `overlay` (a file appended to the catalog prompt). Custom roles also need `description`, `prompt` and `wiring`. A catalog role left out is off and gets no bundle; one with `enabled: false` keeps its bundle. Paths are relative to the factory repo. |
+| `pipeline.checks` | `kind: review` checks run in `in-review`, `kind: test` checks in `testing`. `paths` limits a check to PRs touching those globs. With no test checks, items go from `in-review` to `ready-to-merge`. Without `checks`, there is one: `{key: review, kind: review, role: reviewer}`. |
 | `intake` | Routing from each mode to a first state is fixed by the protocol ([protocol.md](protocol.md#intake-routing)). Triage is one Inbox notice per proposal; `triage.max_open` limits how many are open at once. `goals` are standing objectives, not items: each becomes an `epic` (one per project with `per_project`) that the groom lane draws work from ([protocol.md](protocol.md#grooming)). |
 | `autonomy` | `merge`, `staging` and `prod` gate the release path. See [autonomy gates](protocol.md#autonomy-gates). Triage and clarification always go to the owner and are set under `intake`. |
 | `release.environments` | Optional: without it, the release train only merges and tags. When set, exactly one `staging` and one `prod` environment; any number of `test` ones. Each names a bundle target present in every stack's `databricks.yml`. `deploy_from: host` deploys from the host with `profile` (default: `identity.databricks.profile`); `deploy_from: actions` runs the monorepo's deploy workflow in the GitHub environment of the same name, signing in with workload identity federation ([operations.md](operations.md#environments-and-data), Q16). |
-| `automations` | Keys are fixed in v1 (`tick`, `intake`, `clarify`, `release`, `janitor`). Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone, filed in their phase's project; `release` also gets `base_branch` for a fresh worktree per run. |
+| `automations` | Keys are fixed in v1, and each runs one role: `tick` the foreman, `intake` the scout, `clarify` the clarifier, `release` the release role, `janitor` the janitor. An automation exists when its role is enabled, on the schedule in [protocol.md](protocol.md#automations) unless it sets `rrule`. Optional per automation: `prompt` (else the catalog's), `max_cost_usd` (native on Omnigent scheduled tasks), `model`. All run with `session_mode: new` in the clone, filed in their phase's project; `release` also gets `base_branch` for a fresh worktree per run. `aif render` writes each to `automations/<key>.yaml`. |
 | `limits` | Read by the survey on every call. `budget` is measured as in [operations.md](operations.md#spend); `gateway_tokens_per_hour` is set on the AI Gateway by `aif apply`, in `principal` mode only. |
 | `escalation` | Every escalation has two or three options, a default and a deadline; `approve` gates use `hold` as the default. `deadline` applies to worker asks and escalation notices; gates and triage have their own. |
-| `agents` | Everything here is rendered into every bundle. `permission: full` is the only value in v1 and becomes each harness's full-access mode. The renderer always adds `tool_groups.scheduled_tasks: false` (can't be overridden), writes tool names as the harness shows them (`mcp__omnigent__sys_*`, `mcp__omnigent__factory__*`), and starts every prompt with `WaitForMcpServers(["omnigent"])`. No bundle gets `spawn: true`: the Brain creates worker sessions, not the foreman. |
+| `agents` | Everything here is rendered into every bundle. `permission: full` is the only value in v1 and becomes each harness's full-access mode. `sandbox: none` turns Omnigent's sandbox off (`os_env.sandbox.type: none`), for a factory host that is itself a container; `aif doctor` checks it against the host (M1). The renderer always turns off the `scheduled_tasks`, `memory`, `policies`, `projects` and `browser` tool groups, and `user_inbox` for every role but the foreman (none can be overridden). It writes tool names as the harness shows them (`mcp__omnigent__sys_*`, `mcp__omnigent__factory__*`, on both harnesses), and starts every claude-native prompt by loading its tools ([spike T0](spike-results.md#t0-tool-names-models-and-instruction-size)). No bundle gets `spawn: true`: the Brain creates worker sessions, not the foreman. `guardrails` parses, but must be empty until its milestone. |
 | `brain` | `store` is a SQLAlchemy URL, so Lakebase is a URL change. `listen` is a port no other factory on the machine uses. |
 
 ## Validation rules
 
 `aif validate` fails on any of these:
 
-1. Schema: unknown keys, wrong types, bad durations, `spec_version` unknown.
+1. Schema: unknown keys, wrong types, bad durations, `spec_version` unknown,
+   and fields for a later milestone (`tracker.kind: jira`, a non-empty
+   `agents.guardrails`), which fail as not supported yet.
 2. Every lifecycle state the spec uses has a lane and an enabled role that
    moves items out of it (for example, a `kind: test` check needs an enabled
-   tester or custom check role, and `ready` needs the builder).
+   tester or custom check role, and `ready` needs the builder). The same
+   holds for lanes and intake modes: the foreman runs the tick, a conversation
+   needs the intake role, the scout the scout role, and a roadmap or goals the
+   product role. There is at least one `kind: review` check.
 3. A check's role is never `builder`, and no role appears twice in `checks`.
+   Check keys are unique. A `review` check's role is the reviewer or a custom
+   check role, and a `test` check's the tester or a custom check role.
 4. Every role referenced by `checks`, `automations` and gates is enabled.
-   Custom roles with `wiring: check` are referenced by a check.
+   Custom roles with `wiring: check` are referenced by a check. Each
+   automation runs its key's role.
 5. Every model alias resolves; every harness is `claude-native` or
    `codex-native`.
 6. RRULEs parse and fire no more often than every 10 minutes.
 7. `veto` and `approve` gates have a deadline; `intake.triage.default` is
    `keep` or `drop`; `escalation.deadline` is at most 23 hours.
-8. `release.environments`, when set, has one `staging` and one `prod`; every
-   check's `environment` exists and has `stage: test`.
+8. `release.environments`, when set, has one `staging` and one `prod`, and
+   unique names; every check's `environment` exists and has `stage: test`.
 9. `trust.owner` is in `trust.directing_humans`.
 10. The scout has at least one source when enabled; `roadmap.docs` is
     non-empty when enabled.
@@ -240,7 +249,10 @@ brain:
 12. `repos.factory.name` and `repos.monorepo.name` differ, and the tracker
     repo is one of them.
 13. The rendered bundles load with Omnigent's spec loader, and every tool a
-    role's prompt names is one its bundle registers.
+    role's prompt names is one its bundle registers. Every `overlay` and
+    custom `prompt` file exists. A bundle's `instructions.md` is at most
+    10,000 bytes on claude-native, as the shell quotes it, and 32,000 on
+    codex-native ([spike T0](spike-results.md#t0-tool-names-models-and-instruction-size)).
 14. Every scout source except `databricks` and `github` resolves to a
     connection; every `u2m_shared` connection has an `owner` in
     `trust.directing_humans`.
