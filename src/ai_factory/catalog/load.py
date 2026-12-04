@@ -1,13 +1,15 @@
 """The catalog's role metadata, read from each role's `role.yaml`, and where its
 templates are.
 
-Every template is rendered with the same names (render/context.py builds them):
+Every template is rendered with the same names (render/jinja.py builds them):
 
 - `spec`: the FactorySpec.
 - `role`: the RoleMeta being rendered; None for the people's copy of PROTOCOL.md.
 - `harness`: the role's harness; None for the people's copy.
-- `tool(name)`: a tool's name as the harness shows it, recorded for rule 13.
-  `tool("ask")` is the harness's ask tool. Fails for a tool the role lacks.
+- `tool(name)`: a tool's name as the harness shows it; for people, its short
+  name. `tool("ask")` is the harness's ask tool (for people, the default
+  harness's). Fails for a tool the role lacks, except in PROTOCOL.md, where it
+  writes a marker that must not reach the sections the role keeps.
 - `has_tool(name)`: whether the role has the tool (always, for people).
 - `label(state)`: the tracker label, `<label_prefix><state>`.
 - `for_role(*names)`: whether `role` is one of `names` (always, for people).
