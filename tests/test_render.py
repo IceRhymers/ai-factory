@@ -233,9 +233,11 @@ def test_automations_and_workflow_render(path: Path) -> None:
         meta: RoleMeta = catalog_roles()[name]
         context = Helpers(spec, meta, "claude-native").context(automation=key)
         assert render(automation_template(key), context).strip()
-    workflow = render("workflows/check.yml.j2", Helpers(spec).context(version="0.1.0"))
-    assert "uvx --from 'ai-factory==0.1.0' aif validate" in workflow
-    assert "aif render --check" in workflow
+    workflow = render("workflows/check.yml.j2", Helpers(spec).context())
+    assert "run: uv sync --locked\n" in workflow
+    assert "run: uv run --no-sync aif validate\n" in workflow
+    assert "run: uv run --no-sync aif render --check\n" in workflow
+    assert "uvx" not in workflow
 
 
 # The generated header

@@ -176,7 +176,7 @@ def test_the_tree_holds_every_generated_file() -> None:
     assert configs == {
         f"{b.directory}/{name}" for b in tree.bundles for name in ("config.yaml", "instructions.md")
     }
-    assert "uvx --from 'ai-factory==" in tree.files[CHECK_WORKFLOW]
+    assert "uv sync --locked" in tree.files[CHECK_WORKFLOW]
 
 
 @needs_graphviz

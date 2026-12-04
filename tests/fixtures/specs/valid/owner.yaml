@@ -13,6 +13,10 @@ repos:
   monorepo:
     name: dana/solo-app
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   identity: owner
   models:

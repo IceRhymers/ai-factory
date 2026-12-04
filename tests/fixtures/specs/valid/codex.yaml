@@ -14,6 +14,10 @@ repos:
     mode: create
     stacks: [dab-python]
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   harness: codex-native
   models:

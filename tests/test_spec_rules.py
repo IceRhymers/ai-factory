@@ -31,7 +31,7 @@ def _issues(extra: str = "", text: str = MINIMAL) -> list[Issue]:
 
 def test_every_rule_has_an_invalid_fixture() -> None:
     covered = {int(path.stem.split("-", 1)[0]) for path in (SPECS / "invalid").glob("*.yaml")}
-    assert covered == set(range(1, 19))
+    assert covered == set(range(1, 20))
 
 
 @pytest.mark.parametrize(
@@ -83,6 +83,16 @@ def test_logins_and_repos_ignore_case() -> None:
     assert _issues(text=text) == []
     text = MINIMAL.replace("example-org/mini-monorepo", "Example-Org/Mini-Factory")
     assert [(i.rule, i.path) for i in _issues(text=text)] == [(12, "repos.monorepo.name")]
+    text = MINIMAL.replace("example-org/mini-monorepo", "EXAMPLE-org/mini-monorepo")
+    assert _issues(text=text) == []
+
+
+def test_two_owners_name_both() -> None:
+    text = MINIMAL.replace("example-org/mini-monorepo", "other-org/mini-monorepo")
+    [issue] = _issues(text=text)
+    assert issue.rule == 19
+    assert "`other-org`" in issue.message
+    assert "`example-org`" in issue.message
 
 
 def test_without_test_checks_no_tester_is_needed() -> None:

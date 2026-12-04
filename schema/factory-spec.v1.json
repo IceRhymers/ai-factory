@@ -699,6 +699,12 @@
     "DatabricksIdentity": {
       "additionalProperties": false,
       "properties": {
+        "workspace": {
+          "description": "The `https://` URL of the workspace the factory lives in. `aif apply` finds your own profile by it.",
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$",
+          "title": "Workspace",
+          "type": "string"
+        },
         "service_principal": {
           "description": "The factory's service principal. Defaults to `<factory.name>-factory`.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
@@ -712,6 +718,9 @@
           "type": "string"
         }
       },
+      "required": [
+        "workspace"
+      ],
       "title": "DatabricksIdentity",
       "type": "object"
     },
@@ -1109,6 +1118,9 @@
           "type": "string"
         }
       },
+      "required": [
+        "databricks"
+      ],
       "title": "Identity",
       "type": "object"
     },
@@ -1301,9 +1313,12 @@
         },
         "stacks": {
           "default": [],
-          "description": "Catalog stacks scaffolded on `create`.",
+          "description": "Catalog stacks scaffolded on `create`: `dab-python`, `databricks-app-fastapi`.",
           "items": {
-            "pattern": "^[a-z][a-z0-9-]*$",
+            "enum": [
+              "dab-python",
+              "databricks-app-fastapi"
+            ],
             "type": "string"
           },
           "title": "Stacks",
@@ -2015,6 +2030,7 @@
     "spec_version",
     "factory",
     "repos",
+    "identity",
     "inference",
     "trust"
   ],

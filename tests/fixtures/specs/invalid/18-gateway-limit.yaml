@@ -11,6 +11,10 @@ repos:
   monorepo:
     name: example-org/mini-monorepo
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   identity: owner
   models:

@@ -12,6 +12,10 @@ repos:
     name: example-org/mini-monorepo
     stacks: [dab-python]
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   models:
     strong: system.ai.claude-opus-4-8

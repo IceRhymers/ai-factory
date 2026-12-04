@@ -2,6 +2,7 @@
 
 import json
 import re
+import typing
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,10 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from ai_factory.spec import FactorySpec, format_loc, load, parse, validate
 from ai_factory.spec.model import (
     CORE_ROLES,
+    STACKS,
     Brain,
     Connection,
+    DatabricksIdentity,
     Duration,
     Environment,
     Login,
@@ -25,6 +28,7 @@ from ai_factory.spec.model import (
     RepoPath,
     Roadmap,
     Slug,
+    Stack,
     Timezone,
     duration,
     is_alias,
@@ -169,6 +173,9 @@ def test_types(kind: Any, good: list[str], bad: list[str]) -> None:
     [
         (Omnigent, "server", "https://omnigent.example.com", "omnigent.example.com"),
         (Omnigent, "token_env", "AIF_TOKEN", "aif-token"),
+        (DatabricksIdentity, "workspace", "https://acme.cloud.databricks.com", "acme.databricks"),
+        (DatabricksIdentity, "workspace", "https://adb-1.2.azuredatabricks.net/", "http://acme"),
+        (DatabricksIdentity, "workspace", "https://acme.example.com:8443", "https://a.b/c"),
         (Brain, "listen", "127.0.0.1:6790", "127.0.0.1:99999"),
         (Brain, "listen", "localhost:1", "6790"),
         (Roadmap, "docs", ["monorepo:docs/roadmap.md"], ["docs/roadmap.md"]),
@@ -179,6 +186,10 @@ def test_field_formats(model: type[BaseModel], field: str, good: Any, bad: Any) 
     model.model_validate({field: good})
     with pytest.raises(ValidationError):
         model.model_validate({field: bad})
+
+
+def test_stacks_are_the_catalogs() -> None:
+    assert typing.get_args(Stack) == STACKS
 
 
 def test_connection_service_format() -> None:
@@ -218,7 +229,17 @@ def test_schema_file_is_current() -> None:
 def test_schema_shape() -> None:
     schema = factory_spec_schema()
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-    assert schema["required"] == ["spec_version", "factory", "repos", "inference", "trust"]
+    assert schema["required"] == [
+        "spec_version",
+        "factory",
+        "repos",
+        "identity",
+        "inference",
+        "trust",
+    ]
+    assert schema["$defs"]["DatabricksIdentity"]["required"] == ["workspace"]
+    stacks = schema["$defs"]["Monorepo"]["properties"]["stacks"]["items"]
+    assert stacks["enum"] == list(STACKS)
     assert schema["additionalProperties"] is False
     info = schema["$defs"]["FactoryInfo"]["properties"]
     assert "default" not in info["display_name"], "a derived default has no fixed value"

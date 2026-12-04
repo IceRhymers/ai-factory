@@ -99,7 +99,7 @@ def test_render_refuses_an_invalid_spec(factory: Path) -> None:
     assert result.exit_code == 2
     assert result.stdout == ""
     first, fix, count = result.stderr.splitlines()
-    assert first == f"{spec}:118: autonomy.prod.deadline: a veto gate needs a deadline [rule 7]"
+    assert first == f"{spec}:119: autonomy.prod.deadline: a veto gate needs a deadline [rule 7]"
     assert fix == "  fix: add one, such as deadline: 24h"
     assert count == "1 issue."
     assert not (factory / "bundles").exists()

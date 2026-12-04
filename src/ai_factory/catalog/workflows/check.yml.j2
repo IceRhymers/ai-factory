@@ -10,7 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - name: Install the pinned ai-factory from uv.lock
+        run: uv sync --locked
       - name: Validate factory.yaml
-        run: uvx --from 'ai-factory=={{ version }}' aif validate
+        run: uv run --no-sync aif validate
       - name: Check the generated files are current
-        run: uvx --from 'ai-factory=={{ version }}' aif render --check
+        run: uv run --no-sync aif render --check

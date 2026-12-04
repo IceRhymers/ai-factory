@@ -531,7 +531,7 @@ def rule_12_repos(spec: FactorySpec) -> Iterator[Issue]:
         )
 
 
-# Rules 14 to 18.
+# Rules 14 to 19.
 
 
 @rule
@@ -649,4 +649,18 @@ def rule_18_inference_identity(spec: FactorySpec) -> Iterator[Issue]:
             "the AI Gateway limit is set on the factory's principal; with identity: owner, "
             "inference runs as you",
             "remove it, or use identity: principal",
+        )
+
+
+@rule
+def rule_19_one_owner(spec: FactorySpec) -> Iterator[Issue]:
+    factory = spec.repos.factory.name.split("/", 1)[0]
+    monorepo = spec.repos.monorepo.name.split("/", 1)[0]
+    if not _same_login(factory, monorepo):
+        yield Issue(
+            19,
+            ("repos", "monorepo", "name"),
+            f"the monorepo's owner `{monorepo}` isn't the factory repo's, `{factory}`; the "
+            "factory's GitHub App is private, so it installs only on its own account",
+            f"keep both repos under {factory}, or both under {monorepo}",
         )

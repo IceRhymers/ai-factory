@@ -40,6 +40,7 @@ ENV_VAR_PATTERN = r"^[A-Z_][A-Z0-9_]*$"
 UC_SERVICE_PATTERN = r"^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$"
 DOC_REF_PATTERN = r"^(monorepo|factory):[^\s:]\S*$"
 URL_PATTERN = r"^https?://[^\s/]+(/\S*)?$"
+WORKSPACE_PATTERN = r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"
 HOST_PATH_PATTERN = r"^(~|/)\S*$"
 LISTEN_PATTERN = r"^[A-Za-z0-9.-]+:[0-9]{1,5}$"
 BRANCH_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._/-]*$"
@@ -59,6 +60,7 @@ PATTERN_MESSAGES = {
     UC_SERVICE_PATTERN: "a Unity Catalog service is written <catalog>.<schema>.<service>",
     DOC_REF_PATTERN: "name the repo and the path, such as monorepo:docs/roadmap.md",
     URL_PATTERN: "an http:// or https:// URL",
+    WORKSPACE_PATTERN: "the workspace's https:// URL, such as https://acme.cloud.databricks.com",
     HOST_PATH_PATTERN: "an absolute path on the host, or one starting with ~",
     LISTEN_PATTERN: "an address and a port, such as 127.0.0.1:6790",
     BRANCH_PATTERN: "a git branch name",
@@ -111,6 +113,9 @@ DEFAULT_RRULES: dict[str, str] = {
 """Each automation's schedule when the spec sets no `rrule` (protocol.md)."""
 
 HARNESSES: tuple[str, ...] = ("claude-native", "codex-native")
+
+STACKS: tuple[str, ...] = ("dab-python", "databricks-app-fastapi")
+"""The catalog's stacks, which a created monorepo is scaffolded from."""
 
 _DURATION_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 _ALIAS_RE = re.compile(NAME_PATTERN)
@@ -195,6 +200,7 @@ Text = Annotated[str, StringConstraints(min_length=1)]
 Timezone = Annotated[str, AfterValidator(_check_timezone)]
 RepoPath = Annotated[str, AfterValidator(_check_repo_path)]
 Harness = Literal["claude-native", "codex-native"]
+Stack = Literal["dab-python", "databricks-app-fastapi"]
 ModelRef = Text
 """A model alias from `inference.models`, or a literal model name."""
 
@@ -233,8 +239,8 @@ class Monorepo(Model):
     """`owner/name` on GitHub."""
     mode: Literal["create", "adopt"] = "adopt"
     """`adopt` an existing repo with a default branch, or `create` one."""
-    stacks: list[Slug] = []
-    """Catalog stacks scaffolded on `create`."""
+    stacks: list[Stack] = []
+    """Catalog stacks scaffolded on `create`: `dab-python`, `databricks-app-fastapi`."""
 
 
 class Repos(Model):
@@ -294,6 +300,9 @@ class GitHubIdentity(Model):
 
 
 class DatabricksIdentity(Model):
+    workspace: Annotated[str, _pattern(WORKSPACE_PATTERN)]
+    """The `https://` URL of the workspace the factory lives in. `aif apply` finds your own
+    profile by it."""
     service_principal: Annotated[str, _pattern(PROFILE_PATTERN)] = derived()
     """The factory's service principal. Defaults to `<factory.name>-factory`."""
     profile: Annotated[str, _pattern(PROFILE_PATTERN)] = derived()
@@ -304,7 +313,7 @@ class Identity(Model):
     """What the running factory acts as; only setup runs as you."""
 
     github: GitHubIdentity = Field(default_factory=GitHubIdentity)
-    databricks: DatabricksIdentity = Field(default_factory=DatabricksIdentity)
+    databricks: DatabricksIdentity
     warn_before: Duration = "14d"
     """Notice ahead of any credential's known expiry."""
 
@@ -764,7 +773,7 @@ class FactorySpec(Model):
     workspace: Workspace = Field(default_factory=Workspace)
     tracker: Tracker = Field(default_factory=Tracker)
     omnigent: Omnigent = Field(default_factory=Omnigent)
-    identity: Identity = Field(default_factory=Identity)
+    identity: Identity
     inference: Inference
     connections: dict[Name, Connection] = {}
     """Sources as Unity Catalog external MCP services, called as `identity.databricks`."""
