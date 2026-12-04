@@ -9,7 +9,9 @@ from ai_factory.spec.model import (
     CATALOG_ROLES,
     DEFAULT_RRULES,
     Automation,
+    DatabricksSource,
     FactorySpec,
+    GitHubSource,
     is_alias,
 )
 
@@ -43,6 +45,19 @@ INTAKE_MODE_LOCS: dict[IntakeMode, Loc] = {
     "goals": ("intake", "goals"),
     "factory": (),
 }
+
+
+def source_connections(spec: FactorySpec) -> list[str]:
+    """The connections the scout's sources read through, in the order the sources
+    first name them. `databricks` and `github` sources need none."""
+    names: list[str] = []
+    for source in spec.intake.scout.sources:
+        if isinstance(source, DatabricksSource | GitHubSource):
+            continue
+        name = source.connection or source.kind
+        if name not in names:
+            names.append(name)
+    return names
 
 
 def check_roles(spec: FactorySpec, kind: str) -> set[str]:

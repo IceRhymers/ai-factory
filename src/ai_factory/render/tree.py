@@ -1,10 +1,16 @@
-"""The generated files' header, which marks each one as generated.
+"""The generated files: the header that marks each one, and YAML as they write it.
 
 `--check` and the golden tests compare files with the header's version
 normalised, so a new ai-factory version alone doesn't make a file stale.
 """
 
+import io
 import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from ai_factory import __version__
 
@@ -31,3 +37,37 @@ def with_header(path: str, text: str, version: str = __version__) -> str:
 def normalise(text: str) -> str:
     """`text` with the version in its header replaced, for comparing renders."""
     return _GENERATED_RE.sub(GENERATED.format(version="<version>"), text, count=1)
+
+
+_YAML_11 = "%YAML 1.1\n---\n"
+
+
+def yaml_text(data: Mapping[str, Any], flow: frozenset[str] = frozenset()) -> str:
+    """`data` as block YAML, keys in the order given. The values of keys in `flow`
+    are written on one line, as `auth: {type: provider, name: acme}`.
+
+    Strings that YAML 1.1 reads as something else (`on`, `yes`, `0755`, `12:30`)
+    are quoted, since Omnigent reads bundles with a YAML 1.1 loader."""
+    yaml = YAML()
+    yaml.version = (1, 1)
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    yaml.width = 100
+    out = io.StringIO()
+    yaml.dump(_commented(data, flow), out)
+    text = out.getvalue()
+    if not text.startswith(_YAML_11):
+        raise AssertionError(f"ruamel.yaml wrote an unexpected start: {text[:20]!r}")
+    return text.removeprefix(_YAML_11)
+
+
+def _commented(node: Any, flow: frozenset[str], key: str | None = None) -> Any:
+    out: Any
+    if isinstance(node, Mapping):
+        out = CommentedMap((k, _commented(v, flow, k)) for k, v in node.items())
+    elif isinstance(node, Sequence) and not isinstance(node, str):
+        out = CommentedSeq(_commented(v, flow) for v in node)
+    else:
+        return node
+    if key in flow:
+        out.fa.set_flow_style()
+    return out

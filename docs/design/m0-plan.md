@@ -35,8 +35,9 @@ accepts. In detail:
 
 Fields for later milestones parse, but fail validation with "not supported
 yet": `tracker.kind: jira` and a non-empty `agents.guardrails`.
-`agents.policies` passes through to every bundle, and Omnigent's loader checks
-it.
+`agents.policies` is a mapping of Omnigent policies by name, as Omnigent's
+`guardrails.policies` takes them. It passes through to every bundle, and
+Omnigent's loader checks it.
 
 ## Package layout
 
@@ -224,8 +225,13 @@ since the harness reads it verbatim and the preamble must come first.
 | `tool_groups` | `scheduled_tasks`, `memory`, `policies`, `projects` and `browser` off for every role; `user_inbox` off for all but the foreman | agent-made automations wait for approval; [Decisions](#decisions), 3 |
 | `spawn` | never set | the Brain creates worker sessions (decision 16) |
 | `os_env` | `{sandbox: {type: none}}` on a container host, else absent | Q18 |
-| `tools/mcp/factory.yaml` | HTTP to `http://127.0.0.1:<brain.listen port>/mcp`, header `Authorization: Bearer ${AIF_MCP_TOKEN}` | S4. `aif apply` fills in the token before the upload, so it never enters git |
-| scout only | a stdio entry per source connection: `aif mcp-bridge <key>` | ADR, platform constraints |
+| `guardrails` | `{policies: <agents.policies>}` if any are set, else absent | decision 8 |
+| `tools/mcp/factory.yaml` | HTTP to `http://127.0.0.1:<brain.listen port>/mcp`, header `Authorization: Bearer ${AIF_MCP_TOKEN}`. Always loopback, even with `listen: 0.0.0.0:…` | S4. `aif apply` fills in the token before the upload, so it never enters git |
+| scout only | a stdio entry per source connection: `aif mcp-bridge <key>`, in `tools/mcp/<key>.yaml`. Rule 14 reserves the name `factory` | ADR, platform constraints |
+
+Each role's bundle sits in `bundles/<role>/`; its agent is `<factory>-<role>`.
+`user_inbox` is on for a role whose `role.yaml` lists a `sys_user_inbox_*` tool,
+which only the foreman's does.
 
 The builder's `config.yaml` for the example:
 
@@ -253,6 +259,8 @@ tool_groups:
 ```
 
 Output is deterministic: fixed key order, LF line endings, no timestamps.
+Omnigent reads bundles with a YAML 1.1 loader, so YAML files quote any string
+that YAML 1.1 reads as something else, such as `on`, `yes`, `0755` or `12:30`.
 `--check` compares `pipeline.dot`, not the SVG, because Graphviz versions draw
 the same graph differently.
 
@@ -277,19 +285,24 @@ time:
 
 So rule 13 has three parts:
 
-1. **`aif`'s own checks.** The renderer builds `config.yaml` from a closed
-   model, then reads it back through that model and checks the bundle table
-   above: the provider, harness, permission mode, model, `skills`,
-   `scheduled_tasks`, no `spawn`, the sandbox and the Brain's port.
+1. **`aif`'s own checks.** The renderer builds `config.yaml` and the MCP
+   server files from closed models, then reads them back through those models
+   and checks the bundle table above: the provider, harness, permission mode,
+   model, `skills`, the tool groups, no `spawn`, the sandbox, the policies,
+   the Brain's port, the scout's bridges and the size of `instructions.md`.
 2. **Omnigent's loader.** Each bundle is packed as `aif apply` will upload it
    and passed to `omnigent.server.bundles.validate_agent_bundle`, the call
-   `POST /v1/agents` makes.
+   `POST /v1/agents` makes. The check loads Omnigent's built-in policy
+   handlers first, as a server does at startup. A handler a server adds with
+   `policy_modules` fails here, since the check can't see it.
 3. **Tool names.** Omnigent's tool manager lists the tools a bundle registers
    without starting it (`ToolManager(spec, os_env_schema_only=True)`); the
    probe bundle had 57, none from scheduled tasks. Factory MCP tools come
-   from `aif`'s own list. Every tool a prompt names must be registered, and in
-   the role's `tools` list. The check reads both what `tool()` recorded and
-   any tool name written out in an overlay.
+   from `aif`'s own list. Every tool in the role's `role.yaml` must be
+   registered. The check then scans `instructions.md` for tool names
+   (`mcp__omnigent__…` and the two ask tools): each must be registered and in
+   the role's list, or a tool of one of the bundle's own MCP servers. A name
+   found in an overlay or custom prompt is reported against that file.
 
 Parts 2 and 3 use Omnigent internals, not a public API. They sit in
 `render/omnigent_check.py`, Omnigent is pinned to 0.23, and a test runs them

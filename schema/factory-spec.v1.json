@@ -13,14 +13,17 @@
           "type": "string"
         },
         "policies": {
-          "default": [],
-          "description": "Omnigent policy specs, passed through.",
-          "items": {
+          "additionalProperties": {
             "additionalProperties": true,
             "type": "object"
           },
+          "default": {},
+          "description": "Omnigent policies by name, passed through as the bundle's `guardrails.policies`. Omnigent's loader checks them (rule 13).",
+          "propertyNames": {
+            "minLength": 1
+          },
           "title": "Policies",
-          "type": "array"
+          "type": "object"
         },
         "guardrails": {
           "default": [],
