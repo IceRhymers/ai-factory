@@ -14,5 +14,8 @@ dist/
 .mypy_cache/
 .ruff_cache/
 
+# aif plan's state, for the example specs and test factories
+.aif/
+
 # Not committed: a lock made here would record a private package index
 uv.lock

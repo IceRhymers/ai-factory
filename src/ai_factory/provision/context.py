@@ -1,0 +1,122 @@
+"""What a provider is given, and what it implements.
+
+A provider plans with what the `Context` holds: the spec, its fresh render,
+the state, the machine paths and the clients. The clients are made when a
+provider first uses one, so a plan that makes no calls needs no login.
+"""
+
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+from typing import Protocol
+
+import httpx
+
+from ai_factory.clients.command import Runner
+from ai_factory.clients.databricks import Databricks, config_file, find_profile, profile_token
+from ai_factory.clients.github import GitHub, gh_token
+from ai_factory.clients.http import TokenSource, once
+from ai_factory.clients.omnigent import Omnigent
+from ai_factory.provision.model import Change
+from ai_factory.provision.paths import Paths
+from ai_factory.provision.state import State
+from ai_factory.render.files import Tree
+from ai_factory.spec.model import FactorySpec
+
+
+@dataclass
+class Clients:
+    """Your clients for the factory's services. `transports` replaces a
+    service's (`github`, `databricks`, `omnigent`), as the tests' fakes do; the
+    tokens replace yours, and `run` the commands that give them."""
+
+    workspace: str
+    server: str
+    databricks_profile: str | None = None
+    transports: Mapping[str, httpx.BaseTransport] = field(default_factory=dict)
+    github_token: TokenSource | None = None
+    databricks_token: TokenSource | None = None
+    run: Runner | None = None
+    databricks_config: Path | None = None
+    sleep: Callable[[float], None] = time.sleep
+
+    @classmethod
+    def of(cls, spec: FactorySpec, databricks_profile: str | None = None) -> "Clients":
+        return cls(
+            spec.identity.databricks.workspace,
+            spec.omnigent.server,
+            databricks_profile=databricks_profile,
+        )
+
+    @cached_property
+    def github(self) -> GitHub:
+        token = self.github_token or once(lambda: gh_token(self.run))
+        return GitHub(token, transport=self.transports.get("github"), sleep=self.sleep)
+
+    @cached_property
+    def databricks(self) -> Databricks:
+        token = self.databricks_token or once(self._databricks_token)
+        return Databricks(
+            self.workspace, token, transport=self.transports.get("databricks"), sleep=self.sleep
+        )
+
+    @cached_property
+    def omnigent(self) -> Omnigent:
+        return Omnigent(self.server, transport=self.transports.get("omnigent"), sleep=self.sleep)
+
+    def close(self) -> None:
+        for made in ("github", "databricks", "omnigent"):
+            client = self.__dict__.get(made)
+            if client is not None:
+                client.http.close()
+
+    def _databricks_token(self) -> str:
+        path = self.databricks_config or config_file()
+        profile = find_profile(self.workspace, name=self.databricks_profile, path=path)
+        return profile_token(profile, self.run)
+
+
+@dataclass
+class Context:
+    spec: FactorySpec
+    root: Path
+    """The factory repo."""
+    tree: Tree
+    """The spec's fresh render."""
+    state: State
+    paths: Paths
+    clients: Clients
+    prune: bool = False
+    echo: Callable[[str], None] = print
+
+
+class Waiting(Exception):
+    """Raised by `apply` when a change turns out to need someone else: what to
+    ask them for, and the link they need. `apply` stops with exit 3."""
+
+    def __init__(self, request: str, link: str | None = None) -> None:
+        super().__init__(request)
+        self.request = request
+        self.link = link
+
+
+class Provider(Protocol):
+    """One of `PROVIDERS`: it plans its resources' changes, in the order it
+    applies them, and applies one at a time."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def needs(self) -> tuple[str, ...]:
+        """The providers that must be applied first."""
+        ...
+
+    def plan(self, ctx: Context) -> list[Change]: ...
+
+    def apply(self, ctx: Context, change: Change) -> None:
+        """Make one change, and record it in `ctx.state`. Raises Waiting when
+        it needs someone else."""
+        ...

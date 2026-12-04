@@ -66,8 +66,10 @@ place (D3). M1 adds:
 
 ```
 src/ai_factory/
+  errors.py             AifError: a message and its fix
   cli/                  + doctor, plan, apply, retire, credential
   clients/
+    command.py          runs gh, databricks, git and uv, behind one signature
     http.py             one httpx setup: timeouts, retries, tokens redacted from errors
     github.py           the REST calls aif makes; your token from `gh auth token`
     databricks.py       SCIM, rule sets, OAuth secrets, the AI Gateway's model list; your
@@ -79,8 +81,11 @@ src/ai_factory/
     managed.py          org-managed Claude Code and Codex config, read only
   provision/
     model.py            Resource, Change (create, update, delete, no-op, later, waiting), Plan
+    context.py          what a provider is given, and the Provider protocol
     state.py            .aif/state.json
     paths.py            the machine paths, per factory
+    registration.py     factory.json: which repo a factory name means
+    pin.py              the ai-factory pin: its source, pyproject.toml and uv.lock (D7)
     github.py           repos and their files, labels, rulesets, settings, the control issue
     app.py              the manifest flow and the installation
     databricks.py       the principal, its entitlement and its secret
@@ -330,7 +335,7 @@ the connections'. The setup checks run first; the factory's own run once
 | Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim passes `gh auth token` through |
 | Host | `host.env`, the Omnigent config and the unit, for each mode and platform (golden files) |
 | Doctor | each check's pass, warning and failure, against the fakes and fixture config files |
-| Omnigent | agents, projects and automations against a real Omnigent 0.23 server the test starts, in CI too, with `opentelemetry-api` below 1.46 (T0) |
+| Omnigent | agents, projects and automations against a real Omnigent 0.23 server the test starts, with `opentelemetry-api` below 1.46 (T0). `pytest --omnigent` runs them; CI always does, and a plain `pytest` skips them |
 | Live | `pytest -m live`, never in CI: a test org or account, a workspace and an Omnigent server named by environment variables |
 
 Fakes are in-memory servers behind httpx transports. They keep state, so a

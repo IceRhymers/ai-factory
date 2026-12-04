@@ -23,8 +23,10 @@ on [Omnigent](https://omnigent.ai):
 One Omnigent server can run several factories, each with its own Brain, next to
 your other Omnigent work.
 
-> **Status: M0.** `aif` validates a `factory.yaml` and renders the files a factory
-> runs on. It creates nothing on GitHub, Databricks or Omnigent yet; that is M1.
+> **Status: M1, in progress.** `aif` validates a `factory.yaml` and renders the
+> files a factory runs on. `aif plan` and `aif apply` are in place, but they
+> create nothing on GitHub, Databricks or Omnigent yet: each M1 task adds a
+> provider ([M1 plan](docs/design/m1-plan.md)).
 > Start with [ADR 0001](docs/adr/0001-ai-factory-initializer.md).
 
 ## Try it
@@ -43,9 +45,29 @@ uv run aif render --check --spec examples/acme/factory.yaml
 | `aif validate [--json]` | Checks `factory.yaml` against the [validation rules](docs/design/factory-spec.md#validation-rules), rendering the bundles in memory so Omnigent's loader can check them. Writes nothing |
 | `aif render [--check]` | Writes the generated files into the factory repo: `PROTOCOL.md`, `bundles/`, `automations/`, `docs/pipeline.dot` and `.svg`, and `.github/workflows/check.yml`. `--check` writes nothing and fails if one is stale |
 | `aif schema` | Prints the spec's JSON Schema, also in [`schema/`](schema/factory-spec.v1.json) for editors |
+| `aif plan [--only <provider>] [--json] [--detailed-exitcode]` | Reads the live state of each resource and prints the changes. Writes nothing but `.aif/state.json` |
+| `aif apply [--only <provider>] [--prune] [--yes]` | Shows the plan, asks once, then applies it. Exits 3 when a step waits on someone else; run it again once they are done |
+
+Every command takes `--spec <path>`, or `--factory <name>` for a factory
+already applied on this machine. The [M1 plan](docs/design/m1-plan.md#commands)
+has the exit codes and the providers.
 
 [`examples/acme/`](examples/acme/) is the annotated example spec with its
 rendered tree; [its pipeline](examples/acme/docs/pipeline.svg) is drawn from it.
+
+## Develop
+
+CI runs these on every PR:
+
+```sh
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest --omnigent
+```
+
+A plain `uv run pytest` runs against in-memory fakes only. `--omnigent` also
+runs the tests that start a real Omnigent server, on a free port with its own
+temporary folders, so they never touch your own server.
 
 ## Docs
 
@@ -59,6 +81,7 @@ rendered tree; [its pipeline](examples/acme/docs/pipeline.svg) is drawn from it.
 | [Operations](docs/design/operations.md) | Running a factory 24/7: where to host it, the factory's own identities, credential health, spend, restarts and drain, why it stopped, environments and data, several factories on one Omnigent, scaling |
 | [Spike results](docs/design/spike-results.md) | What S1–S7, S9, S10, S10d, S13, S13b and M0's T0 found on Omnigent 0.23, with the exact calls, and the decisions they led to |
 | [M0 plan](docs/design/m0-plan.md) | The first milestone: spec models, catalog, rendering and `aif validate`; tasks and its decisions |
+| [M1 plan](docs/design/m1-plan.md) | The second: `aif plan`, `apply`, `doctor` and `retire`, the resources and machine paths, tasks and decisions |
 | [Open questions](docs/design/open-questions.md) | Undecided choices and the spikes still to run |
 
 ## Diagrams

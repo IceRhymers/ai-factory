@@ -5,12 +5,23 @@ commands' issues, and warnings and errors, go to stderr.
 """
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 
 from ai_factory import __version__
+from ai_factory.clients.http import HttpError
+from ai_factory.errors import AifError
+from ai_factory.provision import run
+from ai_factory.provision.context import Context
+from ai_factory.provision.model import ProviderName
+from ai_factory.provision.paths import Paths
+from ai_factory.provision.registration import spec_path
+from ai_factory.provision.run import Machine
+from ai_factory.provision.state import State
 from ai_factory.render.files import check
 from ai_factory.render.pipeline import graphviz
 from ai_factory.render.tree import changes, write
@@ -20,21 +31,45 @@ from ai_factory.spec.schema import schema_text
 
 app = typer.Typer(
     name="aif",
-    help="Validate and render an AI factory from its factory.yaml.",
+    help="Validate, render, plan and apply an AI factory from its factory.yaml.",
     no_args_is_help=True,
     add_completion=False,
 )
 
 UNREADABLE = 2
 """The exit code for a spec that can't be read; `aif render` uses it for an
-invalid spec too."""
+invalid spec too. `plan` and `apply` use 1: their 2 and 3 mean other things."""
+
+SPEC = Path("factory.yaml")
 
 SpecOption = Annotated[
-    Path,
+    Path | None,
     typer.Option(
         "--spec",
-        help="The spec. The factory repo is the directory it is in.",
+        help="The spec, by default ./factory.yaml. The factory repo is the directory it is in.",
         dir_okay=False,
+    ),
+]
+FactoryOption = Annotated[
+    str | None,
+    typer.Option(
+        "--factory",
+        help="The factory, by name: its repo is the one aif apply registered on this machine.",
+        metavar="NAME",
+    ),
+]
+OnlyOption = Annotated[
+    ProviderName | None,
+    typer.Option(
+        "--only", help="Only this provider; what it needs is read, but not shown or changed."
+    ),
+]
+ProfileOption = Annotated[
+    str | None,
+    typer.Option(
+        "--databricks-profile",
+        help="Your Databricks CLI profile, when more than one points at the workspace.",
+        metavar="PROFILE",
     ),
 ]
 
@@ -57,21 +92,31 @@ def root(
 
 @app.command("validate")
 def validate_command(
+    ctx: typer.Context,
     as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
-    spec: SpecOption = Path("factory.yaml"),
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
 ) -> None:
     """Check the spec: rules 1 to 19, with rule 13 on the bundles it renders.
     Writes nothing. Exits 0 if it is valid, 1 if not, 2 if it can't be read."""
     try:
-        loaded = load(spec)
-    except SpecReadError as error:
+        path = _spec_path(ctx, spec, factory)
+        loaded = load(path)
+    except (AifError, SpecReadError) as error:
         if not as_json:
-            _read_error(spec, error)
+            if isinstance(error, AifError):
+                _error(error)
+            else:
+                _read_error(path, error)
         else:
-            error_data = {"message": _read_message(spec, error), "line": error.line}
+            error_data = (
+                {"message": error.message, "line": None}
+                if isinstance(error, AifError)
+                else {"message": _read_message(path, error), "line": error.line}
+            )
             typer.echo(json.dumps({"valid": False, "error": error_data, "issues": []}, indent=2))
         raise typer.Exit(UNREADABLE) from None
-    issues = check(loaded, spec.parent).issues
+    issues = check(loaded, path.parent).issues
     if as_json:
         result = {"valid": not issues, "issues": [issue.as_dict() for issue in issues]}
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
@@ -91,27 +136,30 @@ def schema_command() -> None:
 
 @app.command("render")
 def render_command(
+    ctx: typer.Context,
     check_only: Annotated[
         bool,
         typer.Option(
             "--check", help="Write nothing; exit 1 if a generated file differs from a fresh render."
         ),
     ] = False,
-    spec: SpecOption = Path("factory.yaml"),
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
 ) -> None:
     """Write the generated files into the factory repo."""
-    loaded = _load(spec)
+    path = _found(ctx, spec, factory, UNREADABLE)
+    loaded = _load(path, UNREADABLE)
     dot = None if check_only else graphviz()
     if dot is None and not check_only:
         _warn("Graphviz isn't installed, so docs/pipeline.svg isn't drawn")
-    checked = check(loaded, spec.parent, dot=dot)
+    checked = check(loaded, path.parent, dot=dot)
     if checked.tree is None:
         _report(loaded, checked.issues, err=True)
         raise typer.Exit(UNREADABLE)
     for warning in checked.tree.warnings:
         _warn(warning)
     if check_only:
-        stale = changes(spec.parent, checked.tree.files)
+        stale = changes(path.parent, checked.tree.files)
         for change in stale:
             typer.echo(str(change))
         if stale:
@@ -119,18 +167,151 @@ def render_command(
             raise typer.Exit(1)
         typer.echo("The generated files are current.")
         return
-    done = write(spec.parent, checked.tree.files)
+    done = write(path.parent, checked.tree.files)
     for change in done:
         typer.echo(f"{change.kind} {change.path}")
     typer.echo(f"{_count(len(done))} changed." if done else "The generated files are current.")
 
 
-def _load(path: Path) -> LoadedSpec:
+@app.command("plan")
+def plan_command(
+    ctx: typer.Context,
+    only: OnlyOption = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the plan as JSON.")] = False,
+    detailed: Annotated[
+        bool, typer.Option("--detailed-exitcode", help="Exit 2 when there are changes.")
+    ] = False,
+    databricks_profile: ProfileOption = None,
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
+) -> None:
+    """Show what aif apply would change. Writes nothing but .aif/state.json.
+    Exits 0, or 1 on an error; with --detailed-exitcode, 2 when there are
+    changes, waits included."""
+    machine = _machine(ctx)
+    with _provisioning(ctx, spec, factory, databricks_profile, quiet=as_json) as context:
+        planned = run.plan(context, machine.providers, only)
+    if as_json:
+        typer.echo(json.dumps(planned.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        run.show(planned, typer.echo)
+    if detailed and planned.has_changes:
+        raise typer.Exit(run.CHANGES)
+
+
+@app.command("apply")
+def apply_command(
+    ctx: typer.Context,
+    only: OnlyOption = None,
+    prune: Annotated[
+        bool, typer.Option("--prune", help="Also delete what the spec no longer has.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Apply without asking.")] = False,
+    databricks_profile: ProfileOption = None,
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
+) -> None:
+    """Plan, show the plan and ask once, then apply it one provider at a time.
+    Exits 0 done, 1 failed, 3 stopped: waiting on someone else, whom it names."""
+    machine = _machine(ctx)
+    with _provisioning(ctx, spec, factory, databricks_profile, prune=prune) as context:
+        code = run.apply(context, machine.providers, only, confirm=_yes if yes else _ask)
+    if code:
+        raise typer.Exit(code)
+
+
+def _machine(ctx: typer.Context) -> Machine:
+    """This machine, or the one a test gives as the context's `obj`."""
+    return ctx.obj if isinstance(ctx.obj, Machine) else Machine()
+
+
+def _spec_path(ctx: typer.Context, spec: Path | None, factory: str | None) -> Path:
+    if spec is not None and factory is not None:
+        raise AifError("--spec and --factory both name the spec", "pass one of them")
+    if factory is not None:
+        machine = _machine(ctx)
+        return spec_path(factory, machine.home, machine.platform)
+    return spec or SPEC
+
+
+def _found(ctx: typer.Context, spec: Path | None, factory: str | None, code: int) -> Path:
+    try:
+        return _spec_path(ctx, spec, factory)
+    except AifError as error:
+        _fail(error, code)
+
+
+@contextmanager
+def _provisioning(
+    ctx: typer.Context,
+    spec: Path | None,
+    factory: str | None,
+    databricks_profile: str | None,
+    *,
+    prune: bool = False,
+    quiet: bool = False,
+) -> Iterator[Context]:
+    """The context `plan` and `apply` run in. An invalid spec, an AifError or a
+    failed call exits 1."""
+    machine = _machine(ctx)
+    path = _found(ctx, spec, factory, run.FAILED)
+    loaded = _load(path, run.FAILED)
+    root = path.parent
+    checked = check(loaded, root)
+    if checked.tree is None or loaded.spec is None:
+        _report(loaded, checked.issues, err=True)
+        raise typer.Exit(run.FAILED)
+    for warning in checked.tree.warnings:
+        _warn(warning)
+    the_spec = loaded.spec
+    clients = None
+    try:
+        state = State.load(root, the_spec.factory.name)
+        paths = Paths(the_spec.factory.name, machine.home, machine.platform)
+        clients = machine.clients(the_spec, databricks_profile)
+        yield Context(
+            the_spec,
+            root,
+            checked.tree,
+            state,
+            paths,
+            clients,
+            prune=prune,
+            echo=(lambda line: typer.echo(line, err=True)) if quiet else typer.echo,
+        )
+    except (AifError, HttpError) as error:
+        _fail(error, run.FAILED)
+    finally:
+        if clients is not None:
+            clients.close()
+
+
+def _ask(question: str) -> bool:
+    return typer.confirm(question, default=False)
+
+
+def _yes(question: str) -> bool:
+    return True
+
+
+def _load(path: Path, code: int) -> LoadedSpec:
     try:
         return load(path)
     except SpecReadError as error:
         _read_error(path, error)
-        raise typer.Exit(UNREADABLE) from None
+        raise typer.Exit(code) from None
+
+
+def _error(error: AifError | HttpError) -> None:
+    message = error.message if isinstance(error, AifError) else str(error)
+    typer.echo(f"error: {message}", err=True)
+    if isinstance(error, AifError) and error.fix:
+        typer.echo(f"  fix: {error.fix}", err=True)
+
+
+def _fail(error: AifError | HttpError, code: int) -> NoReturn:
+    _error(error)
+    raise typer.Exit(code)
 
 
 def _read_error(path: Path, error: SpecReadError) -> None:
