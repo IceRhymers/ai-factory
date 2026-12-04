@@ -15,7 +15,13 @@ from typing import Protocol
 import httpx
 
 from ai_factory.clients.command import Runner
-from ai_factory.clients.databricks import Databricks, config_file, find_profile, profile_token
+from ai_factory.clients.databricks import (
+    Databricks,
+    Profile,
+    config_file,
+    find_profile,
+    profile_token,
+)
 from ai_factory.clients.github import GitHub, gh_token
 from ai_factory.clients.http import TokenSource, once
 from ai_factory.clients.omnigent import Omnigent
@@ -66,6 +72,12 @@ class Clients:
     def omnigent(self) -> Omnigent:
         return Omnigent(self.server, transport=self.transports.get("omnigent"), sleep=self.sleep)
 
+    @cached_property
+    def profile(self) -> Profile:
+        """Your Databricks CLI profile for the workspace."""
+        path = self.databricks_config or config_file()
+        return find_profile(self.workspace, name=self.databricks_profile, path=path)
+
     def close(self) -> None:
         for made in ("github", "databricks", "omnigent"):
             client = self.__dict__.get(made)
@@ -73,9 +85,7 @@ class Clients:
                 client.http.close()
 
     def _databricks_token(self) -> str:
-        path = self.databricks_config or config_file()
-        profile = find_profile(self.workspace, name=self.databricks_profile, path=path)
-        return profile_token(profile, self.run)
+        return profile_token(self.profile, self.run)
 
 
 @dataclass

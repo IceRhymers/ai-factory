@@ -38,7 +38,8 @@ session and the harness itself (Claude Code about 200–250 MB, Codex under
 100 MB). Four sessions in a 2 GB container ran out of memory, and the kernel
 killed the host and every session with it. Allow about 0.5 GB per session that
 can run at once (the sum of `roles.*.max_concurrent` and the automations), plus
-0.5 GB for the host; `aif doctor` compares that with the host's memory.
+0.5 GB for the host. `aif doctor` adds that up across the machine's factories,
+and warns when it's more than the machine's memory, or a container's limit.
 
 An idle session keeps its memory for an hour. Then Omnigent stops its runner
 and harness, and the session's next message relaunches it, resumed and in its
@@ -54,19 +55,20 @@ rootless container bubblewrap can't start, so `aif` renders
 boundary (spike S10d, [Q18](open-questions.md)).
 
 **Org-managed harness config.** Claude Code's managed settings
-(`managed-settings.json`) and Codex's managed config
-(`/etc/codex/managed_config.toml`, or macOS managed preferences for
-`com.openai.codex`) win over everything Omnigent passes. Many organisations use
-them to pin the model route to each employee's own login, and to turn bypass
-mode off, so that claude-native agents run in `auto` whatever their role says
-([spike S10](spike-results.md#s10-factory-identities-in-a-session)). What
+(`managed-settings.json`, its drop-ins in `managed-settings.d/`, and
+`managed-mcp.json`), Codex's managed config and requirements
+(`/etc/codex/managed_config.toml` and `requirements.toml`), and macOS managed
+preferences for either win over everything Omnigent passes. Many organisations
+use them to pin the model route to each employee's own login, and to turn
+bypass mode off, so that claude-native agents run in `auto` whatever their role
+says ([spike S10](spike-results.md#s10-factory-identities-in-a-session)). What
 `aif doctor` does with them depends on whose login runs inference
 ([below](#whose-login-runs-inference)):
 
 | `inference.identity` | Managed config that pins the route or turns bypass mode off | Other managed settings |
 |---|---|---|
-| `principal` | refused: every agent would run as the employee, not the factory | listed |
-| `owner` | a warning that lists what applies: the organisation's route and workspace, not the factory's, and `auto` instead of `bypassPermissions` | listed, since they reach every agent too: permission rules, hooks, plugins, commit and PR attribution, telemetry |
+| `principal` | refused: every agent would run as the employee, not the factory. So is managed config that can't be read | listed as warnings |
+| `owner` | a warning that lists what applies: the organisation's route and workspace, not the factory's, and `auto` instead of `bypassPermissions` | listed as warnings, since they reach every agent too: permission rules, hooks, plugins, commit and PR attribution, telemetry |
 
 Every spike before S10d ran on such a laptop and passed, so `owner` mode works
 there as far as the organisation's config allows. To run as the principal, use
@@ -406,8 +408,9 @@ other work too, so a factory only ever touches what it created.
   and "waiting on you" use only those, never your other sessions or another
   factory's. Projects can't be used for this, because anyone can drag a
   session into another project.
-- **Names are unique on the server.** `aif doctor` refuses a `factory.name`
-  or `omnigent.project_prefix` that another factory already uses.
+- **Names are unique on the server.** `aif doctor` refuses a `factory.name`,
+  `omnigent.project_prefix` or `omnigent.host` that another factory already
+  uses, on this machine or on the server.
 - **One Brain per factory.** Each factory repo pins its own `ai-factory`
   version, so two factories may run different versions. `aif init` gives each
   Brain the next free port from 6790, and each Brain's page links to the

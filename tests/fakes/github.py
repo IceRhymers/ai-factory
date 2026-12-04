@@ -96,6 +96,8 @@ class FakeGitHub(FakeServer):
         self.accounts: dict[str, Account] = {}
         self.tokens: dict[str, tuple[str, list[str]]] = {}
         """User tokens: the login and the token's scopes."""
+        self.fine_grained: set[str] = set()
+        """User tokens with no scopes GitHub lists."""
         self.repos: dict[str, Repo] = {}
         self.apps: dict[int, App] = {}
         self.installations: dict[int, Installation] = {}
@@ -139,13 +141,20 @@ class FakeGitHub(FakeServer):
     # seeding
 
     def add_user(
-        self, login: str, *, scopes: tuple[str, ...] = ("gist", "read:org", "repo")
+        self,
+        login: str,
+        *,
+        scopes: tuple[str, ...] = ("gist", "read:org", "repo"),
+        fine_grained: bool = False,
     ) -> str:
-        """A user, and a token for them."""
+        """A user, and a token for them: a classic one with `scopes`, or a
+        fine-grained one, whose replies list no scopes."""
         if login.lower() not in self.accounts:
             self.accounts[login.lower()] = Account(login, self.next_id(), "User")
         token = "gho_" + secrets.token_hex(18)
-        self.tokens[token] = (login, list(scopes))
+        self.tokens[token] = (login, [] if fine_grained else list(scopes))
+        if fine_grained:
+            self.fine_grained.add(token)
         return token
 
     def add_org(
@@ -228,8 +237,10 @@ class FakeGitHub(FakeServer):
         if caller is None or caller.kind != "user":
             return reply(401, {"message": "Bad credentials"})
         account = self.accounts[caller.login.lower()]
-        scopes = ", ".join(self.tokens[_token(request)][1])
-        return reply(200, account.brief(), {"X-OAuth-Scopes": scopes})
+        token = _token(request)
+        if token in self.fine_grained:
+            return reply(200, account.brief())
+        return reply(200, account.brief(), {"X-OAuth-Scopes": ", ".join(self.tokens[token][1])})
 
     def _account(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         account = self.accounts.get(m["login"].lower())

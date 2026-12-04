@@ -14,6 +14,7 @@ import typer
 
 from ai_factory import __version__
 from ai_factory.clients.http import HttpError
+from ai_factory.doctor import checks
 from ai_factory.errors import AifError
 from ai_factory.provision import run
 from ai_factory.provision.context import Context
@@ -37,8 +38,9 @@ app = typer.Typer(
 )
 
 UNREADABLE = 2
-"""The exit code for a spec that can't be read; `aif render` uses it for an
-invalid spec too. `plan` and `apply` use 1: their 2 and 3 mean other things."""
+"""The exit code for a spec that can't be read; `aif render` and `aif doctor`
+use it for an invalid spec too. `plan` and `apply` use 1: their 2 and 3 mean
+other things."""
 
 SPEC = Path("factory.yaml")
 
@@ -171,6 +173,50 @@ def render_command(
     for change in done:
         typer.echo(f"{change.kind} {change.path}")
     typer.echo(f"{_count(len(done))} changed." if done else "The generated files are current.")
+
+
+@app.command("doctor")
+def doctor_command(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the checks as JSON.")] = False,
+    databricks_profile: ProfileOption = None,
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
+) -> None:
+    """Check that the Omnigent server, your logins, the factory's names, the
+    harness config, the models, the tools and this machine are ready for aif
+    apply. Writes nothing. Exits 0 if no check failed (warnings allowed), 1 if
+    one did, 2 if the spec can't be read or is invalid."""
+    machine = _machine(ctx)
+    path = _found(ctx, spec, factory, UNREADABLE)
+    loaded = _load(path, UNREADABLE)
+    root = path.parent
+    checked = check(loaded, root)
+    if checked.tree is None or loaded.spec is None:
+        _report(loaded, checked.issues, err=True)
+        raise typer.Exit(UNREADABLE)
+    for warning in checked.tree.warnings:
+        _warn(warning)
+    the_spec = loaded.spec
+    clients = None
+    try:
+        state = State.load(root, the_spec.factory.name)
+        paths = Paths(the_spec.factory.name, machine.home, machine.platform)
+        clients = machine.clients(the_spec, databricks_profile)
+        doctor = checks.Doctor(the_spec, root, checked.tree, state, paths, clients, machine.system)
+        found = checks.run(doctor)
+    except (AifError, HttpError) as error:
+        _fail(error, run.FAILED)
+    finally:
+        if clients is not None:
+            clients.close()
+    name = the_spec.factory.name
+    if as_json:
+        typer.echo(json.dumps(checks.as_dict(found, name), indent=2, ensure_ascii=False))
+    else:
+        checks.show(found, name, typer.echo)
+    if checks.any_failed(found):
+        raise typer.Exit(run.FAILED)
 
 
 @app.command("plan")
