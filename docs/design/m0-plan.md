@@ -1,0 +1,355 @@
+# M0 plan: spec, catalog, rendering and `aif validate`
+
+**Status: draft for review, 2026-12-03.** No code is written until this plan is
+accepted.
+
+M0 is the first milestone in
+[initializer.md](initializer.md#milestones). It turns `factory.yaml` into the
+files a factory runs on, and checks them. It creates nothing on GitHub,
+Databricks or Omnigent; that is M1.
+
+**Done when** a hand-written spec renders bundles that Omnigent's loader
+accepts. In detail:
+
+1. `aif validate` passes on the annotated example in
+   [factory-spec.md](factory-spec.md#annotated-example), copied verbatim into
+   `examples/acme/factory.yaml`, and on the other sample specs (below).
+2. `aif render` writes the generated files for each sample spec, on both
+   harnesses.
+3. Every rendered bundle passes `validate_agent_bundle` from Omnigent 0.23,
+   the check `POST /v1/agents` runs, and `aif`'s own bundle checks.
+4. Every invalid fixture fails with its rule number and its path in the spec.
+5. This repo's CI is green: lint, types, tests.
+
+## Scope
+
+| In M0 | Not in M0 |
+|---|---|
+| The FactorySpec as pydantic models, with JSON Schema export | `aif doctor`, `plan`, `apply` and everything they create (M1) |
+| Validation rules 1–18, `aif validate` and `--json` | Monorepo stacks and the monorepo's files: `AGENTS.md`, issue forms, `ci.yml`, `deploy.yml` (M1, with the stacks, Q3) |
+| The catalog: twelve roles (`role.yaml` and a Jinja prompt each), five automation prompts, `protocol.md.j2` | The Brain, the Factory MCP server, the survey engine and the tracker adapter (M2). M0 has only the list of Factory MCP tool names, which the Brain will share |
+| Rendering: `PROTOCOL.md`, `bundles/`, automations, `pipeline.svg`, the factory repo's `check.yml` | Recipes, the Architect and `aif init` (M3) |
+| `runtime/lifecycle.py`: states, edges, lanes, as data. Rules 2 and 11 need it; the Brain uses it in M2 | `aif mcp-bridge` itself (M4). M0 renders the scout's bridge entries, which name it |
+| | Guardrail packs (no milestone yet), the Jira tracker (M5) |
+
+Fields for later milestones parse, but fail validation with "not supported
+yet": `tracker.kind: jira` and a non-empty `agents.guardrails`.
+`agents.policies` passes through to every bundle, and Omnigent's loader checks
+it.
+
+## Package layout
+
+This follows the planned layout in
+[initializer.md](initializer.md#this-repos-layout-planned). M0 creates only
+these parts:
+
+```
+pyproject.toml          uv; console script `aif`; Python 3.12, as Omnigent
+src/ai_factory/
+  cli/                  Typer app: validate, render, schema
+  spec/
+    model.py            pydantic models, extra="forbid"; Duration, Percent, Slug, RRule types
+    load.py             reads YAML with line numbers (ruamel.yaml), builds the model
+    rules.py            rules 2–18, each a function: spec → issues
+    schema.py           JSON Schema export
+  catalog/
+    roles/<role>/       role.yaml and prompt.md.j2, one directory per role
+    automations/        <key>.md.j2, one per automation key
+    protocol.md.j2
+    workflows/          check.yml.j2
+    load.py             reads role.yaml into typed metadata
+  render/
+    context.py          spec + catalog → resolved roles: harness, model, project, tools
+    jinja.py            sandboxed environment, StrictUndefined, the tool() helper
+    bundle.py           a typed bundle model → config.yaml, instructions.md, tools/mcp/*.yaml
+    automations.py
+    pipeline.py         DOT, then SVG through Graphviz
+    tree.py             writes the generated files; --check compares them
+    omnigent_check.py   rule 13: Omnigent's loader and tool list, behind one module
+  runtime/
+    lifecycle.py        states, edges, lanes (data only in M0)
+tests/
+  fixtures/specs/       valid/*.yaml; invalid/<rule>-<case>.yaml, each naming its expected issue
+  golden/<spec>/        the rendered tree for each sample spec
+examples/acme/          the annotated example, as a factory repo would hold it
+```
+
+Dependencies: Typer, pydantic 2, ruamel.yaml, Jinja2, python-dateutil (for
+RRULEs) and `omnigent>=0.23,<0.24`. Graphviz is optional, for the SVG.
+
+## Commands
+
+| Command | Does | Exit codes |
+|---|---|---|
+| `aif validate [--json]` | Loads `factory.yaml`, checks rules 1–18, renders into a temporary directory and checks the bundles (rule 13). Never writes to the repo | 0 valid, 1 invalid, 2 can't read the spec |
+| `aif render [--check]` | Writes the generated files (below) into the factory repo. `--check` writes nothing and fails if a committed file differs from a fresh render | 0, 1 stale (`--check`), 2 invalid spec |
+| `aif schema` | Prints the FactorySpec's JSON Schema | 0 |
+
+`aif render` and `aif schema` are new; see [Decisions for you](#decisions-for-you).
+
+`--json` prints:
+
+```json
+{"valid": false,
+ "issues": [{"rule": 3, "path": "pipeline.checks[1].role", "line": 91,
+             "message": "a check's role can't be builder",
+             "fix": "use reviewer or a custom role with wiring: check"}]}
+```
+
+Every issue has a rule number, a spec path and a line. The Architect (M3) runs
+`aif validate --json` until the spec is valid, so the message and the fix are
+written for an agent as much as for a person.
+
+## The spec
+
+- **Closed models.** Every model sets `extra="forbid"`, so an unknown key is
+  rule 1 with its path. Defaults live in the models, not in the templates.
+- **Types.** `Duration` takes `30m`, `12h`, `3d`. `Percent` takes `80%`.
+  `Slug` is lowercase, at most 20 characters for `factory.name`. `RRule` is
+  parsed with python-dateutil. `timezone` must be an IANA zone.
+- **Rule 6** (at most every 10 minutes) expands each RRULE over 14 days in
+  `factory.timezone` and checks the smallest gap, so `BYHOUR` and `BYMINUTE`
+  lists are covered.
+- **Rules 2 and 11** read `runtime/lifecycle.py`. A test compares it with the
+  state table in [protocol.md](protocol.md#lifecycle), so the doc and the code
+  can't drift apart.
+- **The example stays true.** A test extracts the YAML block from
+  [factory-spec.md](factory-spec.md#annotated-example) and validates it.
+- **JSON Schema.** `aif schema` prints it, and the repo commits
+  `schema/factory-spec.v1.json`; a test fails if it is stale. Editors can then
+  check `factory.yaml` as it is typed.
+
+## The catalog
+
+Each role directory holds `role.yaml` and `prompt.md.j2`. The prompts are
+mercury's, made generic: the rules in prompt text become Factory MCP calls
+([protocol.md](protocol.md#factory-mcp-tools)), and the repo names, paths and
+shell scripts become spec values.
+
+| Role | Project | Runs from | Starts from |
+|---|---|---|---|
+| foreman | Operations | `tick` | mercury's foreman, cut to the five steps in [Lanes](protocol.md#lanes) |
+| builder | Build | build, rework, conflict, resume lanes | mercury's builder |
+| reviewer | Review | review lane | mercury's reviewer |
+| tester | Review | test lane | new |
+| ci_medic | Build | ci_fix lane | mercury's ci_medic |
+| release | Operations | merge lane; `release` | mercury's release |
+| clarifier | Plan | `clarify` | mercury's clarifier |
+| intake | Plan | a chat in the Plan project | new |
+| scout | Plan | `intake` | parts of mercury's analyst |
+| product | Plan | groom lane | mercury's product |
+| janitor | Operations | `janitor` | mercury's janitor |
+| docs | Build | daily lane | mercury's docs |
+
+Custom roles have no `role.yaml`: the renderer builds their metadata from the
+spec, as a check role (Review, verdict tools) or a daily role (Build).
+
+`role.yaml`, for the builder:
+
+```yaml
+name: builder
+description: Implements one item test-first in its worktree and opens a PR
+project: build
+lanes: [build, rework, conflict, resume]
+transitions:
+  - {from: building, to: in-review}
+asks: true                # may ask the owner with AskUserQuestion
+tools:
+  factory: [factory_get, factory_transition, factory_escalate, factory_answer, factory_unclaim]
+  omnigent: []
+defaults: {model: strong, max_concurrent: 2}
+```
+
+The Brain enforces `transitions` in M2. Each role's `tools` list comes from the
+callers column of the Factory MCP tool table; a test checks the two match.
+
+The prompts are first drafts. M0 tests their structure: they render, they name
+only registered tools, and they never edit `factory:*` labels themselves (a
+lint for `--add-label` and `--remove-label` with `factory:`). Their behaviour
+is tested in M2, when the canary runs.
+
+## Rendering
+
+`aif render` writes these files into the factory repo. Each starts with a
+"generated by ai-factory <version>; don't edit" line:
+
+| File | From |
+|---|---|
+| `PROTOCOL.md` | `protocol.md.j2` and the spec |
+| `bundles/<role>/config.yaml`, `instructions.md`, `tools/mcp/*.yaml` | the role's template, its overlay, `PROTOCOL.md` and the spec |
+| `automations/<key>.yaml` | the automation's template and the spec: name `<factory>:<key>`, agent, RRULE, time zone, prompt, project, `session_mode: new`, `base_branch` for `release`, `max_cost_usd`, model |
+| `docs/pipeline.dot`, `docs/pipeline.svg` | the spec: states, lanes with their roles, checks, gates with their modes, disabled roles in grey |
+| `.github/workflows/check.yml` | `aif validate` and `aif render --check` on every PR. M1 adds `aif plan --detailed-exitcode` |
+
+A bundle is rendered for every role the spec lists, even with
+`enabled: false`, since a disabled role keeps its installed bundle
+([runtime fields](factory-spec.md#runtime-and-structural-fields)). A role the
+spec leaves out gets none.
+
+**Prompt templates.** Jinja runs sandboxed with `StrictUndefined`, so a
+misspelt variable fails the render. Prompts never spell a tool name out: they
+call `tool("factory_verdict")`, which writes the name the harness shows and
+records the use. Overlays and custom prompts go through the same environment,
+so they can use `tool()` too; literal `{{` needs `{% raw %}`.
+
+**What each bundle gets.** Every value comes from the ADR and the spikes:
+
+| Field | Rendered as | Why |
+|---|---|---|
+| `name` | `<factory>-<role>` | [initializer.md](initializer.md#plan-and-apply), step 12 |
+| `executor.auth` | `{type: provider, name: <factory.name>}` | the factory host's `gateway` provider (S10d) |
+| `executor.model` | the role's model, aliases resolved | `inference.models` |
+| `executor.config.harness` | `claude-native` or `codex-native` | S1 |
+| `executor.config.permission_mode` | `bypassPermissions` on claude-native, `full-access` on codex-native | decision 8, S1 |
+| `instructions` | `instructions.md`: the harness preamble, the role prompt with its overlay, then `PROTOCOL.md` | [Decisions for you](#decisions-for-you), 1 |
+| preamble | `WaitForMcpServers(["omnigent"])` on claude-native | Claude Code loads MCP tools on demand |
+| `skills` | `none` | Q14 |
+| `tool_groups` | `scheduled_tasks: false`, always | agent-made automations wait for approval |
+| `spawn` | never set | the Brain creates worker sessions (decision 16) |
+| `os_env` | `{sandbox: {type: none}}` on a container host, else absent | Q18 |
+| `tools/mcp/factory.yaml` | HTTP to `http://127.0.0.1:<brain.listen port>/mcp`, header `Authorization: Bearer ${AIF_MCP_TOKEN}` | S4. `aif apply` fills in the token before the upload, so it never enters git |
+| scout only | a stdio entry per source connection: `aif mcp-bridge <key>` | ADR, platform constraints |
+
+The builder's `config.yaml` for the example:
+
+```yaml
+# generated by ai-factory 0.1.0 from factory.yaml; don't edit
+spec_version: 1
+name: acme-builder
+description: Implements one item test-first in its worktree and opens a PR
+executor:
+  type: omnigent
+  auth: {type: provider, name: acme}
+  model: system.ai.claude-opus-4-8
+  config:
+    harness: claude-native
+    permission_mode: bypassPermissions
+instructions: instructions.md
+skills: none
+tool_groups:
+  scheduled_tasks: false
+```
+
+Output is deterministic: fixed key order, LF line endings, no timestamps.
+`--check` compares `pipeline.dot`, not the SVG, because Graphviz versions draw
+the same graph differently.
+
+## Rule 13: bundles Omnigent accepts
+
+Omnigent's loader is a weaker check than the spec docs assumed. A probe
+against Omnigent 0.23 on 2026-12-03 fed it one bundle with one mistake at a
+time:
+
+| Mistake in `config.yaml` | Omnigent 0.23's loader |
+|---|---|
+| an unknown top-level key | accepted, and ignored |
+| a misspelt key in `executor` (`modle`) | accepted; the model is silently unset |
+| a permission mode the harness lacks (`bypass`, or `bypassPermissions` on codex-native) | accepted |
+| an unknown `os_env.sandbox.type` | accepted |
+| `spawn: true` | accepted |
+| an unknown harness | rejected |
+| an unknown tool group | rejected |
+| an unknown `executor.auth.type` | rejected |
+| `spec_version: 2` | rejected |
+| `${VAR}` in an MCP header | kept as written, as for an upload |
+
+So rule 13 has three parts:
+
+1. **`aif`'s own checks.** The renderer builds `config.yaml` from a closed
+   model, then reads it back through that model and checks the bundle table
+   above: the provider, harness, permission mode, model, `skills`,
+   `scheduled_tasks`, no `spawn`, the sandbox and the Brain's port.
+2. **Omnigent's loader.** Each bundle is packed as `aif apply` will upload it
+   and passed to `omnigent.server.bundles.validate_agent_bundle`, the call
+   `POST /v1/agents` makes.
+3. **Tool names.** Omnigent's tool manager lists the tools a bundle registers
+   without starting it (`ToolManager(spec, os_env_schema_only=True)`); the
+   probe bundle had 57, none from scheduled tasks. Factory MCP tools come
+   from `aif`'s own list. Every tool a prompt names must be registered, and in
+   the role's `tools` list. The check reads both what `tool()` recorded and
+   any tool name written out in an overlay.
+
+Parts 2 and 3 use Omnigent internals, not a public API. They sit in
+`render/omnigent_check.py`, Omnigent is pinned to 0.23, and a test runs them
+on every sample spec, so an Omnigent upgrade that changes them fails CI
+instead of a factory.
+
+## Tests
+
+| Test | Checks |
+|---|---|
+| Spec | the factory-spec.md example validates; JSON Schema matches the committed file; every type rejects bad values |
+| Rules | at least one invalid fixture per rule, each failing with its rule and path; every valid fixture passes |
+| Lifecycle | `runtime/lifecycle.py` matches protocol.md's state and lane tables; each `role.yaml` matches the Factory MCP tool table |
+| Rendering | the golden tree for each sample spec (`pytest --update-golden` rewrites it); every catalog role renders on both harnesses; StrictUndefined catches a misspelt variable |
+| Rule 13 | every rendered bundle passes all three parts; one broken bundle per part fails |
+| Prompts | no prompt edits `factory:*` labels; claude-native prompts start with the preamble; no prompt names an unregistered tool |
+| CLI | `validate --json` output, exit codes, `render --check` on a stale file |
+
+Sample specs, under `tests/fixtures/specs/valid/`:
+
+| Spec | Covers |
+|---|---|
+| `acme` | the annotated example: claude-native, principal mode, three checks, three environments |
+| `minimal` | only the required fields, so every default is exercised |
+| `codex` | every role on codex-native |
+| `owner` | `inference.identity: owner`, no gateway limit (rule 18) |
+| `container` | the sandbox off |
+| `no-tests` | no test checks and no environments: `in-review` goes to `ready-to-merge`, and the train only tags |
+
+## Tasks
+
+Each task is one PR, in this order. Sizes are relative.
+
+| # | Task | Size | Done when |
+|---|---|---|---|
+| T0 | Two checks on Omnigent 0.23 (below), on a throwaway agent that is deleted afterwards | S | the answers are in [spike-results.md](spike-results.md) |
+| T1 | Package skeleton: `pyproject.toml`, `aif --version`, CI for this repo (ruff, mypy, pytest) | S | CI is green on an empty test |
+| T2 | Spec models, the loader with line numbers, JSON Schema, rule 1 | M | the example validates; rule 1 fixtures fail with their paths |
+| T3 | `runtime/lifecycle.py`; rules 2–12 and 14–18 | M | one fixture per rule fails as expected |
+| T4 | The catalog: twelve `role.yaml` files and prompts, five automation prompts, `protocol.md.j2` | L | each renders; the prompt lints pass |
+| T5 | Render context, the Jinja environment and `tool()`, `PROTOCOL.md` | M | `PROTOCOL.md` for every sample spec matches its golden file |
+| T6 | Bundles and rule 13 | M | every bundle passes all three parts, on both harnesses |
+| T7 | Automations, the pipeline diagram, `check.yml`, `aif render [--check]` | M | golden trees for every sample spec |
+| T8 | `aif validate [--json]`, `aif schema`; docs updated | S | the done-when list at the top holds |
+
+**T0's checks.** Both are about what Omnigent passes to the harness, so they can
+run on any host:
+
+1. What codex-native calls Omnigent's tools and a bundle's MCP tools, and
+   whether it needs a preamble like `WaitForMcpServers`. Every spike recorded
+   claude-native's names only.
+2. How a role's model reaches each harness through a `gateway` provider: from
+   `executor.model`, or only from the provider's `models` map. S10d used the
+   provider's default model, so per-role models (`strong`, `fast`) are
+   untested.
+
+If the second shows that `executor.model` is ignored, the factory host's
+provider (M1) needs a model per role, and the renderer names it.
+
+## Decisions for you
+
+Proposals that M0 needs settled. On acceptance they go into factory-spec.md
+and initializer.md.
+
+| # | Question | Proposal | Alternatives |
+|---|---|---|---|
+| 1 | How does an agent read `PROTOCOL.md`? Its sessions run in the monorepo clone, not the factory repo | Inline it: each bundle's `instructions.md` ends with the whole rendered `PROTOCOL.md` | a Factory MCP tool that returns it (needs the Brain up, and a model may skip the call); a path on the host (machine-specific bundles) |
+| 2 | How does the spec say a factory host is a container, so the sandbox is off (Q18)? | A new field `agents.sandbox: default \| none`, default `default`. `aif doctor` (M1) checks it against the host by starting a terminal | detect it at apply time (then the committed bundles don't show what runs) |
+| 3 | Which Omnigent tool groups do bundles turn off, beyond `scheduled_tasks`? | `memory` (agents are stateless; the tracker holds the state), `policies` (no policies by default, decision 8), `projects` (the Brain files sessions and can link PRs over REST) and `browser`, for every role; `user_inbox` for every role but the foreman, which posts the notices | only `scheduled_tasks`, as the docs say today |
+| 4 | New commands | `aif render [--check]` and `aif schema` | render only inside `plan` (M1), which leaves M0 nothing to show its output with |
+| 5 | Should rendered automations be committed? | Yes, as `automations/<key>.yaml`, generated like the bundles, so their prompts are reviewed in PRs | render them only in `aif plan` |
+| 6 | Pipeline diagram | Commit `pipeline.dot` and `pipeline.svg`; `--check` compares the DOT | SVG only (Graphviz versions differ); a pure-Python SVG |
+| 7 | Omnigent as a dependency | A normal dependency pinned to 0.23, used in one module; where CI installs it from is still to confirm | an optional extra, with rule 13 skipped when it is missing (then CI can pass on bundles Omnigent would refuse) |
+| 8 | Fields for later milestones | They parse, and fail validation with "not supported yet" | leave them out of the schema until their milestone |
+
+## Risks
+
+- **Prompts are the largest task and the least testable in M0.** T4 checks
+  their structure only. The canary in M2 is their real test, and they will
+  change then.
+- **Omnigent internals.** Rule 13 depends on two internal functions. The pin
+  and the tests contain it; each Omnigent upgrade is a deliberate PR.
+- **The long instructions.** Inlining `PROTOCOL.md` (decision 1) makes every
+  prompt longer. A test caps `instructions.md` at a size T0 confirms Omnigent
+  and both harnesses take.

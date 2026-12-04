@@ -304,7 +304,7 @@ Tests that matter most:
 
 | Milestone | Delivers | Done when |
 |---|---|---|
-| M0 | FactorySpec, catalog (mercury roles made generic), rendering, `aif validate` | A hand-written spec renders bundles that Omnigent's loader accepts |
+| M0 | FactorySpec, catalog (mercury roles made generic), rendering, `aif validate` ([plan](m0-plan.md)) | A hand-written spec renders bundles that Omnigent's loader accepts |
 | M1 | `aif doctor`, `plan`, `apply` for GitHub, Databricks and Omnigent, including the factory's App and service principal | `apply` creates everything, including the four projects; a second `apply` is a no-op; a second factory applied to the same server clashes with nothing. Spikes S13 and S13b are done ([results](spike-results.md#s13-omnigent-projects)) |
 | M2 | Lifecycle, survey engine, GitHub adapter, Factory MCP with dispatch, Inbox notices, Brain v1 with status reasons, credential checks and drain, `aif status`, `aif diagnose`, the credential helper and `gh` shim, release as merge + tag | The canary goes `ready` → `released` in a test org, acting only as the factory's identities, with every session filed in its phase's project; kill, drain and resume work, and a kill of one factory leaves a second one running. Spikes S1–S7 are done ([results](spike-results.md)); S9 and S10 run first |
 | M3 | The Architect (discover, interview, propose), recipes and `--quick` | `aif init` against a real org yields a spec the owner accepts with small edits; `aif init --quick --recipe ops-health` reaches first light without the Architect |

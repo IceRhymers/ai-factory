@@ -5,9 +5,12 @@ code ([ADR 0001](../adr/0001-ai-factory-initializer.md) decision 5). The
 Architect writes it, a human can edit it, and `aif` validates, renders and
 applies it. It lives at the root of the factory repo.
 
-Unknown keys are errors, as in Omnigent's own specs. Durations are written
-`30m`, `12h`, `3d`. Every change takes effect through `aif apply`; changes to
-[runtime fields](#runtime-and-structural-fields) only reload the Brain.
+Unknown keys are errors. Omnigent's own loader ignores some unknown keys, so
+`aif` checks its bundles itself
+([m0-plan.md](m0-plan.md#rule-13-bundles-omnigent-accepts)). Durations are
+written `30m`, `12h`, `3d`. Every change takes effect through `aif apply`;
+changes to [runtime fields](#runtime-and-structural-fields) only reload the
+Brain.
 
 ## Annotated example
 
