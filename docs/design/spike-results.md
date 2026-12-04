@@ -48,7 +48,7 @@ this applies to every one before S10d.
 | S13 | **Pass with gaps**: workers and automation runs are filed and keep their labels. Children are neither filed nor labelled, and deleting a project doesn't unfile its sessions. The second host and the web UI click are in S13b. | Plan's config uses the web UI's keys; the Brain always names the host and the project. `aif` deletes a project only after its sessions and automations, and re-points them when it re-creates one. |
 | S13b | **Pass with a gap**: two factories ran builders at once, each on its own host. Stopping one host didn't disturb the other, and its sessions carried on when it came back. A new session from Plan's "+" starts the intake agent on the factory's host, in the clone. But a claude-native session relaunched after its host restarts ran in `auto` mode, not `bypassPermissions`, because of the host's managed settings (S10d). | The Brain checks the factory's host before it dispatches. No launch-mode pin: on a clean host the mode holds (S10d). Owners start Plan chats from the project's "+". |
 | M0 T0 | **Pass**, with a limit: claude-native takes at most about 13 KB of instructions. Both harnesses name tools alike, and both launch with the bundle's `executor.model`. | Each bundle inlines its role's parts of `PROTOCOL.md`, not the whole file, and rule 13 caps the instructions ([m0-plan.md](m0-plan.md#decisions), decision 1). |
-| M1 T0 | **Pass**, with gaps. The App's manifest flow, a preselected install and the App's own uninstall work. The principal and its secret work over REST, and its manager can make the secret. The gateway lists its models. Omnigent's server runs in Actions with no host, but only with `opentelemetry-api` held below 1.46. Project PATCH, a shell for doctor, a launchd host and a host signed in to a server with login on all work. Removing a principal from the workspace leaves it in the account, and a `gh` login can't fix an installation's repos. | The install link preselects the two repos. Retire's step 3 ends with an account admin. Doctor reads the gateway's model list and runs its sandbox check in a session. The factory host's plist runs a wrapper. `ai-factory` holds `opentelemetry-api` back, and the factory repo commits a `uv.lock` (D7). M1 supports login off only ([below](#m1-t0-the-app-the-principal-and-omnigent-for-apply)). |
+| M1 T0 | **Pass**, with gaps. The App's manifest flow, a preselected install and the App's own uninstall work, on an organisation and on a personal account. The principal and its secret work over REST, and its manager can make the secret. The gateway lists its models. Omnigent's server runs in Actions with no host, but only with `opentelemetry-api` held below 1.46. Project PATCH, a shell for doctor, a launchd host and a host signed in to a server with login on all work. Removing a principal from the workspace leaves it in the account, and a `gh` login can't fix an installation's repos. | The install link preselects the two repos. Retire's step 3 ends with an account admin. Doctor reads the gateway's model list and runs its sandbox check in a session. The factory host's plist runs a wrapper. `ai-factory` holds `opentelemetry-api` back, and the factory repo commits a `uv.lock` (D7). M1 supports login off only ([below](#m1-t0-the-app-the-principal-and-omnigent-for-apply)). |
 
 ## S1: harness and inference
 
@@ -751,14 +751,16 @@ first canary checks it through a gateway provider.
 M1's T0 ([m1-plan.md](m1-plan.md#tasks)) ran on 2026-12-04, on throwaway
 resources:
 
-- a scratch GitHub organisation on the Team plan, with two private repos;
+- a scratch GitHub organisation on the Team plan, with two private repos,
+  and two private repos on a personal account;
 - six service principals, in a workspace where the owner is a workspace
   admin;
 - throwaway Omnigent 0.23.0 servers and hosts on the Mac, each with its own
   `HOME`, data and config folders. The owner's own server was only read.
 
-One person ran the GitHub checks, an owner of the organisation. So who else
-may create or install an App comes from GitHub's docs, not from a test.
+One person ran the GitHub checks: an owner of the organisation, and the
+personal account's own user. So who else may create or install an App comes
+from GitHub's docs, not from a test.
 
 ### 1. The App
 
@@ -771,7 +773,7 @@ may create or install an App comes from GitHub's docs, not from a test.
 | The bot | With an installation token over HTTPS, the bot pushed a commit that changes a workflow file, and opened a PR. Its commits are authored as `<slug>[bot]` |
 | Fixing the selection without a browser | Not with a `gh` login. `PUT` and `DELETE /user/installations/{id}/repositories/{repo id}` return `403` "You do not have permission to modify this app", even for an owner. GitHub takes these calls only with a classic personal access token |
 | Uninstalling with its own key | `DELETE /app/installations/{id}` with the App's JWT: `204`. The installation was gone, and a token request then gave `404` |
-| The manifest flow on a user account | Not run |
+| The manifest flow on a user account | Works the same. The form posts to `https://github.com/settings/apps/new?state=<state>`, and the conversion returns `201`. The install page preselected the account's two repos, with `suggested_target_id=<user id>`, and `setup_url` returned the installation's id. With the App's JWT, `GET /users/{user}/installation` finds it. Tokens by name, a repo outside (`422`) and the App's own uninstall (`204`) behave as on the organisation |
 
 The App asked for `metadata: read`; `contents`, `pull_requests`, `issues` and
 `workflows: write`; and `checks`, `statuses` and `actions: read`. It asked for
@@ -973,10 +975,9 @@ from `OMNIGENT_ACCOUNTS_INIT_ADMIN_USERNAME` and `…_PASSWORD`.
 | `Origin` | `aif`'s Omnigent client sends `Origin: omnigent://internal` |
 
 **Left behind.** The six principals, in the account, with no secrets and no
-workspace access, until an account admin deletes them. The App, uninstalled,
-until an owner deletes it, and the two scratch repos. The throwaway Omnigent
-servers and hosts went with their folders, and the owner's own server gained
-nothing.
+workspace access, until an account admin deletes them. Both Apps and the four
+scratch repos were deleted by hand. The throwaway Omnigent servers and hosts
+went with their folders, and the owner's own server gained nothing.
 
 ## Other findings
 
