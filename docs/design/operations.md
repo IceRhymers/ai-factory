@@ -494,24 +494,28 @@ in its order. It also works by hand, so a broken factory can still be retired.
 | # | Step | Where | Who | Notes |
 |---|---|---|---|---|
 | 1 | Settle the work in flight, then stop | the tracker, the Brain | you | Items in review or testing, a release candidate waiting on a gate, open notices and questions: finish, hand over or drop each. Then a soft kill and `aif drain` |
-| 2 | Uninstall the GitHub App | the App's installation | an admin of the two repos | Ends every installation token at once. Its private key can't mint another |
-| 3 | Delete the principals | the workspace | a workspace admin | The factory's principal, with its secret, and each staging and prod principal, with its federation policy. Their grants and entitlements go with them |
+| 2 | Uninstall the GitHub App | the App's installation | `aif`, with the App's own key; or an admin of the two repos | Ends every installation token at once. Its private key can't mint another |
+| 3 | Delete the principals | the workspace, then the account | you, as the principal's manager, for its secret; a workspace admin; an account admin | Delete the factory principal's secret first, then remove each principal from the workspace: the factory's, and each staging and prod principal with its federation policy. Their grants and entitlements go with them. A deleted secret still mints tokens for up to a minute, and tokens already issued last their hour. Where the workspace shares its identities with the account, a principal removed from the workspace stays in the account, and only an account admin can delete it ([M1's T0](spike-results.md#2-the-principal-over-rest)) |
 | 4 | Delete the connections | Unity Catalog | a workspace admin | Each connection and its external MCP service, unless another factory names the same one. A `u2m_shared` connection holds its owner's login, so tell them |
 | 5 | Remove the usage grant and the gateway limits | the workspace | an admin | `principal` mode only: the view of the principal's rows in `system.ai_gateway.usage`, and the AI Gateway rate limit on each model endpoint |
 | 6 | Remove the Omnigent side | Omnigent | you | Delete the automations, archive the sessions with `delete_worktree`, delete the agents (with `force=true`, [spike S13](spike-results.md#s13-omnigent-projects)), then the four projects. In that order: a project deleted first leaves its sessions showing nowhere |
 | 7 | Remove the services and files | the machine | you | Stop and remove the Brain's and the factory host's service units. Then delete `~/.config/ai-factory/<factory>/` (the App's key, the factory's Databricks file, the host's environment, the `aif list` registration), the factory `HOME` with its token cache, and the clone with its worktrees |
 | 8 | Remove the factory's GitHub setup | each repo you keep | you | `factory:*` labels, the `ai-factory` rulesets, the deploy environments, the control issue |
 | 9 | Keep, archive or delete the repos | GitHub | you | Kept by default: the monorepo is the work. Deleting needs the `delete_repo` scope on your `gh` login. An adopted monorepo is never deleted |
-| 10 | Delete the GitHub App | the App's settings | an org owner | GitHub has no API for it |
+| 10 | Delete the GitHub App | the App's settings | an org owner, or an App manager | GitHub has no API for it |
 
 Steps 2 to 5 come first because they are what the factory acts with. Once
-they are done, nothing left can act as the factory.
+they are done and its last tokens have expired, within the hour, nothing left
+can act as the factory.
 
 What stays:
 
 - the factory's Omnigent host, listed as offline, since Omnigent 0.23 can't
   delete one;
-- the GitHub App, until an org owner does step 10;
+- the GitHub App, until an org owner or App manager does step 10;
+- the principals in the account, until an account admin deletes them, where
+  the workspace shares its identities with the account. They have no secret
+  and no access to the workspace;
 - the issues, PRs, comments and commits the App's bot made, in the repos you
   keep;
 - the spend record in `system.ai_gateway.usage`.
