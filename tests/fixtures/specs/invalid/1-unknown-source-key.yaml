@@ -1,0 +1,26 @@
+# expect: 1 intake.scout.sources[0].channel
+# expect: 1 intake.scout.sources[0].channels
+# A misspelt key in a tagged list item: unknown, and the real key is missing.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+intake:
+  scout:
+    sources:
+      - {kind: slack, channel: ["#requests"]}

@@ -1,0 +1,21 @@
+# expect: 1 factory.timezone
+# A time zone that isn't an IANA name.
+spec_version: 1
+
+factory:
+  name: mini
+  timezone: Central
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice

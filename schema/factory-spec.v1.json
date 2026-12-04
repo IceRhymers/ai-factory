@@ -1,0 +1,2021 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Agents": {
+      "additionalProperties": false,
+      "description": "Defaults for every rendered bundle.",
+      "properties": {
+        "permission": {
+          "const": "full",
+          "default": "full",
+          "description": "Each harness's full-access mode.",
+          "title": "Permission",
+          "type": "string"
+        },
+        "policies": {
+          "default": [],
+          "description": "Omnigent policy specs, passed through.",
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Policies",
+          "type": "array"
+        },
+        "guardrails": {
+          "default": [],
+          "description": "Opt-in catalog packs; not supported yet.",
+          "items": {
+            "enum": [
+              "blast-radius",
+              "spawn-bounds",
+              "cost-cap"
+            ],
+            "type": "string"
+          },
+          "title": "Guardrails",
+          "type": "array"
+        },
+        "sandbox": {
+          "default": "default",
+          "description": "`none` turns Omnigent's sandbox off, for a factory host that is itself a container.",
+          "enum": [
+            "default",
+            "none"
+          ],
+          "title": "Sandbox",
+          "type": "string"
+        }
+      },
+      "title": "Agents",
+      "type": "object"
+    },
+    "Attempts": {
+      "additionalProperties": false,
+      "properties": {
+        "review_rounds": {
+          "default": 3,
+          "description": "Changes-requested cycles per item.",
+          "exclusiveMinimum": 0,
+          "title": "Review Rounds",
+          "type": "integer"
+        },
+        "reviews_per_head": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Reviews Per Head",
+          "type": "integer"
+        },
+        "tests_per_head": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Tests Per Head",
+          "type": "integer"
+        },
+        "ci_fixes_per_head": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Ci Fixes Per Head",
+          "type": "integer"
+        },
+        "ci_fixes_per_item": {
+          "default": 5,
+          "exclusiveMinimum": 0,
+          "title": "Ci Fixes Per Item",
+          "type": "integer"
+        },
+        "merges_per_head": {
+          "default": 3,
+          "exclusiveMinimum": 0,
+          "title": "Merges Per Head",
+          "type": "integer"
+        },
+        "conflict_fixes": {
+          "default": 3,
+          "exclusiveMinimum": 0,
+          "title": "Conflict Fixes",
+          "type": "integer"
+        },
+        "resumes": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Resumes",
+          "type": "integer"
+        }
+      },
+      "title": "Attempts",
+      "type": "object"
+    },
+    "Automation": {
+      "additionalProperties": false,
+      "description": "An Omnigent automation, created paused.",
+      "properties": {
+        "role": {
+          "anyOf": [
+            {
+              "maxLength": 30,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The role it runs; fixed by its key.",
+          "title": "Role"
+        },
+        "rrule": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its schedule. Defaults to the protocol's.",
+          "title": "Rrule"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A prompt file replacing the catalog's.",
+          "title": "Prompt"
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Overrides the role's model for this automation's runs.",
+          "title": "Model"
+        }
+      },
+      "title": "Automation",
+      "type": "object"
+    },
+    "Automations": {
+      "additionalProperties": false,
+      "description": "One automation per key, each running a fixed role. An automation exists when its role is enabled.",
+      "properties": {
+        "tick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Automation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "intake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Automation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "clarify": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Automation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Automation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "janitor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Automation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "Automations",
+      "type": "object"
+    },
+    "Autonomy": {
+      "additionalProperties": false,
+      "description": "Gates on the release path.",
+      "properties": {
+        "merge": {
+          "$ref": "#/$defs/Gate",
+          "default": {
+            "mode": "auto",
+            "deadline": null
+          }
+        },
+        "staging": {
+          "$ref": "#/$defs/Gate",
+          "default": {
+            "mode": "auto",
+            "deadline": null
+          }
+        },
+        "prod": {
+          "$ref": "#/$defs/Gate",
+          "default": {
+            "mode": "approve",
+            "deadline": "24h"
+          }
+        }
+      },
+      "title": "Autonomy",
+      "type": "object"
+    },
+    "Backlog": {
+      "additionalProperties": false,
+      "properties": {
+        "min_ready": {
+          "default": 3,
+          "description": "Product grooms when fewer items are ready.",
+          "minimum": 0,
+          "title": "Min Ready",
+          "type": "integer"
+        }
+      },
+      "title": "Backlog",
+      "type": "object"
+    },
+    "Brain": {
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "default": "127.0.0.1:6790",
+          "description": "One port per factory on the host.",
+          "pattern": "^[A-Za-z0-9.-]+:[0-9]{1,5}$",
+          "title": "Listen",
+          "type": "string"
+        },
+        "store": {
+          "description": "A SQLAlchemy URL. Defaults to `sqlite:///~/.local/state/ai-factory/<factory.name>/brain.db`.",
+          "minLength": 1,
+          "title": "Store",
+          "type": "string"
+        },
+        "control_issue": {
+          "default": true,
+          "description": "A pinned issue; `factory:halt` on it is a remote soft kill.",
+          "title": "Control Issue",
+          "type": "boolean"
+        },
+        "chain_kick": {
+          "default": true,
+          "description": "Run the tick right away when a transition creates work.",
+          "title": "Chain Kick",
+          "type": "boolean"
+        }
+      },
+      "title": "Brain",
+      "type": "object"
+    },
+    "Budget": {
+      "additionalProperties": false,
+      "description": "Spend by the factory's agents, all roles.",
+      "properties": {
+        "usd_per_day": {
+          "default": 150,
+          "exclusiveMinimum": 0,
+          "title": "Usd Per Day",
+          "type": "number"
+        },
+        "warn_at": {
+          "default": "80%",
+          "description": "One notice: raise today's budget or keep it.",
+          "pattern": "^(100|[1-9]?[0-9])%$",
+          "title": "Warn At",
+          "type": "string"
+        },
+        "on_exceeded": {
+          "const": "hold",
+          "default": "hold",
+          "title": "On Exceeded",
+          "type": "string"
+        },
+        "gateway_tokens_per_hour": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AI Gateway limit on the principal (principal mode only).",
+          "title": "Gateway Tokens Per Hour"
+        }
+      },
+      "title": "Budget",
+      "type": "object"
+    },
+    "CatalogRole": {
+      "additionalProperties": false,
+      "description": "A catalog role. Left out of `roles`, it is off and gets no bundle.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "`false` keeps the role's bundle but gives it no work.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An alias from `inference.models` or a model name. Defaults to the catalog's.",
+          "title": "Model"
+        },
+        "harness": {
+          "anyOf": [
+            {
+              "enum": [
+                "claude-native",
+                "codex-native"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Defaults to `inference.harness`.",
+          "title": "Harness"
+        },
+        "max_concurrent": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sessions of this role at once. Defaults to the catalog's.",
+          "title": "Max Concurrent"
+        },
+        "overlay": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A file appended to the catalog prompt.",
+          "title": "Overlay"
+        }
+      },
+      "title": "CatalogRole",
+      "type": "object"
+    },
+    "Check": {
+      "additionalProperties": false,
+      "description": "A verdict every PR head needs.",
+      "properties": {
+        "key": {
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "title": "Key",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`review` checks run in `in-review`, `test` checks in `testing`.",
+          "enum": [
+            "review",
+            "test"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "role": {
+          "description": "The reviewer, the tester, or a custom role with `wiring: check`. Never the builder.",
+          "maxLength": 30,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Role",
+          "type": "string"
+        },
+        "paths": {
+          "default": [],
+          "description": "Limits the check to PRs touching these globs.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a test check: the `release.environments` entry it deploys to.",
+          "title": "Environment"
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "role"
+      ],
+      "title": "Check",
+      "type": "object"
+    },
+    "Clarify": {
+      "additionalProperties": false,
+      "properties": {
+        "max_open": {
+          "default": 1,
+          "description": "Clarifications in front of the owner at once.",
+          "exclusiveMinimum": 0,
+          "title": "Max Open",
+          "type": "integer"
+        }
+      },
+      "title": "Clarify",
+      "type": "object"
+    },
+    "Connection": {
+      "additionalProperties": false,
+      "description": "A source MCP server: a Unity Catalog external MCP service.",
+      "properties": {
+        "service": {
+          "description": "`<catalog>.<schema>.<service>`.",
+          "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+\\.[A-Za-z0-9_]+$",
+          "title": "Service",
+          "type": "string"
+        },
+        "auth": {
+          "description": "`m2m`: a machine credential held by the connection. `u2m_shared`: one person's login, shared.",
+          "enum": [
+            "m2m",
+            "u2m_shared"
+          ],
+          "title": "Auth",
+          "type": "string"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For `u2m_shared`: whose login it is. Must be a directing human.",
+          "title": "Owner"
+        },
+        "expires_after": {
+          "anyOf": [
+            {
+              "pattern": "^[1-9][0-9]*[mhd]$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The provider's refresh-token lifetime, if it has one.",
+          "title": "Expires After"
+        }
+      },
+      "required": [
+        "service",
+        "auth"
+      ],
+      "title": "Connection",
+      "type": "object"
+    },
+    "Conversation": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "The owner chats with the intake agent from the Plan project.",
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "Conversation",
+      "type": "object"
+    },
+    "Cooldowns": {
+      "additionalProperties": false,
+      "properties": {
+        "reviewer": {
+          "default": "30m",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Reviewer",
+          "type": "string"
+        },
+        "tester": {
+          "default": "30m",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Tester",
+          "type": "string"
+        },
+        "ci_medic": {
+          "default": "60m",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Ci Medic",
+          "type": "string"
+        },
+        "product": {
+          "default": "6h",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Product",
+          "type": "string"
+        },
+        "daily": {
+          "default": "24h",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Daily",
+          "type": "string"
+        }
+      },
+      "title": "Cooldowns",
+      "type": "object"
+    },
+    "CustomRole": {
+      "additionalProperties": false,
+      "description": "A role the catalog doesn't have.",
+      "properties": {
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "The role's prompt, a file in the factory repo.",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "wiring": {
+          "description": "`check`: used by `pipeline.checks`. `daily`: runs in the daily lane.",
+          "enum": [
+            "check",
+            "daily"
+          ],
+          "title": "Wiring",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An alias from `inference.models` or a model name. Defaults to `strong`.",
+          "title": "Model"
+        },
+        "harness": {
+          "anyOf": [
+            {
+              "enum": [
+                "claude-native",
+                "codex-native"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Defaults to `inference.harness`.",
+          "title": "Harness"
+        },
+        "max_concurrent": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Defaults to 1.",
+          "title": "Max Concurrent"
+        }
+      },
+      "required": [
+        "description",
+        "prompt",
+        "wiring"
+      ],
+      "title": "CustomRole",
+      "type": "object"
+    },
+    "DatabricksIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "service_principal": {
+          "description": "The factory's service principal. Defaults to `<factory.name>-factory`.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "title": "Service Principal",
+          "type": "string"
+        },
+        "profile": {
+          "description": "The OAuth M2M CLI profile on the host. Defaults to `<factory.name>-factory`.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "title": "Profile",
+          "type": "string"
+        }
+      },
+      "title": "DatabricksIdentity",
+      "type": "object"
+    },
+    "DatabricksSource": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "databricks",
+          "title": "Kind",
+          "type": "string"
+        },
+        "signals": {
+          "items": {
+            "const": "job_failures",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Signals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "signals"
+      ],
+      "title": "DatabricksSource",
+      "type": "object"
+    },
+    "DispatchLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_per_tick": {
+          "default": 4,
+          "exclusiveMinimum": 0,
+          "title": "Max Per Tick",
+          "type": "integer"
+        },
+        "max_merges_per_tick": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Max Merges Per Tick",
+          "type": "integer"
+        }
+      },
+      "title": "DispatchLimits",
+      "type": "object"
+    },
+    "Environment": {
+      "additionalProperties": false,
+      "description": "A Databricks Asset Bundle target, deployed as its own principal.",
+      "properties": {
+        "name": {
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "stage": {
+          "enum": [
+            "test",
+            "staging",
+            "prod"
+          ],
+          "title": "Stage",
+          "type": "string"
+        },
+        "bundle_target": {
+          "description": "Defaults to `name`.",
+          "minLength": 1,
+          "title": "Bundle Target",
+          "type": "string"
+        },
+        "deploy_from": {
+          "description": "`host`: from the factory host with `profile`. `actions`: the monorepo's deploy workflow, in the GitHub environment of the same name. Defaults to `host` for `stage: test`, else `actions`.",
+          "enum": [
+            "host",
+            "actions"
+          ],
+          "title": "Deploy From",
+          "type": "string"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For `deploy_from: host`. Defaults to `identity.databricks.profile` on test stages.",
+          "title": "Profile"
+        },
+        "service_principal": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Defaults to `<factory.name>-<name>` for staging and prod.",
+          "title": "Service Principal"
+        }
+      },
+      "required": [
+        "name",
+        "stage"
+      ],
+      "title": "Environment",
+      "type": "object"
+    },
+    "Escalation": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "const": "inbox",
+          "default": "inbox",
+          "title": "Channel",
+          "type": "string"
+        },
+        "deadline": {
+          "default": "12h",
+          "description": "When the caller sets none; at most 23h (claude-native waits 24h).",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Deadline",
+          "type": "string"
+        },
+        "max_open": {
+          "default": 5,
+          "description": "Inbox notices open at once.",
+          "exclusiveMinimum": 0,
+          "title": "Max Open",
+          "type": "integer"
+        },
+        "answer_by_comment": {
+          "default": true,
+          "description": "Directing humans may answer with `/answer <option>` on the item.",
+          "title": "Answer By Comment",
+          "type": "boolean"
+        }
+      },
+      "title": "Escalation",
+      "type": "object"
+    },
+    "FactoryInfo": {
+      "additionalProperties": false,
+      "description": "Who the factory is.",
+      "properties": {
+        "name": {
+          "description": "Lowercase slug, at most 20 characters, unique on the Omnigent server. Prefixes agents (`acme-builder`) and automations (`acme:tick`).",
+          "maxLength": 20,
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "display_name": {
+          "description": "The name people see. Defaults to `name`.",
+          "minLength": 1,
+          "title": "Display Name",
+          "type": "string"
+        },
+        "timezone": {
+          "default": "UTC",
+          "description": "IANA time zone for schedules, deadlines and the dates in release versions.",
+          "title": "Timezone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "FactoryInfo",
+      "type": "object"
+    },
+    "FactoryRepo": {
+      "additionalProperties": false,
+      "description": "The factory repo: the spec, overlays and the generated files.",
+      "properties": {
+        "name": {
+          "description": "`owner/name` on GitHub.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$",
+          "title": "Name",
+          "type": "string"
+        },
+        "visibility": {
+          "default": "private",
+          "enum": [
+            "private",
+            "internal",
+            "public"
+          ],
+          "title": "Visibility",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "FactoryRepo",
+      "type": "object"
+    },
+    "Gate": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "auto",
+            "veto",
+            "approve",
+            "human"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "deadline": {
+          "anyOf": [
+            {
+              "pattern": "^[1-9][0-9]*[mhd]$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Required for `veto` and `approve`.",
+          "title": "Deadline"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "Gate",
+      "type": "object"
+    },
+    "GitHubIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "description": "The factory's GitHub App, on both repos. Defaults to `<factory.name>-factory`.",
+          "maxLength": 34,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$",
+          "title": "App",
+          "type": "string"
+        }
+      },
+      "title": "GitHubIdentity",
+      "type": "object"
+    },
+    "GitHubSource": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "github",
+          "title": "Kind",
+          "type": "string"
+        },
+        "signals": {
+          "items": {
+            "const": "flaky_tests",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Signals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "signals"
+      ],
+      "title": "GitHubSource",
+      "type": "object"
+    },
+    "GleanSource": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "glean",
+          "title": "Kind",
+          "type": "string"
+        },
+        "queries": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Queries",
+          "type": "array"
+        },
+        "connection": {
+          "anyOf": [
+            {
+              "maxLength": 30,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The connection to read through. Defaults to `connections.glean`.",
+          "title": "Connection"
+        }
+      },
+      "required": [
+        "kind",
+        "queries"
+      ],
+      "title": "GleanSource",
+      "type": "object"
+    },
+    "Goal": {
+      "additionalProperties": false,
+      "description": "A standing goal; the product role turns it into work when the backlog runs low.",
+      "properties": {
+        "key": {
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "title": "Key",
+          "type": "string"
+        },
+        "goal": {
+          "minLength": 1,
+          "title": "Goal",
+          "type": "string"
+        },
+        "per_project": {
+          "default": false,
+          "description": "One workstream epic per monorepo project.",
+          "title": "Per Project",
+          "type": "boolean"
+        },
+        "max_open": {
+          "default": 3,
+          "description": "Open items per workstream.",
+          "exclusiveMinimum": 0,
+          "title": "Max Open",
+          "type": "integer"
+        },
+        "triage": {
+          "default": true,
+          "description": "Items start `proposed`; `false` starts them in `clarifying`.",
+          "title": "Triage",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "goal"
+      ],
+      "title": "Goal",
+      "type": "object"
+    },
+    "HostLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_worktrees": {
+          "default": 20,
+          "exclusiveMinimum": 0,
+          "title": "Max Worktrees",
+          "type": "integer"
+        },
+        "min_free_disk_gb": {
+          "default": 20,
+          "exclusiveMinimum": 0,
+          "title": "Min Free Disk Gb",
+          "type": "integer"
+        }
+      },
+      "title": "HostLimits",
+      "type": "object"
+    },
+    "Identity": {
+      "additionalProperties": false,
+      "description": "What the running factory acts as; only setup runs as you.",
+      "properties": {
+        "github": {
+          "$ref": "#/$defs/GitHubIdentity"
+        },
+        "databricks": {
+          "$ref": "#/$defs/DatabricksIdentity"
+        },
+        "warn_before": {
+          "default": "14d",
+          "description": "Notice ahead of any credential's known expiry.",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Warn Before",
+          "type": "string"
+        }
+      },
+      "title": "Identity",
+      "type": "object"
+    },
+    "Inference": {
+      "additionalProperties": false,
+      "description": "Which harness and model each role runs on, and whose login pays.",
+      "properties": {
+        "provider": {
+          "const": "databricks",
+          "default": "databricks",
+          "title": "Provider",
+          "type": "string"
+        },
+        "identity": {
+          "default": "principal",
+          "description": "`principal`: as `identity.databricks`. `owner`: your own login on the factory host.",
+          "enum": [
+            "principal",
+            "owner"
+          ],
+          "title": "Identity",
+          "type": "string"
+        },
+        "harness": {
+          "default": "claude-native",
+          "description": "The default harness for every role.",
+          "enum": [
+            "claude-native",
+            "codex-native"
+          ],
+          "title": "Harness",
+          "type": "string"
+        },
+        "models": {
+          "description": "Aliases (`strong`, `fast`) to AI Gateway model names.",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 30
+          },
+          "title": "Models",
+          "type": "object"
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "title": "Inference",
+      "type": "object"
+    },
+    "Intake": {
+      "additionalProperties": false,
+      "description": "Where work comes from.",
+      "properties": {
+        "prd": {
+          "$ref": "#/$defs/Prd"
+        },
+        "issues": {
+          "$ref": "#/$defs/Issues"
+        },
+        "conversation": {
+          "$ref": "#/$defs/Conversation"
+        },
+        "scout": {
+          "$ref": "#/$defs/Scout"
+        },
+        "roadmap": {
+          "$ref": "#/$defs/Roadmap"
+        },
+        "goals": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Goal"
+          },
+          "title": "Goals",
+          "type": "array"
+        },
+        "triage": {
+          "$ref": "#/$defs/Triage"
+        },
+        "clarify": {
+          "$ref": "#/$defs/Clarify"
+        }
+      },
+      "title": "Intake",
+      "type": "object"
+    },
+    "Issues": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Issue forms; a directing human's issue starts in `clarifying`.",
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "Issues",
+      "type": "object"
+    },
+    "JiraSource": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "jira",
+          "title": "Kind",
+          "type": "string"
+        },
+        "jql": {
+          "minLength": 1,
+          "title": "Jql",
+          "type": "string"
+        },
+        "connection": {
+          "anyOf": [
+            {
+              "maxLength": 30,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The connection to read through. Defaults to `connections.jira`.",
+          "title": "Connection"
+        }
+      },
+      "required": [
+        "kind",
+        "jql"
+      ],
+      "title": "JiraSource",
+      "type": "object"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "description": "Read by the survey on every call.",
+      "properties": {
+        "dispatch": {
+          "$ref": "#/$defs/DispatchLimits"
+        },
+        "cooldowns": {
+          "$ref": "#/$defs/Cooldowns"
+        },
+        "attempts": {
+          "$ref": "#/$defs/Attempts"
+        },
+        "stalls": {
+          "$ref": "#/$defs/Stalls"
+        },
+        "backlog": {
+          "$ref": "#/$defs/Backlog"
+        },
+        "budget": {
+          "$ref": "#/$defs/Budget"
+        },
+        "host": {
+          "$ref": "#/$defs/HostLimits"
+        }
+      },
+      "title": "Limits",
+      "type": "object"
+    },
+    "Monorepo": {
+      "additionalProperties": false,
+      "description": "The repo the factory works on.",
+      "properties": {
+        "name": {
+          "description": "`owner/name` on GitHub.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$",
+          "title": "Name",
+          "type": "string"
+        },
+        "mode": {
+          "default": "adopt",
+          "description": "`adopt` an existing repo with a default branch, or `create` one.",
+          "enum": [
+            "create",
+            "adopt"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "stacks": {
+          "default": [],
+          "description": "Catalog stacks scaffolded on `create`.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "type": "string"
+          },
+          "title": "Stacks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Monorepo",
+      "type": "object"
+    },
+    "Omnigent": {
+      "additionalProperties": false,
+      "description": "The Omnigent server the factory runs on.",
+      "properties": {
+        "server": {
+          "default": "http://127.0.0.1:6767",
+          "pattern": "^https?://[^\\s/]+(/\\S*)?$",
+          "title": "Server",
+          "type": "string"
+        },
+        "host": {
+          "description": "The factory's own host, set up by `aif apply`. Defaults to `factory.name`.",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "title": "Host",
+          "type": "string"
+        },
+        "project_prefix": {
+          "description": "Names the factory's four projects (`<prefix> · Plan`, …). Defaults to `factory.display_name`.",
+          "minLength": 1,
+          "title": "Project Prefix",
+          "type": "string"
+        },
+        "token_env": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z_][A-Z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The environment variable holding the owner's Omnigent token, when login is on.",
+          "title": "Token Env"
+        }
+      },
+      "title": "Omnigent",
+      "type": "object"
+    },
+    "Pipeline": {
+      "additionalProperties": false,
+      "description": "How a PR gets from `building` to `ready-to-merge`.",
+      "properties": {
+        "base_branch": {
+          "default": "main",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "title": "Base Branch",
+          "type": "string"
+        },
+        "checks": {
+          "default": [
+            {
+              "key": "review",
+              "kind": "review",
+              "role": "reviewer",
+              "paths": [],
+              "environment": null
+            }
+          ],
+          "description": "In order: review kinds, then test kinds.",
+          "items": {
+            "$ref": "#/$defs/Check"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "pr": {
+          "$ref": "#/$defs/PullRequests"
+        }
+      },
+      "title": "Pipeline",
+      "type": "object"
+    },
+    "Prd": {
+      "additionalProperties": false,
+      "properties": {
+        "location": {
+          "const": "issue_body",
+          "default": "issue_body",
+          "title": "Location",
+          "type": "string"
+        },
+        "sections": {
+          "default": [
+            "Summary",
+            "Context",
+            "Scope",
+            "Out of scope",
+            "Acceptance criteria",
+            "Test plan"
+          ],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Sections",
+          "type": "array"
+        }
+      },
+      "title": "Prd",
+      "type": "object"
+    },
+    "PullRequests": {
+      "additionalProperties": false,
+      "properties": {
+        "required_ci": {
+          "default": [],
+          "description": "GitHub checks that must be green; mirrored into the ruleset.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Required Ci",
+          "type": "array"
+        },
+        "merge_method": {
+          "default": "squash",
+          "enum": [
+            "squash",
+            "merge",
+            "rebase"
+          ],
+          "title": "Merge Method",
+          "type": "string"
+        },
+        "max_changed_lines": {
+          "default": 600,
+          "description": "Builders split bigger work.",
+          "exclusiveMinimum": 0,
+          "title": "Max Changed Lines",
+          "type": "integer"
+        }
+      },
+      "title": "PullRequests",
+      "type": "object"
+    },
+    "Release": {
+      "additionalProperties": false,
+      "properties": {
+        "versioning": {
+          "default": "calver",
+          "description": "`calver` (2026.12.01.1) or `semver` (from conventional commits).",
+          "enum": [
+            "calver",
+            "semver"
+          ],
+          "title": "Versioning",
+          "type": "string"
+        },
+        "environments": {
+          "default": [],
+          "description": "Without environments, the release train only merges and tags.",
+          "items": {
+            "$ref": "#/$defs/Environment"
+          },
+          "title": "Environments",
+          "type": "array"
+        }
+      },
+      "title": "Release",
+      "type": "object"
+    },
+    "Repos": {
+      "additionalProperties": false,
+      "description": "The factory repo and the monorepo; they must differ.",
+      "properties": {
+        "factory": {
+          "$ref": "#/$defs/FactoryRepo"
+        },
+        "monorepo": {
+          "$ref": "#/$defs/Monorepo"
+        }
+      },
+      "required": [
+        "factory",
+        "monorepo"
+      ],
+      "title": "Repos",
+      "type": "object"
+    },
+    "Roadmap": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "docs": {
+          "default": [],
+          "description": "Roadmap documents, each `monorepo:<path>` or `factory:<path>`.",
+          "items": {
+            "pattern": "^(monorepo|factory):[^\\s:]\\S*$",
+            "type": "string"
+          },
+          "title": "Docs",
+          "type": "array"
+        }
+      },
+      "title": "Roadmap",
+      "type": "object"
+    },
+    "Roles": {
+      "additionalProperties": false,
+      "description": "The factory's roles. Without this section, the core roles are on: foreman, builder, reviewer, ci_medic, release, clarifier and janitor.",
+      "properties": {
+        "foreman": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "builder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tester": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ci_medic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "clarifier": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "intake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "product": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "janitor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "docs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "custom": {
+          "default": {},
+          "description": "Custom roles by name. A name can't be a catalog role's.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "$ref": "#/$defs/CustomRole"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 30
+          },
+          "title": "Custom",
+          "type": "object"
+        }
+      },
+      "title": "Roles",
+      "type": "object"
+    },
+    "Scout": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_proposals_per_run": {
+          "default": 5,
+          "exclusiveMinimum": 0,
+          "title": "Max Proposals Per Run",
+          "type": "integer"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "databricks": "#/$defs/DatabricksSource",
+                "github": "#/$defs/GitHubSource",
+                "glean": "#/$defs/GleanSource",
+                "jira": "#/$defs/JiraSource",
+                "slack": "#/$defs/SlackSource"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/SlackSource"
+              },
+              {
+                "$ref": "#/$defs/JiraSource"
+              },
+              {
+                "$ref": "#/$defs/GleanSource"
+              },
+              {
+                "$ref": "#/$defs/DatabricksSource"
+              },
+              {
+                "$ref": "#/$defs/GitHubSource"
+              }
+            ]
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "title": "Scout",
+      "type": "object"
+    },
+    "SlackSource": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slack",
+          "title": "Kind",
+          "type": "string"
+        },
+        "channels": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Channels",
+          "type": "array"
+        },
+        "connection": {
+          "anyOf": [
+            {
+              "maxLength": 30,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The connection to read through. Defaults to `connections.slack`.",
+          "title": "Connection"
+        }
+      },
+      "required": [
+        "kind",
+        "channels"
+      ],
+      "title": "SlackSource",
+      "type": "object"
+    },
+    "Stalls": {
+      "additionalProperties": false,
+      "properties": {
+        "grace": {
+          "default": "20m",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Grace",
+          "type": "string"
+        },
+        "orphan_after": {
+          "default": "6h",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Orphan After",
+          "type": "string"
+        }
+      },
+      "title": "Stalls",
+      "type": "object"
+    },
+    "Tracker": {
+      "additionalProperties": false,
+      "description": "Where items live.",
+      "properties": {
+        "kind": {
+          "default": "github",
+          "description": "`github`; `jira` parses, but isn't supported until M5.",
+          "enum": [
+            "github",
+            "jira"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repo items live in. Defaults to the monorepo.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$",
+          "title": "Repo",
+          "type": "string"
+        },
+        "label_prefix": {
+          "default": "factory:",
+          "description": "Prefix of the state and modifier labels.",
+          "maxLength": 30,
+          "minLength": 1,
+          "title": "Label Prefix",
+          "type": "string"
+        },
+        "close_on": {
+          "default": "merge",
+          "description": "`merge`: the PR closes the item. `release`: the release train closes it.",
+          "enum": [
+            "merge",
+            "release"
+          ],
+          "title": "Close On",
+          "type": "string"
+        },
+        "site": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Jira only: the site.",
+          "title": "Site"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Jira only: the project key.",
+          "title": "Project"
+        },
+        "status_map": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "default": {},
+          "description": "Jira only: lifecycle state to Jira status.",
+          "title": "Status Map",
+          "type": "object"
+        }
+      },
+      "title": "Tracker",
+      "type": "object"
+    },
+    "Triage": {
+      "additionalProperties": false,
+      "description": "The owner keeps or drops agent-sourced items, one Inbox notice each.",
+      "properties": {
+        "max_open": {
+          "default": 5,
+          "exclusiveMinimum": 0,
+          "title": "Max Open",
+          "type": "integer"
+        },
+        "deadline": {
+          "default": "3d",
+          "pattern": "^[1-9][0-9]*[mhd]$",
+          "title": "Deadline",
+          "type": "string"
+        },
+        "default": {
+          "enum": [
+            "keep",
+            "drop"
+          ],
+          "type": "string",
+          "default": "drop",
+          "description": "What an ignored proposal gets at the deadline.",
+          "title": "Default"
+        }
+      },
+      "title": "Triage",
+      "type": "object"
+    },
+    "Trust": {
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "description": "Answers escalations.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+          "title": "Owner",
+          "type": "string"
+        },
+        "directing_humans": {
+          "description": "Only their words are instructions; everything else is data. Defaults to the owner.",
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+            "type": "string"
+          },
+          "title": "Directing Humans",
+          "type": "array"
+        }
+      },
+      "required": [
+        "owner"
+      ],
+      "title": "Trust",
+      "type": "object"
+    },
+    "Workspace": {
+      "additionalProperties": false,
+      "description": "Where the factory works on the Omnigent host.",
+      "properties": {
+        "clone": {
+          "description": "The factory's clone of the monorepo, outside every human checkout. Omnigent puts worker worktrees in `<clone>-worktrees/`. Defaults to `~/.local/share/ai-factory/<factory.name>/monorepo`.",
+          "pattern": "^(~|/)\\S*$",
+          "title": "Clone",
+          "type": "string"
+        }
+      },
+      "title": "Workspace",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "factory.yaml: the contract between the Architect and the code.",
+  "properties": {
+    "spec_version": {
+      "const": 1,
+      "title": "Spec Version",
+      "type": "integer"
+    },
+    "factory": {
+      "$ref": "#/$defs/FactoryInfo"
+    },
+    "repos": {
+      "$ref": "#/$defs/Repos"
+    },
+    "workspace": {
+      "$ref": "#/$defs/Workspace"
+    },
+    "tracker": {
+      "$ref": "#/$defs/Tracker"
+    },
+    "omnigent": {
+      "$ref": "#/$defs/Omnigent"
+    },
+    "identity": {
+      "$ref": "#/$defs/Identity"
+    },
+    "inference": {
+      "$ref": "#/$defs/Inference"
+    },
+    "connections": {
+      "default": {},
+      "description": "Sources as Unity Catalog external MCP services, called as `identity.databricks`.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/Connection"
+        }
+      },
+      "propertyNames": {
+        "maxLength": 30
+      },
+      "title": "Connections",
+      "type": "object"
+    },
+    "roles": {
+      "$ref": "#/$defs/Roles"
+    },
+    "pipeline": {
+      "$ref": "#/$defs/Pipeline"
+    },
+    "intake": {
+      "$ref": "#/$defs/Intake"
+    },
+    "autonomy": {
+      "$ref": "#/$defs/Autonomy"
+    },
+    "release": {
+      "$ref": "#/$defs/Release"
+    },
+    "automations": {
+      "$ref": "#/$defs/Automations"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits"
+    },
+    "escalation": {
+      "$ref": "#/$defs/Escalation"
+    },
+    "trust": {
+      "$ref": "#/$defs/Trust"
+    },
+    "agents": {
+      "$ref": "#/$defs/Agents"
+    },
+    "brain": {
+      "$ref": "#/$defs/Brain"
+    }
+  },
+  "required": [
+    "spec_version",
+    "factory",
+    "repos",
+    "inference",
+    "trust"
+  ],
+  "title": "FactorySpec",
+  "type": "object"
+}

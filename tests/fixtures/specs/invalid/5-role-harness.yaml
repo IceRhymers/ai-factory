@@ -1,0 +1,29 @@
+# expect: 5 roles.builder.harness
+# A role's harness that isn't claude-native or codex-native.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {}
+  builder:   {harness: codex}
+  reviewer:  {}
+  ci_medic:  {}
+  release:   {}
+  clarifier: {}
+  janitor:   {}

@@ -1,0 +1,18 @@
+# expect: 1 inference.models
+# No model aliases.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models: {}
+
+trust:
+  owner: alice

@@ -1,0 +1,39 @@
+# A factory host that is itself a container, so Omnigent's sandbox is off.
+spec_version: 1
+
+factory:
+  name: boxed
+  display_name: Boxed
+
+repos:
+  factory:
+    name: box-co/boxed-factory
+  monorepo:
+    name: box-co/platform
+
+workspace:
+  clone: /srv/factory/monorepo
+
+omnigent:
+  server: http://omnigent.internal:6767
+  host: boxed-container
+  token_env: AIF_OMNIGENT_TOKEN
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+limits:
+  budget:
+    gateway_tokens_per_hour: 1000000
+
+trust:
+  owner: erin
+
+agents:
+  sandbox: none
+
+brain:
+  listen: 0.0.0.0:6791
+  store: postgresql://brain@localhost/boxed

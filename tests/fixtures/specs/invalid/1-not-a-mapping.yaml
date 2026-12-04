@@ -1,0 +1,4 @@
+# expect: 1
+# The file is a list, not a mapping of sections.
+- spec_version: 1
+- factory: {name: mini}

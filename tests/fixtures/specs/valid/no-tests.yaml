@@ -1,0 +1,52 @@
+# No test checks and no environments: in-review goes to ready-to-merge, and the
+# release train only tags. A custom check role and a custom daily role.
+spec_version: 1
+
+factory:
+  name: lean
+
+repos:
+  factory:
+    name: lean-org/lean-factory
+  monorepo:
+    name: lean-org/lean
+
+tracker:
+  label_prefix: "lf:"
+  close_on: release
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+roles:
+  foreman:   {model: fast}
+  builder:   {}
+  reviewer:  {}
+  release:   {model: fast}
+  clarifier: {}
+  janitor:   {model: fast}
+  docs:      {model: fast}
+  custom:
+    perf_reviewer:
+      description: Reviews changes to hot paths for performance regressions
+      prompt: roles/perf_reviewer.md
+      wiring: check
+    changelog:
+      description: Keeps CHANGELOG.md current with merged work
+      prompt: roles/changelog.md
+      wiring: daily
+      model: fast
+
+pipeline:
+  checks:
+    - {key: review, kind: review, role: reviewer}
+    - {key: perf,   kind: review, role: perf_reviewer, paths: ["src/engine/**"]}
+
+autonomy:
+  merge: {mode: human}
+
+trust:
+  owner: frank
+  directing_humans: [frank, grace]

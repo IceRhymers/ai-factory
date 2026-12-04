@@ -1,0 +1,34 @@
+# expect: 1 roles.custom.SecurityReviewer
+# A custom role name that isn't snake_case.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {}
+  builder:   {}
+  reviewer:  {}
+  ci_medic:  {}
+  release:   {}
+  clarifier: {}
+  janitor:   {}
+  custom:
+    SecurityReviewer:
+      description: Reviews auth changes
+      prompt: roles/security_reviewer.md
+      wiring: daily
