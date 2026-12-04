@@ -29,6 +29,7 @@ with `--factory <name>`. One Omnigent server can run several factories
 | `aif list` | code | Every factory on the host: name, factory repo, Brain URL, status and reason. Factories on the same server that run as another Unix user are listed by name, without their status. |
 | `aif drain` | code | Soft kill, then waits until no factory session is running and prints "safe to restart" ([operations.md](operations.md#restarts)). `--all` drains every factory on the host, before restarting the host or Omnigent. |
 | `aif resume` | code | Ends a kill or a drain. |
+| `aif retire` | both | Retires the factory. Code lists what it has; the Architect talks through what to finish, keep and delete, and writes a plan; code shows the plan, asks you to type the factory's name, and carries it out, credentials first. The repos are kept unless the plan says otherwise. `--list` and `--apply` run the code steps without the agent ([Retiring a factory](#retiring-a-factory)). |
 | `aif diagnose` | code | Writes one archive for a bug report: doctor output, status history, ledger, survey and credential results, Omnigent's `/v1/info`, the Brain's log. Secrets removed; `--no-content` drops item text. |
 | `aif brain serve` | code | Runs the Brain from the factory repo (see [brain.md](brain.md)). `aif apply` installs it as a user service. |
 | `aif credential <kind>` | code | Helper, not for people: prints a fresh GitHub installation token (`github`), or answers git's credential protocol (`git`). The `gh` shim and git's credential helper call it. |
@@ -117,7 +118,7 @@ inside `aif` was considered and rejected; see [open questions](open-questions.md
 | Bundle part | Contents |
 |---|---|
 | Prompt | The job (discover → interview → propose), the evidence rule (every proposed value cites a finding or an interview answer), the stop condition. |
-| Skills | `crawl-github`, `crawl-jira`, `crawl-docs`, `crawl-chat`, `crawl-databricks`, `interview`, `write-spec` (the FactorySpec reference; the catalog of roles, stacks, automations and recipes; how to choose identities, connections and goals from the operations doc). |
+| Skills | `crawl-github`, `crawl-jira`, `crawl-docs`, `crawl-chat`, `crawl-databricks`, `interview`, `write-spec` (the FactorySpec reference; the catalog of roles, stacks, automations and recipes; how to choose identities, connections and goals from the operations doc). `aif retire` gives it `retire` alone: the retirement checklist and the plan's format ([Retiring a factory](#retiring-a-factory)). |
 | MCP | The servers listed in `.aif/sources.yaml`. GitHub goes through `gh`; Databricks through the Databricks CLI and its managed MCP servers. |
 | Executor | The factory's default harness and its strongest model, full permissions, no policies. |
 
@@ -217,6 +218,52 @@ prod principals have no secret at all: they sign in through federation.
 While the Brain reports a kill, `apply` still updates resources but leaves
 every automation paused and updates the Brain's restore snapshot instead.
 
+`apply` never deletes the factory itself: `--prune` removes only what the spec
+no longer has. Retiring a factory is `aif retire` ([below](#retiring-a-factory)).
+
+## Retiring a factory
+
+`aif retire` ends a factory as `aif init` starts one, and follows decision 4
+the same way: the Architect talks it through, and code changes state
+([ADR 0001](../adr/0001-ai-factory-initializer.md) decision 24). It is also
+how a test factory is spun down to be applied again.
+
+1. **list** (code): reads every resource in the [table above](#plan-and-apply)
+   as `aif plan` does, and the factory's open work: items by state, open PRs,
+   a release candidate waiting on a gate, open notices and questions. Writes
+   `.aif/retire/inventory.json`. Read-only.
+2. **talk** (agentic): `aif` starts an interactive session with the
+   Architect, given only its `retire` skill. It reads the inventory and asks
+   what to finish, hand over or drop, and what to keep: the repos (keep,
+   archive or delete) and the identities (keep them to apply the factory
+   again, or delete them). It asks in batches, its recommendation first, as in
+   the [interview](#interview), and writes the plan, `.aif/retire.yaml`.
+3. **retire** (code): shows the plan, asks you to type the factory's name, and
+   carries it out in the order of the
+   [checklist](operations.md#retiring-a-factory), credentials first. A step
+   that needs rights you don't have stops and prints exactly what to ask for,
+   as `aif apply` does; a re-run continues where it stopped.
+4. **by hand** (agentic): the Architect walks you through what only a person
+   can do, such as an org owner deleting the App, and writes each request. It
+   lists the factory again to tick them off, and ends by saying what stays.
+   When the session ends, `aif` archives it and deletes the Architect agent.
+
+The plan has one entry per step of the checklist, each `delete`, `keep` or
+`by hand` (with who does it and the link they need). The Architect never
+deletes anything itself: it only writes the plan.
+
+The session runs as you, on your own Omnigent host, like the Architect's at
+init, because the factory's identities and its host are what step 3 removes.
+It is unfiled, since step 3 deletes the factory's Plan project.
+
+The code steps also run alone, so a factory can be retired without the agent,
+for example when its Omnigent is broken:
+
+| Command | Does |
+|---|---|
+| `aif retire --list` | Step 1: prints what the factory has. `--write` also writes a default plan: everything deleted but the repos; `--keep identities` keeps the App and the principals as well |
+| `aif retire --apply` | Step 3, from `.aif/retire.yaml`. `--confirm <name>` stands in for typing the name, for scripts. There is no `--yes` |
+
 ## Generated repos
 
 ### `<org>-factory`
@@ -273,9 +320,9 @@ src/ai_factory/
     recipes/    starting specs for `aif init --recipe`
     guardrails/ opt-in policy packs
     protocol.md.j2
-  architect/    the Architect bundle and its skills
+  architect/    the Architect bundle and its skills, retire included
   render/       spec → PROTOCOL.md, bundles, workflows, pipeline.svg
-  provision/    plan/apply providers: github, databricks, omnigent, host, brain
+  provision/    plan, apply and retire providers: github, databricks, omnigent, host, brain
   identity/     the git credential helper, the gh shim, the MCP bridge
   omnigent/     thin REST client: sessions, agents, scheduled tasks, Inbox items, hosts
   runtime/
@@ -297,6 +344,8 @@ Tests that matter most:
 - **Rendering**: every catalog role renders for a set of sample specs, and the
   bundles load with Omnigent's own spec loader.
 - **Plan**: golden diffs against fake GitHub and Omnigent servers.
+- **Retire**: the order of the deletions, and what a plan with `keep` entries
+  leaves, against the same fake servers.
 - **Dispatch and notices**: the REST calls `factory_dispatch` makes for each
   lane (including its project and labels), and how button presses and
   `/answer` comments are applied, against a fake Omnigent server.
@@ -312,8 +361,8 @@ Tests that matter most:
 | Milestone | Delivers | Done when |
 |---|---|---|
 | M0 | FactorySpec, catalog (mercury roles made generic), rendering, `aif validate` ([plan](m0-plan.md)) | A hand-written spec renders bundles that Omnigent's loader accepts |
-| M1 | `aif doctor`, `plan`, `apply` for GitHub, Databricks and Omnigent, including the factory's App and service principal | `apply` creates everything, including the four projects; a second `apply` is a no-op; a second factory applied to the same server clashes with nothing. Spikes S13 and S13b are done ([results](spike-results.md#s13-omnigent-projects)) |
+| M1 | `aif doctor`, `plan`, `apply` for GitHub, Databricks and Omnigent, including the factory's App and service principal; `aif retire --list` and `--apply` | `apply` creates everything, including the four projects; a second `apply` is a no-op; a second factory applied to the same server clashes with nothing. A test factory retired with its identities kept comes back with `apply`, needing no org owner or admin, on the same Omnigent host. Spikes S13 and S13b are done ([results](spike-results.md#s13-omnigent-projects)) |
 | M2 | Lifecycle, survey engine, GitHub adapter, Factory MCP with dispatch, Inbox notices, Brain v1 with status reasons, credential checks and drain, `aif status`, `aif diagnose`, the credential helper and `gh` shim, release as merge + tag | The canary goes `ready` → `released` in a test org, acting only as the factory's identities, with every session filed in its phase's project; kill, drain and resume work, and a kill of one factory leaves a second one running. Spikes S1–S7 are done ([results](spike-results.md)); S9 and S10 run first |
-| M3 | The Architect (discover, interview, propose), recipes and `--quick` | `aif init` against a real org yields a spec the owner accepts with small edits; `aif init --quick --recipe ops-health` reaches first light without the Architect |
+| M3 | The Architect (discover, interview, propose, retire), recipes and `--quick` | `aif init` against a real org yields a spec the owner accepts with small edits; `aif init --quick --recipe ops-health` reaches first light without the Architect; `aif retire` takes an owner from a running test factory to the checklist's "what stays" and nothing more |
 | M4 | Intake (scout, intake agent, triage, clarifier, roadmap, goals), connections and the MCP bridge, Databricks environments (tester on dev, release train staging → prod through the deploy workflow), the spend reconcile | Scout proposals with evidence reach `ready` through triage and clarification; a goal fills its workstreams; a release candidate reaches prod through the veto gate with no prod credential on the host. Spikes S8 and S11 done first |
 | M5 | Jira adapter, Brain as a Databricks App on Lakebase, workers in managed sandboxes (Q15), `aif evolve` | A factory runs with Jira as its tracker. Spike S12 done first |

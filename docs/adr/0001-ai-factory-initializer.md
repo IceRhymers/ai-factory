@@ -1,7 +1,7 @@
 # ADR 0001: ai-factory, an initializer for AI factories
 
 - Status: accepted, 2026-12-02; decisions 19 and 23 amended, and decision
-  20's table name corrected, 2026-12-03
+  20's table name corrected, 2026-12-03; decision 24 added, 2026-12-04
 - Date: 2026-12-01
 
 ## Context
@@ -57,6 +57,7 @@ up a factory for your business, rooted in code.
 | 21 | **Unattended by default.** Every process runs under a service manager. `aif drain` makes a planned restart safe, and the factory resumes by itself. The Brain always has one status and one reason, with history. A failing credential stops only what depends on it ([operations.md](../design/operations.md#why-did-it-stop)). | A 24/7 factory is mostly unwatched. When it stops, the owner needs the reason in one line, not a search through logs. | Manual restarts with a bootstrap script; a single healthy/unhealthy flag. |
 | 22 | **Each factory files its sessions into four Omnigent projects**: Plan (intake, clarification, the scout, grooming, the Architect), Build (builders, ci_medic, daily roles), Review (reviewers, testers, custom checks) and Operations (ticks, the release train, the janitor) ([protocol.md](../design/protocol.md#omnigent-projects)). | The owner sees planning, building and reviewing apart, with the factory's own machinery out of the way. Projects are flat, so each phase is a project rather than a folder inside one. | One project per factory; five, with Release separate; using projects to decide which sessions belong to the factory (anyone can move a session). |
 | 23 | **One Omnigent server can run several factories.** Each has its own Brain (process, port, store, kill switch), factory host (an `omnigent host`), App, principals, clone, agents, automations, projects and Inbox topics, all named after the factory, and acts only on sessions running its own agents. They may share a Unix user; a Unix user per factory is the option when owners differ ([operations.md](../design/operations.md#several-factories-on-one-omnigent)). *Amended 2026-12-03: a factory host per factory ([below](#amendments)).* | Omnigent is the owner's platform for more than the factory, and demos run two factories side by side. Each factory repo pins its own `ai-factory` version, so each needs its own Brain. | One Brain for several factories; an Omnigent server per factory; a Unix user per factory by default; one factory host for several factories. |
+| 24 | **Retiring a factory is guided by an agent and carried out by code.** `aif retire` lists everything the factory has and its open work. The Architect talks the owner through what to finish, keep and delete, and writes a plan. Code shows the plan, asks for the factory's name, and carries it out, credentials first. The repos are kept unless the plan says otherwise. The list and the plan's execution also run without the agent, and a checklist covers it by hand ([operations.md](../design/operations.md#retiring-a-factory)). *Added 2026-12-04.* | Retiring is mostly decisions: the work in flight, which repos and identities to keep, and steps only an org owner or a workspace admin can do. A stopped factory still holds live credentials: an App that can write to two repos, and a principal's secret. Decision 4 holds: the agent judges, code deletes. Keeping the identities makes spinning a test factory down and up again quick. | No teardown: stop with the kill switch and leave the rest; a `destroy` command that deletes everything after one confirmation; an agent that deletes resources itself. |
 
 ### Amendments
 
@@ -327,6 +328,10 @@ From the public Databricks and GitHub documentation, and spike S10.
   tokens would narrow it further, later.
 - Setting a factory up needs an org owner and a workspace admin once: for the
   App, the principals, the connections, and the usage view and its grant.
+  Retiring one needs them again, unless the identities are kept.
+- Two things outlive a retired factory: its GitHub App, until an org owner
+  deletes it in GitHub's settings (there is no API for it), and its Omnigent
+  host, listed as offline, since Omnigent 0.23 can't delete one.
 - Each factory runs its own Omnigent host, so a second factory costs a second
   host process and its memory.
 - Factories that share a Unix user share what it can read, even with a factory
