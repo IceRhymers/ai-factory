@@ -50,7 +50,7 @@ written, `AGENTS.md` wins.
 | scout | `intake` automation | Mines the configured sources for work and drafts PRDs with evidence. | creates items |
 | product | groom lane | Breaks roadmap docs, epics and standing goals into PR-sized items. | creates items |
 | janitor | `janitor` automation | Housekeeping (below). | repairs only |
-| docs, custom | daily lane or a check | As configured. | verdict only (checks) |
+| docs, custom | daily lane or a check | As configured. A daily role proposes what it finds as items; it doesn't change code itself. | creates items (daily); verdict only (checks) |
 
 The Brain itself creates worker sessions, and moves items on verdicts, answers,
 triage decisions and expired defaults (deterministic, no agent involved).
@@ -198,6 +198,7 @@ The Brain decides an item's first state; the caller can't choose it.
 | Product, otherwise | `clarifying` |
 | Scout | `proposed` |
 | Factory-found work (release regressions, CI breakage on main) | `ready`, with `factory:priority` |
+| Factory-found work from a daily role (docs drift, a custom daily role's findings) | `ready` |
 
 A directing human can label an issue `factory:ready` to skip clarification.
 
@@ -267,6 +268,10 @@ the lane has nothing to do, and the factory's status says so.
 - The clarifier and the release agent work in their own automation runs, so
   they claim with `factory_claim`, which binds the claim to the calling
   session.
+- A claim ends with its holder's move on the item (`factory_transition`,
+  `factory_verdict`, `factory_ready`), or with `factory_unclaim` and a reason
+  when the holder stops without one. ci_medic moves nothing, so it always
+  ends with `factory_unclaim`.
 - A claim whose session is no longer running for `stalls.grace` is a stall.
   The resume lane dispatches a fresh builder in the same worktree.
 - Session titles are `<factory>:<role>:<item>` with a suffix for resumes,
@@ -456,7 +461,7 @@ machine-readable trailer, and may chain-kick the tick.
 
 | Tool | Callers | Arguments | Returns | Effect |
 |---|---|---|---|---|
-| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
+| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role`; in `release` mode, each is a train step whose gate is open, lane `staging` or `prod`, with `items[]` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
 | `factory_dispatch` | foreman | `action_id` | `{claim_id, session_id, title}` | Claims the item, creates the worker session in its worktree, sends the first message and binds the claim ([Claims and worktrees](#claims-and-worktrees)). |
 | `factory_claim` | clarifier, release, for their own runs | `item`, `lane` | `{claim_id, state}` | Locks the item for the calling session; may swap the state. |
 | `factory_unclaim` | the claim's holder: builder, reviewer, tester, ci_medic, release, clarifier, custom check roles | `claim_id`, `reason` | `{state}` | Releases the claim and restores the pre-claim state. Used when a worker can't proceed. |
@@ -465,7 +470,7 @@ machine-readable trailer, and may chain-kick the tick.
 | `factory_verdict` | check roles: reviewer, tester, custom check roles | `item`, `check`, `sha`, `verdict`: `pass`, `changes` or `fail`, `summary`, `findings[]` | `{state}` | Records the verdict; moves the item when a stage completes ([Verdicts](#verdicts)). |
 | `factory_escalate` | any worker: builder, reviewer, tester, ci_medic, release, clarifier, product, docs, custom roles | `item`, `question`, `options[] {key, label, effect}` (two or three), `default`, optional `deadline` (at most 23 h) | `{escalation_id, deadline}` | Item → `blocked`; previous state recorded. `effect` is `resume` (back to the previous state), a target state, `drop`, or `hold`. The worker then asks ([Asking the owner](#asking-the-owner)). |
 | `factory_answer` | the session that asked: the same roles as `factory_escalate` | `escalation_id`, `option`, optional `note` | `{state}` | Applies the option's effect. If the Brain already applied an answer, returns the state it left. |
-| `factory_propose` | scout, intake, product; release and ci_medic for factory-found work | `title`, `prd`, `source`, `evidence[]` (links), `dedup_key`, optional `parent`, `confirmed`, `depends_on[]` | `{item, created}` or `{duplicate_of}` | Creates the item with its `source:` label in the state [intake routing](#intake-routing) gives. Deduplicates against open and dropped items. |
+| `factory_propose` | scout, intake, product; release, ci_medic, docs and custom daily roles for factory-found work | `title`, `prd`, `source`, `evidence[]` (links), `dedup_key`, optional `parent`, `confirmed`, `depends_on[]` | `{item, created}` or `{duplicate_of}` | Creates the item with its `source:` label in the state [intake routing](#intake-routing) gives. Deduplicates against open and dropped items. |
 | `factory_ready` | clarifier | `item`, `prd`, optional `children[] {title, prd, depends_on[]}` | `{state, children[]}` | Replaces the issue body with the PRD (the old body is kept in a comment) and moves it to `ready`. With children, they are created `ready` and the parent becomes an `epic`. |
 
 Triage has no tool: the Brain applies the owner's button press or `/answer`

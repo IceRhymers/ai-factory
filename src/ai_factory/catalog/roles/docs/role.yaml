@@ -1,0 +1,9 @@
+name: docs
+description: Checks each day that the docs match the code, and proposes fixes
+project: build
+lanes: [daily]
+asks: true
+tools:
+  factory: [factory_get, factory_escalate, factory_answer, factory_propose]
+protocol: [principles, asking-the-owner, prds, factory-mcp-tools]
+defaults: {model: strong}

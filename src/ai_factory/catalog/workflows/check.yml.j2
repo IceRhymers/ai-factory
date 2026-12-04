@@ -1,0 +1,16 @@
+name: factory
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Validate factory.yaml
+        run: uvx --from 'ai-factory=={{ version }}' aif validate
+      - name: Check the generated files are current
+        run: uvx --from 'ai-factory=={{ version }}' aif render --check

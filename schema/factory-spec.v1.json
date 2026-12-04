@@ -814,7 +814,7 @@
             }
           ],
           "default": null,
-          "description": "Defaults to `<factory.name>-<name>` for staging and prod.",
+          "description": "Defaults to `<factory.name>-<name>` for staging and prod, and to `identity.databricks.service_principal` on test stages.",
           "title": "Service Principal"
         }
       },

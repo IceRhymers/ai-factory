@@ -1,0 +1,11 @@
+name: builder
+description: Implements one item test-first in its worktree and opens a PR
+project: build
+lanes: [build, rework, conflict, resume]
+transitions:
+  - {from: building, to: in-review}
+asks: true
+tools:
+  factory: [factory_unclaim, factory_get, factory_transition, factory_escalate, factory_answer]
+protocol: [principles, items, sessions, checks, asking-the-owner, factory-mcp-tools]
+defaults: {model: strong, max_concurrent: 2}

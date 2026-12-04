@@ -159,12 +159,14 @@ project: build
 lanes: [build, rework, conflict, resume]
 transitions:
   - {from: building, to: in-review}
-asks: true                # may ask the owner with AskUserQuestion
+asks: true                # may ask the owner with the harness's ask tool
 tools:
-  factory: [factory_get, factory_transition, factory_escalate, factory_answer, factory_unclaim]
-  omnigent: []
+  factory: [factory_unclaim, factory_get, factory_transition, factory_escalate, factory_answer]
+protocol: [principles, items, sessions, checks, asking-the-owner, factory-mcp-tools]
 defaults: {model: strong, max_concurrent: 2}
 ```
+
+`protocol` names the `PROTOCOL.md` sections that end the role's instructions.
 
 The Brain enforces `transitions` in M2. Each role's `tools` list comes from the
 callers column of the Factory MCP tool table; a test checks the two match.

@@ -1,0 +1,9 @@
+name: foreman
+description: Runs the tick, posting the survey's notices and dispatching its actions
+project: operations
+automation: tick
+tools:
+  factory: [factory_survey, factory_dispatch, factory_get]
+  omnigent: [sys_session_get_info, sys_user_inbox_post]
+protocol: [principles, factory-mcp-tools]
+defaults: {model: fast}

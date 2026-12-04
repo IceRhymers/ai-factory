@@ -281,15 +281,31 @@ def rule_5_models(spec: FactorySpec) -> Iterator[Issue]:
                 f"`{ref}` isn't an alias in inference.models",
                 f"use {known}, or a model name such as system.ai.claude-opus-4-8",
             )
-    unset = [name for name, role in spec.roles.custom.items() if role.model is None]
-    if unset and CUSTOM_ROLE_MODEL not in aliases:
-        yield Issue(
-            5,
-            ("inference", "models"),
-            f"custom role{'s' if len(unset) > 1 else ''} {', '.join(unset)} run on "
-            f"`{CUSTOM_ROLE_MODEL}` by default, but inference.models has no `{CUSTOM_ROLE_MODEL}`",
-            f"add {CUSTOM_ROLE_MODEL}: <model name>, or set model on each custom role",
-        )
+    # Imported here: the catalog reads the spec model, so it can't load before it.
+    from ai_factory.catalog.load import catalog_roles
+
+    catalog = catalog_roles()
+    defaults: dict[str, list[str]] = {}
+    for name, role in spec.roles.catalog().items():
+        if role.model is None:
+            defaults.setdefault(catalog[name].defaults.model, []).append(name)
+    for name, custom in spec.roles.custom.items():
+        if custom.model is None:
+            defaults.setdefault(CUSTOM_ROLE_MODEL, []).append(name)
+    for alias, names in defaults.items():
+        if alias not in aliases:
+            yield Issue(
+                5,
+                ("inference", "models"),
+                f"{_and(names)} run{'' if len(names) > 1 else 's'} on `{alias}` by default, "
+                f"but inference.models has no `{alias}`",
+                f"add {alias}: <model name>, or set model on "
+                + ("each of them" if len(names) > 1 else names[0]),
+            )
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 # Rule 6: schedules.

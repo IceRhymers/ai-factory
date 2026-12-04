@@ -1,0 +1,9 @@
+name: intake
+description: Turns a chat with the owner into a confirmed PRD
+project: plan
+asks: true
+tools:
+  factory: [factory_get, factory_propose]
+  omnigent: [sys_session_get_info]
+protocol: [principles, items, prds, factory-mcp-tools]
+defaults: {model: strong}
