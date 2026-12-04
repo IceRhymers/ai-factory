@@ -1,11 +1,12 @@
-# Spike results: S1–S7, S9, S10, S10d, S13, S13b and T0
+# Spike results
 
 S1–S7 ran on 2026-12-01, S13 and S13b on 2026-12-02, S9 and S10 on 2026-12-02
-and 2026-12-03, S10d on 2026-12-03, and M0's T0 on 2026-12-04. All ran against a local Omnigent 0.23.0
-server on macOS, with Claude Code 2.1.325 and Codex 0.172.0. Inference went
-through the Databricks AI Gateway. Every spike but S10d also ran its Omnigent
-hosts on that Mac, where Omnigent's seatbelt sandbox wrapped each session's
-terminal. S10d ran its host in a Linux container
+and 2026-12-03, S10d on 2026-12-03, and M0's and M1's T0 on 2026-12-04. All
+ran against a local Omnigent 0.23.0 server on macOS, with Claude Code 2.1.325
+and Codex 0.172.0, but for one of M1's T0 checks, which ran in GitHub Actions.
+Inference went through the Databricks AI Gateway. Every spike but S10d also
+ran its Omnigent hosts on that Mac, where Omnigent's seatbelt sandbox wrapped
+each session's terminal. S10d ran its host in a Linux container
 ([below](#s10d-inference-as-the-principal-on-a-clean-host)). The spike bundles
 and the REST driver were throwaway and are not in this repo. The spikes
 themselves are defined in [open-questions.md](open-questions.md#spikes).
@@ -46,7 +47,8 @@ this applies to every one before S10d.
 | S10d | **Pass** for inference as the principal on both harnesses, on a clean Linux container, through a `gateway` provider; a `databricks`-kind provider gave claude-native no login. claude-native ran in `bypassPermissions`, and a relaunch after a host restart kept it. codex-native kept `full-access` too. The principal's usage is in `system.ai_gateway.usage`, not `system.serving.endpoint_usage`; so is the owner's, with each row's harness session ID. The same host ran inference as the owner from a login made on it; its processes ran past the token's hour and refreshed it, and a relaunch kept claude-native's other launch args. Omnigent's bubblewrap sandbox can't start in a rootless container. Four sessions in 2 GB ran out of memory. An idle session's processes stop after an hour, and its next message relaunches it. | The factory host's Omnigent config has a `gateway` provider named after the factory, minting with Omnigent's token helper. Inference identity is a per-factory choice (Q17). No launch-mode pin. The budget's record reads a view of the principal's rows (Q6). A factory host per factory, deployed with its Brain. Container hosts turn Omnigent's sandbox off (Q18). `aif doctor` checks memory. |
 | S13 | **Pass with gaps**: workers and automation runs are filed and keep their labels. Children are neither filed nor labelled, and deleting a project doesn't unfile its sessions. The second host and the web UI click are in S13b. | Plan's config uses the web UI's keys; the Brain always names the host and the project. `aif` deletes a project only after its sessions and automations, and re-points them when it re-creates one. |
 | S13b | **Pass with a gap**: two factories ran builders at once, each on its own host. Stopping one host didn't disturb the other, and its sessions carried on when it came back. A new session from Plan's "+" starts the intake agent on the factory's host, in the clone. But a claude-native session relaunched after its host restarts ran in `auto` mode, not `bypassPermissions`, because of the host's managed settings (S10d). | The Brain checks the factory's host before it dispatches. No launch-mode pin: on a clean host the mode holds (S10d). Owners start Plan chats from the project's "+". |
-| T0 | **Pass**, with a limit: claude-native takes at most about 13 KB of instructions. Both harnesses name tools alike, and both launch with the bundle's `executor.model`. | Each bundle inlines its role's parts of `PROTOCOL.md`, not the whole file, and rule 13 caps the instructions ([m0-plan.md](m0-plan.md#decisions), decision 1). |
+| M0 T0 | **Pass**, with a limit: claude-native takes at most about 13 KB of instructions. Both harnesses name tools alike, and both launch with the bundle's `executor.model`. | Each bundle inlines its role's parts of `PROTOCOL.md`, not the whole file, and rule 13 caps the instructions ([m0-plan.md](m0-plan.md#decisions), decision 1). |
+| M1 T0 | **Pass**, with gaps. The App's manifest flow, a preselected install and the App's own uninstall work, on an organisation and on a personal account. The principal and its secret work over REST, and its manager can make the secret. The gateway lists its models. Omnigent's server runs in Actions with no host, but only with `opentelemetry-api` held below 1.46. Project PATCH, a shell for doctor, a launchd host and a host signed in to a server with login on all work. Removing a principal from the workspace leaves it in the account, and a `gh` login can't fix an installation's repos. | The install link preselects the two repos. Retire's step 3 ends with an account admin. Doctor reads the gateway's model list and runs its sandbox check in a session. The factory host's plist runs a wrapper. `ai-factory` holds `opentelemetry-api` back, and the factory repo commits a `uv.lock` (D7). M1 supports login off only ([below](#m1-t0-the-app-the-principal-and-omnigent-for-apply)). |
 
 ## S1: harness and inference
 
@@ -64,7 +66,7 @@ executor:
 
 | Harness | Result |
 |---|---|
-| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. Omnigent launched the process with `--permission-mode bypassPermissions`, but this host's managed settings turn bypass mode off, so it ran in `auto` ([above](#spike-results-s1s7-s9-s10-s10d-s13-s13b-and-t0)). The session label `omnigent.claude_native.permission_mode` says `auto` either way: Omnigent reads it from the terminal. S13b found that a relaunch uses `auto` too ([below](#s13b-a-second-host-and-the-plan-chat)). On S10d's host, without managed settings, it said `bypassPermissions` ([below](#s10d-inference-as-the-principal-on-a-clean-host)). |
+| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. Omnigent launched the process with `--permission-mode bypassPermissions`, but this host's managed settings turn bypass mode off, so it ran in `auto` ([above](#spike-results)). The session label `omnigent.claude_native.permission_mode` says `auto` either way: Omnigent reads it from the terminal. S13b found that a relaunch uses `auto` too ([below](#s13b-a-second-host-and-the-plan-chat)). On S10d's host, without managed settings, it said `bypassPermissions` ([below](#s10d-inference-as-the-principal-on-a-clean-host)). |
 | `codex-native` | Pass on Codex 0.172.0 with `permission_mode: full-access`, which launches `--sandbox danger-full-access --ask-for-approval never`. Omnigent passed model provider `omnigent_databricks` and model `system.ai.gpt-6-2-sol`. |
 | `codex` | Fail. Inference works, but writes are blocked: Codex's read-only sandbox and a crashing seatbelt helper ("Lost the os_env helper"). `os_env: {type: caller_process, sandbox: {type: none}}` didn't help. Codex 0.142.0-alpha was refused outright ("brokered authentication requires a stable Codex 0.146.0 or newer"). |
 | `claude-sdk` | Fail. The model replies but has no shell or file tools without extra `tools` config. |
@@ -673,7 +675,7 @@ Omnigent reads a claude-native session's mode from the footer of Claude Code's
 terminal and saves it into `terminal_launch_args`, replacing an existing
 `--permission-mode` and keeping the other args. On this host, the managed
 settings turn bypass mode off, so Claude Code ran in `auto` from the start, and
-the footer said so ([above](#spike-results-s1s7-s9-s10-s10d-s13-s13b-and-t0)). The
+the footer said so ([above](#spike-results)). The
 pinned args then relaunched into the same `auto`. On S10d's host, without
 managed settings, the footer said `bypassPermissions`, the saved args kept it,
 and a relaunch after a host restart ran in it
@@ -744,6 +746,239 @@ to a bundle with no model. So per-role models need nothing more on the
 factory host's provider than an allowlist, if any, that names them; M1's
 first canary checks it through a gateway provider.
 
+## M1 T0: the App, the principal and Omnigent for `apply`
+
+M1's T0 ([m1-plan.md](m1-plan.md#tasks)) ran on 2026-12-04, on throwaway
+resources:
+
+- a scratch GitHub organisation on the Team plan, with two private repos,
+  and two private repos on a personal account;
+- six service principals, in a workspace where the owner is a workspace
+  admin;
+- throwaway Omnigent 0.23.0 servers and hosts on the Mac, each with its own
+  `HOME`, data and config folders. The owner's own server was only read.
+
+One person ran the GitHub checks: an owner of the organisation, and the
+personal account's own user. So who else may create or install an App comes
+from GitHub's docs, not from a test.
+
+### 1. The App
+
+| Question | Result |
+|---|---|
+| The manifest flow on an organisation | Works. A form posts the manifest to `https://github.com/organizations/<org>/settings/apps/new?state=<state>`. An owner clicks create, and GitHub redirects to the manifest's `redirect_url` with a `code` and the `state`. `POST /app-manifests/{code}/conversions`, with no auth, returns `201` with the App's id, slug, client id and secret, webhook secret and private key |
+| The installation's id | With a `setup_url` in the manifest, GitHub redirects there after the install, with `installation_id` and `setup_action=install`. So `apply`'s local callback gets it. With the App's JWT, `GET /orgs/{org}/installation` and `GET /repos/{owner}/{repo}/installation` find it too |
+| Preselecting the two repos | Works. `https://github.com/apps/<slug>/installations/new/permissions?suggested_target_id=<owner id>&repository_ids[]=<id>&repository_ids[]=<id>` opened with "Only select repositories" chosen and the two repos selected. The installation came back `selected`, with exactly those two. S10 used the plain install page, which offers every repository |
+| Tokens | `POST /app/installations/{id}/access_tokens` with `repositories` by name: `201`. Naming a repo outside the installation: `422`. Narrower `permissions` are granted as asked |
+| The bot | With an installation token over HTTPS, the bot pushed a commit that changes a workflow file, and opened a PR. Its commits are authored as `<slug>[bot]` |
+| Fixing the selection without a browser | Not with a `gh` login. `PUT` and `DELETE /user/installations/{id}/repositories/{repo id}` return `403` "You do not have permission to modify this app", even for an owner. GitHub takes these calls only with a classic personal access token |
+| Uninstalling with its own key | `DELETE /app/installations/{id}` with the App's JWT: `204`. The installation was gone, and a token request then gave `404` |
+| The manifest flow on a user account | Works the same. The form posts to `https://github.com/settings/apps/new?state=<state>`, and the conversion returns `201`. The install page preselected the account's two repos, with `suggested_target_id=<user id>`, and `setup_url` returned the installation's id. With the App's JWT, `GET /users/{user}/installation` finds it. Tokens by name, a repo outside (`422`) and the App's own uninstall (`204`) behave as on the organisation |
+
+The App asked for `metadata: read`; `contents`, `pull_requests`, `issues` and
+`workflows: write`; and `checks`, `statuses` and `actions: read`. It asked for
+no organisation permissions and not for `administration`.
+
+**Who may do what**, from GitHub's docs:
+
+| Step | Who |
+|---|---|
+| Create the App | an owner of the organisation, or an App manager for all its Apps. On a user account, the user |
+| Install it on the two repos | an owner; or an admin of both repos, since the App asks for no organisation permissions and not `administration`. An organisation can limit installs to owners. App managers can't install |
+| Delete it | an owner, or an App manager. GitHub has no API for it |
+
+**Rulesets.** Both rulesets were accepted on the private repos. With no bypass
+list they bind owners too: a direct push to `main` was refused with `GH013`.
+The tag ruleset (`deletion`, `non_fast_forward` and `update` on
+`refs/tags/v*`) let a tag be created, and refused moving or deleting it.
+
+### 2. The principal over REST
+
+| Call | Who may make it |
+|---|---|
+| Create the principal: `POST /api/2.0/preview/scim/v2/ServicePrincipals`, with `entitlements: [{value: workspace-consume}]` | a workspace admin |
+| Add or remove an entitlement: `PATCH …/ServicePrincipals/{id}` | a workspace admin |
+| Make someone its manager: `PUT /api/2.0/preview/accounts/access-control/rule-sets`, on `accounts/<account>/servicePrincipals/<application id>/ruleSets/default`, with `roles/servicePrincipal.manager` | a workspace admin, or a manager with `workspace-access` |
+| Find its SCIM id: `GET …/ServicePrincipals?filter=applicationId eq "<id>"` | any workspace user |
+| Create, list and delete its secrets: `POST`, `GET` and `DELETE /api/2.0/accounts/servicePrincipals/{SCIM id}/credentials/secrets` | a workspace admin, or its manager |
+| Mint a token: `POST /oidc/v1/token`, client credentials, `scope=all-apis` | the principal |
+| Remove it from the workspace: `DELETE …/ServicePrincipals/{id}` | a workspace admin |
+| Delete it from the account | an account admin |
+
+- **Two ids.** The secrets path takes the numeric SCIM `id`; the
+  `applicationId` there gives `400`. Rule sets and the token grant use the
+  `applicationId`, which is the OAuth client id.
+- **Managers.** Whoever creates a principal is its manager. A grant took
+  effect in about 3 s. A manager can't create principals, change entitlements
+  or delete the principal: `403` "only accessible by admins".
+- **Rule sets.** A `PUT` replaces the whole rule set and needs its etag; a
+  stale one gives `409`. A `GET` 2 s after a `PUT` still returned the old
+  rules.
+- **Secrets.** The value is in the create response only. `lifetime` defaults
+  to 730 days, and that is the most it takes (`63072000s`); longer gives
+  `400`. The list returns each secret's `expire_time` and
+  `last_accessed_time`.
+- **`workspace-consume` alone** lets the principal call SCIM `Me`, Unity
+  Catalog and the AI Gateway. Serving endpoints, clusters, the workspace tree
+  and rule sets give `403`. With no entitlement, the token is issued but every
+  API refuses it. The principal also joins the workspace's `users` group, so it
+  gets whatever that group grants.
+- **No early failures.** A token and `Me` worked from 2 s after the principal
+  was created, 15 times out of 15, and in 10 parallel requests a second after a
+  new secret. S10's failures didn't recur.
+- **Deleting a secret isn't instant.** A deleted secret still minted a token
+  32 s later, and not at 47 s. Tokens already issued last their hour.
+- **Removing the principal from the workspace leaves it in the account.** This
+  workspace shares its identities with the account. The principal and its rule
+  set stayed, and deleting it there gave a workspace admin `403`. T0's six
+  principals are left for an account admin.
+
+### 3. Models
+
+`GET <workspace>/ai-gateway/v1/models` lists every model the gateway serves,
+in one response. Each has its `query_name` (`system.ai.<model>`) and its
+`api_types`, such as `anthropic/v1/messages` and `codex/v1/responses`. It
+works for a principal with only `workspace-consume`.
+
+| Other way | Why not |
+|---|---|
+| `GET /ai-gateway/anthropic/v1/models` | names other vendors' models by a hashed alias, and its paging is broken |
+| `GET /ai-gateway/codex/v1/models` | leaves out models that serve the Codex route |
+| `GET /api/2.0/serving-endpoints` | `403` for the principal, and the names differ (`databricks-<model>`) |
+| Unity Catalog's models in `system.ai` | names differ, and it lists models the gateway doesn't serve |
+
+- A one-token request (`max_tokens: 1`) works, in about 1.2 s.
+- An unknown model gives `404`. A bare or endpoint-style name gives `403` "no
+  longer available". A Claude model on the Codex route gives `400`.
+- `api_types` isn't a strict list: a model answered on the Anthropic route
+  without listing it.
+
+### 4. Omnigent in CI
+
+Yes, with one pin. The job ran on `ubuntu-latest` with `setup-uv`. `uv tool
+install 'omnigent==0.23.*'` from PyPI took about 6 s, and a server started in
+the background with throwaway folders. With no host connected, it took an
+agent, a project and a paused scheduled task, read them back and deleted
+them, in about 10 s:
+
+- **An agent** is `POST /v1/agents`, multipart, with one `bundle` part
+  holding the bundle as a `.tar.gz`. Uploaded agents are listed only with
+  `GET /v1/agents?scope=user`.
+- **A task** is created `active`, and `state` on create gives `422`. `PATCH`
+  with `{"state": "paused"}` pauses it.
+- **Deleting an agent** succeeds while a task still names it, so tasks go
+  first.
+- **`Origin`.** A request with no `Origin` passes, but Omnigent's source
+  calls that temporary. Its own clients send `Origin: omnigent://internal`.
+  On a single-user server, any other origin that isn't loopback gives `403`.
+
+The first run failed: every request returned `500`. A fresh resolution picked
+`opentelemetry-api` 1.46.0, released after Omnigent 0.23. FastAPI 0.165's
+built-in telemetry calls that package's `get_logger` with positional
+arguments, which 1.46.0 no longer takes.
+
+| Install | `opentelemetry-api` | Server |
+|---|---|---|
+| fresh | 1.46.0 | `500` on every request |
+| resolved as of the day after Omnigent 0.23's build (`--exclude-newer`) | 1.45.2 | passed |
+| constrained to the Mac's versions | 1.45.2 | passed |
+| constrained by `opentelemetry-api<1.46` only | 1.45.3 | passed |
+| constrained by `fastapi==0.165.0` only | 1.46.0 | `500` |
+
+So Omnigent 0.23's own requirements don't keep its server working. Anything
+that resolves it fresh can break, a factory host's venv included. Omnigent
+0.24.0, released on 2026-12-01, wasn't checked.
+
+### 5. Projects
+
+- **`PATCH /v1/projects/{id}`** with a name and a config: `200`. The config
+  is replaced whole, not merged, and `{}` clears it. A name alone keeps the
+  config. A taken name gives `409`.
+- **Sessions and scheduled tasks** keep the project's id, so they stay in it
+  after a rename. But `GET /v1/sessions?project=` filters by the project's
+  name.
+- **Order.** Projects have no order field (`sort_order` gives `422`). By
+  default the list is alphabetical, case-sensitive, so a rename can move a
+  project. Once someone orders them by hand, new projects go to the end, and a
+  rename keeps its place.
+
+### 6. A terminal for doctor
+
+A terminal needs a session. `POST /v1/sessions` with `agent_id`, `host_id`,
+`workspace` and `title` returns `201`, and starts the session's runner on the
+host. No model is called. Then either:
+
+- `POST /v1/sessions/{id}/resources/environments/default/shell` with
+  `command` and `timeout` returns `stdout`, `stderr` and `exit_code`. The
+  agent needs a top-level `os_env`; without one, `404`. Or:
+- `POST …/resources/terminals` with `terminal` and `session_key` starts a
+  terminal the agent declares (`400` otherwise), and a WebSocket on its
+  `attach` path sends the command and reads the output.
+
+`DELETE` on the terminal, then on the session, ends the runner and its tmux.
+The terminal list includes a `direct_attach_url` with a token in it. On the Mac,
+the probe found `tmux`, `git`, `gh` and the Databricks CLI, and no `bwrap`
+(Omnigent's macOS sandbox is seatbelt).
+
+### 7. The host as a service
+
+| Unit | Result |
+|---|---|
+| launchd, with the environment in the plist's `EnvironmentVariables` | the host connected, but terminals failed with `terminal_launch_failed`: launchd's `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin`, so tmux wasn't found |
+| launchd, running `/bin/sh -c 'set -a; . host.env; set +a; exec omnigent host …'` | everything worked: tmux, git, `gh`, the Databricks CLI and the harnesses were found |
+| `kill -9` of the host | launchd restarted it in about 1 s, with the same host id |
+| `launchctl kickstart -k` | online again after about 16 s |
+
+- **A host that can't sign in exits with code 78.** With `KeepAlive` true,
+  that's a restart loop. Omnigent's own `omnigent host enable` writes
+  `KeepAlive {SuccessfulExit: false}` with `ThrottleInterval 10`.
+- **tmux's socket path** must stay under 104 bytes, so the host's `TMPDIR`
+  must be short.
+- **On `PATH`:** tmux 3.3 or newer, git, `gh`, the Databricks CLI and the
+  harnesses.
+
+### 8. Login on
+
+A server started with `OMNIGENT_AUTH_ENABLED=1` reports `accounts_enabled:
+true`, and refuses REST calls without a login (`401`). The first admin comes
+from `OMNIGENT_ACCOUNTS_INIT_ADMIN_USERNAME` and `…_PASSWORD`.
+
+- **REST.** `POST /auth/login` with a username and password returns a token
+  for 8 hours; with `issue_refresh: true`, a refresh token too. `POST
+  /oauth/token` with the refresh token returns a 1-hour token. Calls send
+  `Authorization: Bearer <token>`. A session cookie wins over the header, so a
+  client must keep no cookies.
+- **A host.** `omnigent login <server>`, with the username and password on
+  stdin, writes `auth_tokens.json` under the host's `OMNIGENT_DATA_DIR`. The
+  host then connects, and refreshes its token unattended. With no login, it
+  exits with code 78 after three tries. `omnigent host` ignores
+  `OMNIGENT_REMOTE_AUTH_TOKEN`.
+- **Not tested:** servers that sign in through OIDC, which need a browser.
+- In accounts mode the server didn't check the `Origin` header.
+
+### What changes
+
+| Finding | Change |
+|---|---|
+| The install page preselects the two repos, and `setup_url` returns the installation's id | `apply` sends the install to the preselecting link, and reads the id on its callback. It still checks the selection |
+| A wrong selection can't be fixed with a `gh` login | `apply` stops with a link to the installation's settings |
+| A repo admin may install the App | the install needs an owner, or an admin of both repos (D10) |
+| Rulesets bind owners | `apply` pushes each repo's first commit before it creates the rulesets |
+| A manager makes the secret; the creator is a manager | D10 holds. An admin who runs `apply` needs no grant |
+| The principal stays in the account | retire's step 3 is split: a workspace admin removes it, and an account admin deletes it. What stays lists it until then |
+| Deleted secrets and issued tokens live on | the retire checklist says so |
+| The model list | doctor's model check reads `/ai-gateway/v1/models`; it fails on a missing model and warns on an API type |
+| The shell route | doctor's sandbox check runs in a session of a small doctor agent on the factory host, and deletes it after |
+| launchd needs a wrapper and a throttle | the factory host's plist runs a wrapper that reads `host.env`, with `KeepAlive {SuccessfulExit: false}` and `ThrottleInterval 10`. `host.env` sets a short `TMPDIR` |
+| Login on takes a password login on each host | M1 supports login off only, and doctor says so |
+| A fresh resolution breaks Omnigent's server | `ai-factory` requires `opentelemetry-api<1.46` while it pins Omnigent 0.23, and the factory repo commits a `uv.lock` (D7). This repo's CI runs Omnigent's server (D12) |
+| `Origin` | `aif`'s Omnigent client sends `Origin: omnigent://internal` |
+
+**Left behind.** The six principals, in the account, with no secrets and no
+workspace access, until an account admin deletes them. Both Apps and the four
+scratch repos were deleted by hand. The throwaway Omnigent servers and hosts
+went with their folders, and the owner's own server gained nothing.
+
 ## Other findings
 
 | Finding | Consequence |
@@ -754,7 +989,7 @@ first canary checks it through a gateway provider.
 | claude-native sessions load the host user's own Claude Code setup (plugins, hooks, `CLAUDE.md`). An `.omc/` directory from a user plugin appeared in every worktree, and the user's safety hook applied to agents too. | New open question Q14 (isolation). S10b found settings that keep the user's setup out of a session ([S10](#s10-factory-identities-in-a-session)); `aif doctor` checks for what they can't keep out. |
 | Scheduled tasks also accept `permission_mode`, `max_cost_usd`, `mcp_services`, `session_mode: continue` with `session_id`, `kind: reminder` (a one-time message into a session) and `source_session_id`. Tasks the owner creates over REST start `active` with no approval. `POST /run` works on a paused task. | `max_cost_usd` per automation is native. `aif apply` creates tasks and pauses them in the same step. |
 | `GET /v1/info` reports `session_orchestration: true`, `scripted_sessions: false` and `session_message_max_chars: 32000`. | `aif doctor` reads these. |
-| In a new workspace, the principal's OAuth token request answered `400` about half the time for the first few minutes, then always worked. | A credential check retries a few times before it reports a failure, and `aif apply` waits for one good token after creating a secret. |
+| In a new workspace, the principal's OAuth token request answered `400` about half the time for the first few minutes, then always worked. | A credential check retries a few times before it reports a failure, and `aif apply` waits for one good token after creating a secret. M1's T0 didn't see the failures again, in another workspace. |
 | The Omnigent host runs `gh auth token` every 60 s, to see whether the Copilot harness is ready. With the shim first on the host's `PATH`, these calls reach the shim. | The shim passes `gh auth token` through to the real `gh` without minting a token. |
 | The AI Gateway records its requests in `system.ai_gateway.usage`, not `system.serving.endpoint_usage` (S10d). | The budget's record layer reads the new table, through a view of the principal's rows (Q6). |
 | Codex has no metadata for the gateway's model names: "Unknown model system.ai.gpt-6-1-sol is used. This will use fallback model metadata" (S10d). | Turns worked. Codex's context-window figure may be the fallback's, so watch compaction in long codex-native sessions. |
