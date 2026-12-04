@@ -1,8 +1,9 @@
 # Protocol: how a running factory works
 
 This is the design of the generic protocol. `aif` renders it, with the spec's
-values filled in, into each factory's `PROTOCOL.md`, which every agent reads
-before acting. If a role prompt and `PROTOCOL.md` disagree, `PROTOCOL.md` wins.
+values filled in, into each factory's `PROTOCOL.md`. Each agent's instructions
+end with the parts of it that its role needs ([m0-plan.md](m0-plan.md#decisions),
+decision 1). If a role prompt and `PROTOCOL.md` disagree, `PROTOCOL.md` wins.
 If `PROTOCOL.md` and the monorepo's `AGENTS.md` disagree on how code is
 written, `AGENTS.md` wins.
 
@@ -438,12 +439,13 @@ role; a session that doesn't run one of this factory's agents gets
 `not_your_role`. This is a correctness check, not a security boundary: an agent
 with a shell can do anything its Unix user can.
 
-Agents see these tools under the names their harness gives them. On
-claude-native the bundle's MCP server is `factory`, so `factory_survey` is
+Agents see these tools under the names their harness gives them. The
+bundle's MCP server is `factory`, so on both harnesses `factory_survey` is
 `mcp__omnigent__factory__factory_survey`, and Omnigent's own tools are
-`mcp__omnigent__sys_*`. Rendered prompts use those names, and each starts by
-calling `WaitForMcpServers(["omnigent"])`, because Claude Code loads MCP tools
-on demand.
+`mcp__omnigent__sys_*`. Rendered prompts use those names. Each claude-native
+prompt starts by loading its tools (`WaitForMcpServers` if offered, then one
+`ToolSearch` call), because Claude Code loads MCP tools on demand
+([spike T0](spike-results.md#t0-tool-names-models-and-instruction-size)).
 
 Items are referred to by the tracker's own key (`#42` on GitHub, `FAC-42` on
 Jira). Errors are structured `{error, message}`, with these codes:
@@ -454,16 +456,16 @@ machine-readable trailer, and may chain-kick the tick.
 
 | Tool | Callers | Arguments | Returns | Effect |
 |---|---|---|---|---|
-| `factory_survey` | the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
+| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
 | `factory_dispatch` | foreman | `action_id` | `{claim_id, session_id, title}` | Claims the item, creates the worker session in its worktree, sends the first message and binds the claim ([Claims and worktrees](#claims-and-worktrees)). |
 | `factory_claim` | clarifier, release, for their own runs | `item`, `lane` | `{claim_id, state}` | Locks the item for the calling session; may swap the state. |
-| `factory_unclaim` | the claim's holder | `claim_id`, `reason` | `{state}` | Releases the claim and restores the pre-claim state. Used when a worker can't proceed. |
+| `factory_unclaim` | the claim's holder: builder, reviewer, tester, ci_medic, release, clarifier, custom check roles | `claim_id`, `reason` | `{state}` | Releases the claim and restores the pre-claim state. Used when a worker can't proceed. |
 | `factory_get` | any role | `item` | The item: state, modifiers, PRD, PR, head, CI, verdicts per check, open escalation, live claim, attempt counts, recent signed history | Read-only. |
-| `factory_transition` | the roles in the roles table | `item`, `to`, `note`, optional `pr` | `{state}` | Moves along an allowed edge for the caller's role. `building → in-review` also requires an open PR that closes the item with green required CI. |
-| `factory_verdict` | check roles | `item`, `check`, `sha`, `verdict`: `pass`, `changes` or `fail`, `summary`, `findings[]` | `{state}` | Records the verdict; moves the item when a stage completes ([Verdicts](#verdicts)). |
-| `factory_escalate` | any worker | `item`, `question`, `options[] {key, label, effect}` (two or three), `default`, optional `deadline` (at most 23 h) | `{escalation_id, deadline}` | Item → `blocked`; previous state recorded. `effect` is `resume` (back to the previous state), a target state, `drop`, or `hold`. The worker then asks ([Asking the owner](#asking-the-owner)). |
-| `factory_answer` | the session that asked | `escalation_id`, `option`, optional `note` | `{state}` | Applies the option's effect. If the Brain already applied an answer, returns the state it left. |
-| `factory_propose` | scout, intake, product | `title`, `prd`, `source`, `evidence[]` (links), `dedup_key`, optional `parent`, `confirmed`, `depends_on[]` | `{item, created}` or `{duplicate_of}` | Creates the item with its `source:` label in the state [intake routing](#intake-routing) gives. Deduplicates against open and dropped items. |
+| `factory_transition` | builder, release: the roles that move items in the roles table | `item`, `to`, `note`, optional `pr` | `{state}` | Moves along an allowed edge for the caller's role. `building → in-review` also requires an open PR that closes the item with green required CI. |
+| `factory_verdict` | check roles: reviewer, tester, custom check roles | `item`, `check`, `sha`, `verdict`: `pass`, `changes` or `fail`, `summary`, `findings[]` | `{state}` | Records the verdict; moves the item when a stage completes ([Verdicts](#verdicts)). |
+| `factory_escalate` | any worker: builder, reviewer, tester, ci_medic, release, clarifier, product, docs, custom roles | `item`, `question`, `options[] {key, label, effect}` (two or three), `default`, optional `deadline` (at most 23 h) | `{escalation_id, deadline}` | Item → `blocked`; previous state recorded. `effect` is `resume` (back to the previous state), a target state, `drop`, or `hold`. The worker then asks ([Asking the owner](#asking-the-owner)). |
+| `factory_answer` | the session that asked: the same roles as `factory_escalate` | `escalation_id`, `option`, optional `note` | `{state}` | Applies the option's effect. If the Brain already applied an answer, returns the state it left. |
+| `factory_propose` | scout, intake, product; release and ci_medic for factory-found work | `title`, `prd`, `source`, `evidence[]` (links), `dedup_key`, optional `parent`, `confirmed`, `depends_on[]` | `{item, created}` or `{duplicate_of}` | Creates the item with its `source:` label in the state [intake routing](#intake-routing) gives. Deduplicates against open and dropped items. |
 | `factory_ready` | clarifier | `item`, `prd`, optional `children[] {title, prd, depends_on[]}` | `{state, children[]}` | Replaces the issue body with the PRD (the old body is kept in a comment) and moves it to `ready`. With children, they are created `ready` and the parent becomes an `epic`. |
 
 Triage has no tool: the Brain applies the owner's button press or `/answer`

@@ -35,8 +35,8 @@ your other Omnigent work.
 | [Protocol](docs/design/protocol.md) | The running factory: roles, automations, Omnigent projects, ticks, lifecycle labels, lanes, dispatch and worktrees, asking the owner, autonomy gates, Factory MCP tools |
 | [Brain](docs/design/brain.md) | Control plane v1: automation switches, kill switch, MCP endpoint, the Omnigent calls it makes, deployment |
 | [Operations](docs/design/operations.md) | Running a factory 24/7: where to host it, the factory's own identities, credential health, spend, restarts and drain, why it stopped, environments and data, several factories on one Omnigent, scaling |
-| [Spike results](docs/design/spike-results.md) | What S1–S7, S9, S10, S10d, S13 and S13b found on Omnigent 0.23, with the exact calls, and the decisions they led to |
-| [M0 plan](docs/design/m0-plan.md) | The first milestone: spec models, catalog, rendering and `aif validate`; tasks and the decisions it needs (draft) |
+| [Spike results](docs/design/spike-results.md) | What S1–S7, S9, S10, S10d, S13, S13b and M0's T0 found on Omnigent 0.23, with the exact calls, and the decisions they led to |
+| [M0 plan](docs/design/m0-plan.md) | The first milestone: spec models, catalog, rendering and `aif validate`; tasks and its decisions |
 | [Open questions](docs/design/open-questions.md) | Undecided choices and the spikes still to run |
 
 ## Diagrams

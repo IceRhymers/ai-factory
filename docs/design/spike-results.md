@@ -1,7 +1,7 @@
-# Spike results: S1–S7, S9, S10, S10d, S13 and S13b
+# Spike results: S1–S7, S9, S10, S10d, S13, S13b and T0
 
 S1–S7 ran on 2026-12-01, S13 and S13b on 2026-12-02, S9 and S10 on 2026-12-02
-and 2026-12-03, and S10d on 2026-12-03. All ran against a local Omnigent 0.23.0
+and 2026-12-03, S10d on 2026-12-03, and M0's T0 on 2026-12-04. All ran against a local Omnigent 0.23.0
 server on macOS, with Claude Code 2.1.325 and Codex 0.172.0. Inference went
 through the Databricks AI Gateway. Every spike but S10d also ran its Omnigent
 hosts on that Mac, where Omnigent's seatbelt sandbox wrapped each session's
@@ -46,6 +46,7 @@ this applies to every one before S10d.
 | S10d | **Pass** for inference as the principal on both harnesses, on a clean Linux container, through a `gateway` provider; a `databricks`-kind provider gave claude-native no login. claude-native ran in `bypassPermissions`, and a relaunch after a host restart kept it. codex-native kept `full-access` too. The principal's usage is in `system.ai_gateway.usage`, not `system.serving.endpoint_usage`; so is the owner's, with each row's harness session ID. The same host ran inference as the owner from a login made on it; its processes ran past the token's hour and refreshed it, and a relaunch kept claude-native's other launch args. Omnigent's bubblewrap sandbox can't start in a rootless container. Four sessions in 2 GB ran out of memory. An idle session's processes stop after an hour, and its next message relaunches it. | The factory host's Omnigent config has a `gateway` provider named after the factory, minting with Omnigent's token helper. Inference identity is a per-factory choice (Q17). No launch-mode pin. The budget's record reads a view of the principal's rows (Q6). A factory host per factory, deployed with its Brain. Container hosts turn Omnigent's sandbox off (Q18). `aif doctor` checks memory. |
 | S13 | **Pass with gaps**: workers and automation runs are filed and keep their labels. Children are neither filed nor labelled, and deleting a project doesn't unfile its sessions. The second host and the web UI click are in S13b. | Plan's config uses the web UI's keys; the Brain always names the host and the project. `aif` deletes a project only after its sessions and automations, and re-points them when it re-creates one. |
 | S13b | **Pass with a gap**: two factories ran builders at once, each on its own host. Stopping one host didn't disturb the other, and its sessions carried on when it came back. A new session from Plan's "+" starts the intake agent on the factory's host, in the clone. But a claude-native session relaunched after its host restarts ran in `auto` mode, not `bypassPermissions`, because of the host's managed settings (S10d). | The Brain checks the factory's host before it dispatches. No launch-mode pin: on a clean host the mode holds (S10d). Owners start Plan chats from the project's "+". |
+| T0 | **Pass**, with a limit: claude-native takes at most about 13 KB of instructions. Both harnesses name tools alike, and both launch with the bundle's `executor.model`. | Each bundle inlines its role's parts of `PROTOCOL.md`, not the whole file, and rule 13 caps the instructions ([m0-plan.md](m0-plan.md#decisions), decision 1). |
 
 ## S1: harness and inference
 
@@ -63,7 +64,7 @@ executor:
 
 | Harness | Result |
 |---|---|
-| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. Omnigent launched the process with `--permission-mode bypassPermissions`, but this host's managed settings turn bypass mode off, so it ran in `auto` ([above](#spike-results-s1s7-s9-s10-s10d-s13-and-s13b)). The session label `omnigent.claude_native.permission_mode` says `auto` either way: Omnigent reads it from the terminal. S13b found that a relaunch uses `auto` too ([below](#s13b-a-second-host-and-the-plan-chat)). On S10d's host, without managed settings, it said `bypassPermissions` ([below](#s10d-inference-as-the-principal-on-a-clean-host)). |
+| `claude-native` | Pass. Requests went to `https://<workspace>/ai-gateway/anthropic` with model `system.ai.claude-opus-4-8`. Omnigent launched the process with `--permission-mode bypassPermissions`, but this host's managed settings turn bypass mode off, so it ran in `auto` ([above](#spike-results-s1s7-s9-s10-s10d-s13-s13b-and-t0)). The session label `omnigent.claude_native.permission_mode` says `auto` either way: Omnigent reads it from the terminal. S13b found that a relaunch uses `auto` too ([below](#s13b-a-second-host-and-the-plan-chat)). On S10d's host, without managed settings, it said `bypassPermissions` ([below](#s10d-inference-as-the-principal-on-a-clean-host)). |
 | `codex-native` | Pass on Codex 0.172.0 with `permission_mode: full-access`, which launches `--sandbox danger-full-access --ask-for-approval never`. Omnigent passed model provider `omnigent_databricks` and model `system.ai.gpt-6-2-sol`. |
 | `codex` | Fail. Inference works, but writes are blocked: Codex's read-only sandbox and a crashing seatbelt helper ("Lost the os_env helper"). `os_env: {type: caller_process, sandbox: {type: none}}` didn't help. Codex 0.142.0-alpha was refused outright ("brokered authentication requires a stable Codex 0.146.0 or newer"). |
 | `claude-sdk` | Fail. The model replies but has no shell or file tools without extra `tools` config. |
@@ -672,7 +673,7 @@ Omnigent reads a claude-native session's mode from the footer of Claude Code's
 terminal and saves it into `terminal_launch_args`, replacing an existing
 `--permission-mode` and keeping the other args. On this host, the managed
 settings turn bypass mode off, so Claude Code ran in `auto` from the start, and
-the footer said so ([above](#spike-results-s1s7-s9-s10-s10d-s13-and-s13b)). The
+the footer said so ([above](#spike-results-s1s7-s9-s10-s10d-s13-s13b-and-t0)). The
 pinned args then relaunched into the same `auto`. On S10d's host, without
 managed settings, the footer said `bypassPermissions`, the saved args kept it,
 and a relaunch after a host restart ran in it
@@ -683,12 +684,72 @@ no launch-mode pin.
 worktree within 20 s, each by its own host; the branches stayed. Omnigent 0.23
 has no route to delete a connected host, so host 2 stays listed as offline.
 
+## T0: tool names, models and instruction size
+
+M0's T0 ([m0-plan.md](m0-plan.md#tasks)) ran on 2026-12-04 on the Mac's
+Omnigent 0.23.0 server and the owner's own host, with Claude Code 2.1.325 and
+Codex 0.172.0. It used thirteen throwaway agents, each with an
+`instructions.md` of a set size that ended with a secret word, and one
+session per agent. The first message asked for the word, a call to
+`sys_session_get_info` and the names of every tool. All the agents and
+sessions were deleted afterwards. On this host, org-managed config routed
+every turn through the owner's own login (as in S1–S13b), so the model checks
+show what Omnigent passes, not a gateway provider.
+
+**Instruction size.** claude-native passes the agent's instructions as
+`--append-system-prompt <text>` (`_merge_append_system_prompt` in
+`harnesses/claude_native/bridge.py`), on the command line Omnigent hands to
+`tmux new-session` as one argument (`inner/terminal.py`). tmux 3.6b refuses a
+client command over about 16 KB with "command too long". Omnigent's own tmux
+options take about 1.2 KB of that, and the other Claude Code arguments about
+1.7 KB.
+
+| Harness | Instructions | Result |
+|---|---|---|
+| claude-native | 3,000, 4,000, 8,000, 12,000, 13,000 chars | launched; each answered with its word |
+| claude-native | 14,000, 15,000, 16,000 chars | session `failed`: `native_terminal_start_failed`, and the runner log says `tmux launch failed (rc=1): command too long` |
+| codex-native | 3,000, 4,000, 40,000 chars | answered with the word. Codex reads the instructions from its `config.toml` (`developer_instructions`), not the command line |
+
+`shlex.join` quotes the text, so each `'` costs four more bytes, and non-ASCII
+characters count in UTF-8 bytes. An `--append-system-prompt-file` flag would
+move the text to a file, but a bundle can't add launch arguments.
+
+**Tool names.** codex-native names tools as claude-native does: Omnigent's own
+`mcp__omnigent__sys_*`, and a bundle MCP server's `mcp__omnigent__<server>__<tool>`
+(a stdio server `aifecho` gave `mcp__omnigent__aifecho__whoami`, and its call
+returned the server's marker). Codex lists every MCP tool from the first turn,
+so it needs no preamble. Claude Code defers them: each claude-native session
+first called `ToolSearch` with `select:mcp__omnigent__sys_session_get_info`
+(and `mcp__omnigent__aifecho__whoami`), then the tools. `WaitForMcpServers`
+is a Claude Code tool, but it is offered only while a server is still
+connecting, and no session's tool list had it. Codex's equivalent of
+AskUserQuestion is `request_user_input`. Omnigent's `/items` listed
+claude-native's tool calls but none of codex-native's, only its messages.
+
+**Models.** Both harnesses launch with the bundle's `executor.model`
+(`_claude_native_model_from_spec` and `_codex_native_model_from_spec` in
+`runner/native/orchestration.py`):
+
+| Bundle | Result |
+|---|---|
+| claude-native, `model: system.ai.claude-haiku-5-5` | `sys_session_get_info` reported that model |
+| codex-native, no model | every turn failed: Codex fell back to the owner's own default model, which the gateway didn't know |
+| codex-native, `model: gpt-6.1-sol` | answered; Codex's rollout records `gpt-6.1-sol` in each turn's context |
+
+With a harness bound to a provider, Omnigent passes the model through
+`resolve_bound_model` (`inference_config.py`): the bundle's model is kept,
+unless the binding has a `model_allowlist` that doesn't list it, which fails
+the launch with `ModelNotAllowedError`. The provider's default applies only
+to a bundle with no model. So per-role models need nothing more on the
+factory host's provider than an allowlist, if any, that names them; M1's
+first canary checks it through a gateway provider.
+
 ## Other findings
 
 | Finding | Consequence |
 |---|---|
 | Under `claude-native`, Omnigent's tools are named `mcp__omnigent__sys_*`, and a bundle MCP server's tools are `mcp__omnigent__<server>__<tool>`. | The renderer writes harness-visible tool names into prompts. |
-| Claude Code loads MCP tools on demand (`ENABLE_TOOL_SEARCH=true`). On a session's first turn Omnigent's tools may not be loaded yet, and the model reports them missing. Models also misreport in the other direction: one listed `sys_session_create` before `spawn: true` had registered it. | Every catalog prompt starts with `WaitForMcpServers(["omnigent"])`, and `aif validate` checks each role's tools are actually registered by its bundle. |
+| Claude Code loads MCP tools on demand (`ENABLE_TOOL_SEARCH=true`). On a session's first turn Omnigent's tools may not be loaded yet, and the model reports them missing. Models also misreport in the other direction: one listed `sys_session_create` before `spawn: true` had registered it. | Every claude-native prompt starts by loading its tools: `WaitForMcpServers` if offered, then one `ToolSearch` call ([T0](#t0-tool-names-models-and-instruction-size)). `aif validate` checks each role's tools are actually registered by its bundle. |
 | **Claude Code resets the shell to the session's workspace** after any command that `cd`s outside it ("Shell cwd was reset to …"). Absolute-path writes still work. | A worker must start in its own worktree; this is why the Brain creates worker sessions. |
 | claude-native sessions load the host user's own Claude Code setup (plugins, hooks, `CLAUDE.md`). An `.omc/` directory from a user plugin appeared in every worktree, and the user's safety hook applied to agents too. | New open question Q14 (isolation). S10b found settings that keep the user's setup out of a session ([S10](#s10-factory-identities-in-a-session)); `aif doctor` checks for what they can't keep out. |
 | Scheduled tasks also accept `permission_mode`, `max_cost_usd`, `mcp_services`, `session_mode: continue` with `session_id`, `kind: reminder` (a one-time message into a session) and `source_session_id`. Tasks the owner creates over REST start `active` with no approval. `POST /run` works on a paused task. | `max_cost_usd` per automation is native. `aif apply` creates tasks and pauses them in the same step. |
