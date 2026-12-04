@@ -50,6 +50,7 @@ identity:                         # the running factory acts as itself; only set
   github:
     app: acme-factory             # GitHub App on both repos; `aif apply` creates it (one click by an org owner)
   databricks:
+    workspace: https://acme.cloud.databricks.com   # required: the workspace the factory lives in
     service_principal: acme-factory   # the dev target, and inference in principal mode; created by `aif apply`
     profile: acme-factory         # OAuth M2M CLI profile `aif apply` writes on the host
   warn_before: 14d                # notice ahead of any credential's known expiry

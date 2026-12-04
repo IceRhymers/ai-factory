@@ -1,10 +1,9 @@
 """Every file `aif render` writes into the factory repo, and the full check of a
-spec: rules 1 to 18, with rule 13 run on the bundles a fresh render makes."""
+spec: rules 1 to 19, with rule 13 run on the bundles a fresh render makes."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ai_factory import __version__
 from ai_factory.catalog.load import CHECK_WORKFLOW_TEMPLATE
 from ai_factory.render.automations import automation_files
 from ai_factory.render.bundle import Bundle, bundles
@@ -51,7 +50,7 @@ def render_tree(spec: FactorySpec, root: Path, *, dot: str | None = None) -> Tre
             files[PIPELINE_SVG] = with_header(PIPELINE_SVG, pipeline_svg(graph, dot))
         except RuntimeError as error:
             warnings.append(f"{error}; {PIPELINE_SVG} isn't drawn")
-    workflow = render(CHECK_WORKFLOW_TEMPLATE, Helpers(spec).context(version=__version__))
+    workflow = render(CHECK_WORKFLOW_TEMPLATE, Helpers(spec).context())
     files[CHECK_WORKFLOW] = with_header(CHECK_WORKFLOW, workflow)
     return Tree(dict(sorted(files.items())), rendered, warnings)
 
@@ -65,7 +64,7 @@ class Checked:
 
 
 def check(loaded: LoadedSpec, root: Path, *, dot: str | None = None) -> Checked:
-    """Rules 1 to 18 on a loaded spec. Rule 13 renders the tree, so it runs only
+    """Rules 1 to 19 on a loaded spec. Rule 13 renders the tree, so it runs only
     once the other rules pass; a template that can't render is a rule 13 issue
     too, at the overlay or prompt that broke it."""
     issues = validate(loaded)

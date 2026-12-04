@@ -10,6 +10,10 @@ repos:
   monorepo:
     name: example-org/mini-monorepo
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   models:
     strong: system.ai.claude-opus-4-8

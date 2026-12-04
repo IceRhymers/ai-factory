@@ -19,6 +19,10 @@ omnigent:
   host: boxed-container
   token_env: AIF_OMNIGENT_TOKEN
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   models:
     strong: system.ai.claude-opus-4-8

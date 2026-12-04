@@ -16,6 +16,10 @@ tracker:
   label_prefix: "lf:"
   close_on: release
 
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
 inference:
   models:
     strong: system.ai.claude-opus-4-8

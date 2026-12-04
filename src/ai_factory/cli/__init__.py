@@ -60,7 +60,7 @@ def validate_command(
     as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
     spec: SpecOption = Path("factory.yaml"),
 ) -> None:
-    """Check the spec: rules 1 to 18, with rule 13 on the bundles it renders.
+    """Check the spec: rules 1 to 19, with rule 13 on the bundles it renders.
     Writes nothing. Exits 0 if it is valid, 1 if not, 2 if it can't be read."""
     try:
         loaded = load(spec)

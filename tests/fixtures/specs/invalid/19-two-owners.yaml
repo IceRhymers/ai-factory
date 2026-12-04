@@ -1,0 +1,24 @@
+# expect: 19 repos.monorepo.name
+# The two repos have different owners, so one private App can't be installed on both.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: other-org/mini-monorepo
+
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
