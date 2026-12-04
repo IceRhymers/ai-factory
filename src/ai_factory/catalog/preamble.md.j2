@@ -1,0 +1,15 @@
+{% set ns = namespace(servers=[]) %}
+{% if role.name == "scout" %}
+{% for source in spec.intake.scout.sources if source.kind in ["slack", "jira", "glean"] %}
+{% if (source.connection or source.kind) not in ns.servers %}
+{% set ns.servers = ns.servers + [source.connection or source.kind] %}
+{% endif %}
+{% endfor %}
+{% endif %}
+Before anything else, load your tools. If `WaitForMcpServers` is offered,
+call it for the `omnigent` server. Then call `ToolSearch` once with the
+query `select:{% for name in role.tool_names %}{{ tool(name) }}{{ "," if not loop.last }}{% endfor %}`.
+{% if ns.servers %}
+Then load the tools of each source MCP server with one `ToolSearch` call
+each, its name as the query: {% for server in ns.servers %}`{{ server }}`{{ ", " if not loop.last }}{% endfor %}.
+{% endif %}

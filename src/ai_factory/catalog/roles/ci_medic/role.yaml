@@ -1,0 +1,9 @@
+name: ci_medic
+description: Makes a PR's failing required CI green, or shows the failure isn't the PR's
+project: build
+lanes: [ci_fix]
+asks: true
+tools:
+  factory: [factory_unclaim, factory_get, factory_escalate, factory_answer, factory_propose]
+protocol: [principles, items, sessions, asking-the-owner, prds, factory-mcp-tools]
+defaults: {model: strong}

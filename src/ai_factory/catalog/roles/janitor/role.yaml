@@ -1,0 +1,9 @@
+name: janitor
+description: Cleans up what the survey's repairs leave, and reports the host's state
+project: operations
+automation: janitor
+tools:
+  factory: [factory_survey, factory_get]
+  omnigent: [sys_session_get_info]
+protocol: [principles, items, factory-mcp-tools]
+defaults: {model: fast}

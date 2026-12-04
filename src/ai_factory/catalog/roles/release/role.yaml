@@ -1,0 +1,24 @@
+name: release
+description: Merges ready PRs and moves the release train through staging to prod
+project: operations
+lanes: [merge]
+automation: release
+transitions:
+  - {from: ready-to-merge, to: integrated}
+  - {from: integrated, to: staged}
+  - {from: staged, to: released}
+  - {from: integrated, to: released}
+asks: true
+tools:
+  factory:
+    - factory_survey
+    - factory_claim
+    - factory_unclaim
+    - factory_get
+    - factory_transition
+    - factory_escalate
+    - factory_answer
+    - factory_propose
+  omnigent: [sys_session_get_info]
+protocol: [principles, items, sessions, asking-the-owner, releases, factory-mcp-tools]
+defaults: {model: fast}

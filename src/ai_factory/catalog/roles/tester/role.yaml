@@ -1,0 +1,9 @@
+name: tester
+description: Deploys one PR head to a test environment, runs the e2e suite and tears down
+project: review
+lanes: [test]
+asks: true
+tools:
+  factory: [factory_unclaim, factory_get, factory_verdict, factory_escalate, factory_answer]
+protocol: [principles, items, sessions, checks, asking-the-owner, factory-mcp-tools]
+defaults: {model: strong}

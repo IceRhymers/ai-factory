@@ -1,0 +1,9 @@
+name: reviewer
+description: Reviews one PR head against AGENTS.md, the PRD and the review standards
+project: review
+lanes: [review]
+asks: true
+tools:
+  factory: [factory_unclaim, factory_get, factory_verdict, factory_escalate, factory_answer]
+protocol: [principles, items, sessions, checks, asking-the-owner, factory-mcp-tools]
+defaults: {model: strong, max_concurrent: 2}

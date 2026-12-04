@@ -1,0 +1,19 @@
+# expect: 5 inference.models
+# The foreman, release and janitor run on fast by default, which isn't defined.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+
+trust:
+  owner: alice

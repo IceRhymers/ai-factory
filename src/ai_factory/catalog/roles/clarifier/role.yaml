@@ -1,0 +1,19 @@
+name: clarifier
+description: Holds one clarification with the owner at a time and writes the PRD
+project: plan
+automation: clarify
+transitions:
+  - {from: clarifying, to: ready}
+asks: true
+tools:
+  factory:
+    - factory_survey
+    - factory_claim
+    - factory_unclaim
+    - factory_get
+    - factory_escalate
+    - factory_answer
+    - factory_ready
+  omnigent: [sys_session_get_info]
+protocol: [principles, items, asking-the-owner, prds, factory-mcp-tools]
+defaults: {model: strong}

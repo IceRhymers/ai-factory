@@ -590,7 +590,8 @@ class Environment(Model):
     profile: Annotated[str, _pattern(PROFILE_PATTERN)] | None = None
     """For `deploy_from: host`. Defaults to `identity.databricks.profile` on test stages."""
     service_principal: Annotated[str, _pattern(PROFILE_PATTERN)] | None = None
-    """Defaults to `<factory.name>-<name>` for staging and prod."""
+    """Defaults to `<factory.name>-<name>` for staging and prod, and to
+    `identity.databricks.service_principal` on test stages."""
 
     @model_validator(mode="after")
     def _defaults(self) -> Self:
@@ -798,4 +799,10 @@ class FactorySpec(Model):
         fill(self.identity.databricks, "profile", f"{name}-factory")
         fill(self.brain, "store", f"sqlite:///~/.local/state/ai-factory/{name}/brain.db")
         fill(self.trust, "directing_humans", [self.trust.owner])
+        for env in self.release.environments:
+            if env.stage == "test":
+                fill(env, "profile", self.identity.databricks.profile)
+                fill(env, "service_principal", self.identity.databricks.service_principal)
+            else:
+                fill(env, "service_principal", f"{name}-{env.name}")
         return self
