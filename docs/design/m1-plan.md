@@ -1,0 +1,413 @@
+# M1 plan: `aif doctor`, `plan`, `apply` and `retire`
+
+**Status: draft, 2026-12-04.** The decisions below are proposals for review.
+They are numbered D1, D2, … to keep them apart from the ADR's.
+
+M1 is the second milestone in [initializer.md](initializer.md#milestones). M0
+turns `factory.yaml` into files; M1 makes them real. `aif apply` creates the
+factory's repos, its GitHub App, its service principal, its factory host and
+its Omnigent agents, projects and automations. `aif retire` takes them away
+again. Nothing runs on its own yet: the automations are created paused, and
+the Brain that switches them on is M2.
+
+**Done when** `aif apply` creates a factory from a hand-written spec, and
+`aif retire` takes it down to what stays. In detail:
+
+1. `aif doctor` on this Mac passes in `owner` mode, and refuses `principal`
+   mode, naming the managed config it found.
+2. `aif apply` on a test factory in `owner` mode creates everything M1 owns
+   ([Resources](#resources)), including the four projects: the App installed
+   on exactly the two repos, the principal with its secret, and the factory
+   host connected under launchd. Every automation is paused.
+3. `aif plan --detailed-exitcode` then exits 0, and a second `aif apply`
+   changes nothing.
+4. A chat started from the Plan project's "+" runs the intake agent on the
+   factory host, in the clone. From it, `git push` and `gh pr create` act as
+   the App's bot, and the Databricks CLI as the principal. Its Factory MCP
+   tools fail until the Brain exists (M2).
+5. A second test factory applied to the same server clashes with nothing.
+   Neither one's `apply` or `retire` touches the other's resources, or your
+   own agents, projects and sessions.
+6. `aif retire --list --write --keep identities`, then `aif retire --apply`,
+   takes the first factory down to what stays plus its identities. `aif apply`
+   then brings it back with no org owner, admin or browser step, on the same
+   Omnigent host (the same host id).
+7. `aif retire --apply` with the default plan leaves only the repos and the
+   checklist's [what stays](operations.md#retiring-a-factory).
+8. Items 2 to 4 also pass in `principal` mode on a Linux host with
+   `systemd --user` and no managed config, where inference runs as the
+   principal.
+9. This repo's CI is green, with the plan, apply, retire and isolation tests.
+
+## Scope
+
+| In M1 | Not in M1 |
+|---|---|
+| `aif doctor`: the setup checks, then the factory's identities and host once applied | The Brain, its service, credential health, `aif status`, `aif list`, `aif drain` and `resume` (M2) |
+| `aif plan` and `aif apply` for steps 1–6, 8, 9 (the factory's principal) and 11–14 of the [resource table](initializer.md#plan-and-apply) | Deploy environments, connections, the staging and prod principals, the usage view, the gateway rate limit, the dev catalog grants and `deploy.yml` (M4, D4c) |
+| `aif retire --list [--write]` and `--apply` | The Architect's retire session (M3), and `aif init` and recipes (M3) |
+| The stacks `dab-python` and `databricks-app-fastapi` (Q3), and the monorepo's files | `aif apply --rotate` (M2, with the credential checks); `aif upgrade` (later) |
+| `aif credential github\|git` and the `gh` shim, moved from M2 (D4a) | `aif mcp-bridge` (M4) |
+| `identity.databricks.workspace` (D1) and rule 19 (D2) | Omnigent login on, if T0 shows it needs more than a token |
+
+M4's resources show in `aif plan` as "later (M4)" and are skipped, so a full
+spec such as acme's applies in M1 (D4c). The Brain's own step 15 is M2, but
+M1 writes what the bundles and `aif list` need from it: the `mcp` and
+`control` tokens, and the registration `factory.json` (D4b).
+
+## Package layout
+
+This follows the planned layout in
+[initializer.md](initializer.md#this-repos-layout-planned), with one change:
+the three REST clients share `clients/`, which takes the planned `omnigent/`'s
+place (D3). M1 adds:
+
+```
+src/ai_factory/
+  cli/                  + doctor, plan, apply, retire, credential
+  clients/
+    http.py             one httpx setup: timeouts, retries, tokens redacted from errors
+    github.py           the REST calls aif makes; your token from `gh auth token`
+    databricks.py       SCIM, OAuth secrets, serving endpoints; your token from your profile
+    omnigent.py         /v1/info, hosts, agents, projects, scheduled tasks, sessions
+    tokens.py           the factory's own: the App's JWT and installation tokens; M2M tokens
+  doctor/
+    checks.py           each check: pass, warn or fail, with a fix
+    managed.py          org-managed Claude Code and Codex config, read only
+  provision/
+    model.py            Resource, Change (create, update, delete, no-op, later, waiting), Plan
+    state.py            .aif/state.json
+    paths.py            the machine paths, per factory
+    github.py           repos and their files, labels, rulesets, settings, the control issue
+    app.py              the manifest flow and the installation
+    databricks.py       the principal, its entitlement and its secret
+    host.py             clone, HOME, host.env, Omnigent config, service unit, owner login
+    omnigent.py         agents, projects, automations
+    run.py              plan and apply: the order, the prompt, the exit codes
+    retire.py           the inventory, the retire plan, the steps in checklist order
+  identity/
+    credential.py       aif credential github|git, and the token cache
+    shim.py             the gh shim
+  catalog/
+    stacks/<stack>/     monorepo templates, one directory per stack
+    monorepo/           AGENTS.md, issue forms, PR template, ci.yml
+tests/
+  fakes/                in-memory GitHub, Databricks and Omnigent, as httpx transports
+  live/                 opt-in: `pytest -m live` against real systems
+```
+
+New dependencies: httpx, PyJWT and cryptography, all three already in the
+environment through Omnigent. No SDKs (D3).
+
+Each provider reads its resources, plans their changes, applies one change at
+a time, and deletes. The delete code serves both `--prune` and `retire`, so it
+lands with the provider, not with `retire`.
+
+## The spec
+
+| Change | Why |
+|---|---|
+| `identity.databricks.workspace`: required, the workspace's `https://` URL | The spec doesn't say which workspace the factory lives in. The host's provider needs it for the AI Gateway's routes, `apply` for the principal, and the stacks for `databricks.yml`. `apply` finds your own profile by it (D1) |
+| Rule 19: `repos.factory.name` and `repos.monorepo.name` have the same owner | The App is private to one account, and a private App installs only on the account that owns it (D2). With rule 12, the tracker repo has that owner too |
+| `repos.monorepo.stacks`: only the catalog's stacks | An unknown stack is rule 1, like any other bad value; the JSON Schema lists them |
+
+The annotated example in
+[factory-spec.md](factory-spec.md#annotated-example), the sample specs and the
+fixtures all gain a workspace. The golden trees don't change for it: no
+generated file names the workspace. They change for `check.yml` (D7).
+
+## Commands
+
+| Command | Does | Exit codes |
+|---|---|---|
+| `aif doctor [--json]` | Runs the [checks below](#aif-doctor): the setup checks, then the factory's own once applied. Prints a fix for each failure | 0 nothing failed (warnings allowed), 1 a check failed, 2 can't read the spec |
+| `aif plan [--only <provider>] [--json] [--detailed-exitcode]` | Validates and renders in memory, reads the live state of each resource, and prints the changes. Writes nothing but `.aif/state.json` | 0; 1 an error; with `--detailed-exitcode`, 2 when there are changes |
+| `aif apply [--only <provider>] [--prune] [--yes]` | Plans, shows the plan and asks once, then applies it one provider at a time. `--prune` also deletes what the spec no longer has (D8) | 0 done, 1 failed, 3 stopped: waiting on someone else (D10) |
+| `aif retire --list [--write [--keep identities]]` | Lists what the factory has and its open work, into `.aif/retire/inventory.json`. `--write` also writes the default [retire plan](#the-retire-plan) | 0, 1 |
+| `aif retire --apply [--confirm <name>]` | Shows the retire plan, asks you to type the factory's name, and carries it out | 0 done, 1 failed, 3 a step needs rights you don't have |
+| `aif credential github\|git` | For the `gh` shim and git, not for people: prints a fresh installation token, or answers git's credential protocol | 0, 1 |
+
+`aif retire` with neither flag starts the Architect, in M3; until then it says
+so. Every command takes `--spec <path>` and `--factory <name>`, which finds the
+factory repo through its registration. `plan` and `apply` take
+`--databricks-profile` when more than one of your profiles points at the
+workspace. The providers for `--only` (D9) are `github`, `app`,
+`databricks`, `host` and `omnigent`, in the order `apply` runs them. With
+`--only`, a provider whose dependency isn't applied yet shows its changes as
+waiting on it.
+
+`aif plan` for the acme example, from nothing, as a workspace user who isn't
+an admin:
+
+```
+acme: 68 to create, 1 waiting on someone else, 12 later (M4)
+
+github
+  + repo          acme/acme-factory        private; factory.yaml and the rendered tree
+  + repo          acme/acme-monorepo       from dab-python, databricks-app-fastapi
+  + labels        acme/acme-monorepo       36 labels
+  + ruleset       acme/acme-factory        ai-factory (main)
+  + rulesets      acme/acme-monorepo       ai-factory (main), ai-factory-tags (v*)
+  + settings      acme/acme-monorepo       squash only; delete branches on merge
+  + issue         acme/acme-monorepo       the control issue, pinned
+  · environments  staging, prod            later (M4)
+  · workflow      deploy.yml               later (M4)
+app
+  + github app    acme-factory             in the browser, as an owner of acme or an App manager
+  + installation  acme-factory             on acme-factory and acme-monorepo only
+databricks
+  ! principal     acme-factory             needs a workspace admin (below)
+  · principals    acme-staging, acme-prod  later (M4)
+  · grants        dev catalog, usage view  later (M4)
+  · rate limits   strong, fast             later (M4)
+  · connections   slack, jira, glean       later (M4)
+host
+  + host          acme                     clone, HOME, host.env, gateway provider, launchd unit
+omnigent
+  + agents        acme-builder             and 12 more
+  + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
+  + automations   acme:tick                and 4 more, all paused
+```
+
+`+` creates, `~` updates, `-` deletes (with `--prune` only), `!` waits on
+someone else and `·` is later. `--json` prints the same as data. Here `apply`
+creates the repos and the App, then stops at the principal; the re-run, once
+the admin is done, carries on from there.
+
+**When `apply` needs someone else** (D10). It stops with exit 3 and prints
+exactly what to ask for, with the link they need. Re-run it once they are
+done.
+
+| Step | Needs | `apply` |
+|---|---|---|
+| Create the App | an owner of the org, or an App manager (T0). On a user account, you | runs the manifest flow in your browser. Without the right, asks an owner to make you an App manager: the flow's callback is on your machine, so an owner elsewhere can't finish it for you |
+| Install the App on the two repos | whoever T0 finds may install it there | opens the install page; for someone else, prints its link. Then waits for the installation, and checks it |
+| Create the principal, with `workspace-consume` | a workspace admin | asks an admin to create it and make you its manager |
+| Create the principal's OAuth secret | its manager (T0) | creates it |
+| Delete the repos (retire) | the `delete_repo` scope on your `gh` login | prints `gh auth refresh -s delete_repo` |
+| Delete the App (retire) | an owner of the org | prints the App's settings link; GitHub has no API for it |
+
+## Resources
+
+The steps are those of the [resource table](initializer.md#plan-and-apply);
+the retire column names the step of the
+[retiring checklist](operations.md#retiring-a-factory) that removes each.
+
+| # | Resource | `apply` in M1 | `retire` in M1 | Task |
+|---|---|---|---|---|
+| 1 | Factory repo | create; push `factory.yaml`, the rendered tree, `pyproject.toml` (D7) and a `.gitignore` with `.aif/` as its first commit. After that it changes by PR; `apply` warns when the checkout is dirty or not at `origin/main` (D6) | 9: keep, archive or delete | T3 |
+| 2 | Monorepo | `create`: from the stacks, with `AGENTS.md`, the issue forms, the PR template and `ci.yml` in its first commit. `adopt`: one PR with the same files but `ci.yml`, since the repo has its own CI. After that the files are the monorepo's (D6) | 9; an adopted one is only kept or archived | T3 |
+| 3 | GitHub App | the manifest flow; the installation on the two repos, checked as `selected` with exactly those two | 2: uninstall it with its own key; 10: by hand | T4 |
+| 4 | Labels | on the tracker repo: a label per state and modifier, named with `tracker.label_prefix` (`<label_prefix><state>`), then `source:*`, `role:*` for each enabled role, and `epic`. Create, update the colour and description | 8 | T3 |
+| 5 | Rulesets | `ai-factory` on `main` of both repos: a PR, the required checks, no force-push. `ai-factory-tags` on `v*` of the monorepo: immutable | 8 | T3 |
+| 6 | Repo settings | `pipeline.pr.merge_method` only, and delete branches on merge | none: left as set | T3 |
+| 7 | Deploy environments | later (M4) | none | |
+| 8 | Control issue | with `brain.control_issue`: create it on the tracker repo and pin it; update its body | 8: close and unpin it | T3 |
+| 9 | Databricks principals | the factory's principal, in both inference modes: create it, or wait for an admin to (D10); the `workspace-consume` entitlement; an OAuth secret, written to its profile in the factory's Databricks file. Later (M4): the staging and prod principals, the grants, the usage view and the rate limit | 3: delete the secret and the principal | T5 |
+| 10 | Connections | later (M4) | none | |
+| 11 | Host clone and factory host | everything in step 11: the clone and its git config, the shim, the factory `HOME` and `host.env`, the host's Omnigent config with its `gateway` provider, the owner login in `owner` mode, and the service unit. Restarts the host when its environment changes | 7 | T6 |
+| 12 | Omnigent agents | upload each bundle, with the `mcp` token filled in | 6, after the sessions are archived, with `force=true` | T7 |
+| 13 | Omnigent projects | create the four; with `intake.conversation`, Plan's config. Rename, update the config, or re-create a deleted one and move its sessions and automations into it | 6, last | T7 |
+| 14 | Automations | create, then pause in the same step; PATCH everything but `state` | 6, first | T7 |
+| 15 | Brain | later (M2). M1 writes the `mcp` and `control` tokens and the `aif list` registration (D4b) | 7 | T1, T7 |
+
+Step 1 of the checklist, settling the work and stopping, is a minimal drain in
+M1 (D11). Steps 4 and 5 have nothing to remove until M4.
+
+Resources are found by deterministic names. `.aif/state.json`, git-ignored,
+caches their ids and the hash of each uploaded bundle; losing it costs one
+slower plan. A name that is taken on a server or account, but by nothing this
+factory's state or registration knows, is a clash: `plan` and `doctor` refuse
+it rather than adopt it.
+
+## Machine paths
+
+Every path is per factory, under the factory host's Unix user. Directories are
+`0700`, and files that hold a secret `0600`.
+
+| Path | Holds | Task | Kept with `--keep identities` |
+|---|---|---|---|
+| `~/.config/ai-factory/<factory>/env` | `AIF_MCP_TOKEN`, `AIF_CONTROL_TOKEN`, the App's id and installation id, and the path of its key | T4, T7 | the App's lines |
+| `~/.config/ai-factory/<factory>/github-app.pem` | the App's private key. The docs put it in `env`; a key is several lines, so it gets a file of its own | T4 | yes |
+| `~/.config/ai-factory/<factory>/databrickscfg` | the principal's M2M profile; in `owner` mode, your login's profile too | T5, T6 | yes |
+| `~/.config/ai-factory/<factory>/host.env` | the factory host's environment ([operations.md](operations.md#several-factories-on-one-omnigent)) | T6 | no: rewritten |
+| `~/.config/ai-factory/<factory>/omnigent/` | the host's `OMNIGENT_CONFIG_HOME`: its `config.yaml`, with its name, its host id and the `gateway` provider | T6 | yes, so the host reconnects as itself |
+| `~/.config/ai-factory/<factory>/factory.json` | the registration: the factory repo's path, the Brain's URL | T1 | no |
+| `~/.local/share/ai-factory/<factory>/home/` | the factory `HOME`: Claude Code's and Codex's config, `gh`'s and git's, and in `owner` mode the Databricks token cache | T6 | the token cache, in `owner` mode |
+| `~/.local/share/ai-factory/<factory>/bin/gh` | the shim, first on the host's `PATH` | T4 | no |
+| `~/.local/share/ai-factory/<factory>/venv/` | the pinned `ai-factory` and its Omnigent, which the host and git's helper run (D13) | T6 | no |
+| `~/.local/share/ai-factory/<factory>/omnigent-data/` | the host's `OMNIGENT_DATA_DIR` | T6 | no |
+| `workspace.clone`, and `<clone>-worktrees/` | the clone; by default `~/.local/share/ai-factory/<factory>/monorepo` | T6 | no |
+| `~/.local/state/ai-factory/<factory>/` | the host's log; the Brain's store (M2) | T6 | no |
+| `~/.cache/ai-factory/<factory>/` | installation tokens, until five minutes before they expire | T4 | no |
+| `~/Library/LaunchAgents/ai-factory-<factory>-host.plist`, or `~/.config/systemd/user/ai-factory-<factory>-host.service` | the host's unit | T6 | no |
+
+## The retire plan
+
+`aif retire --list --write` writes `.aif/retire.yaml`. In M3 the Architect
+writes it instead. One entry per step of the
+[checklist](operations.md#retiring-a-factory), with the repos' choices under
+step 9:
+
+```yaml
+retire_version: 1
+factory: acme
+steps:
+  installation: delete      # 2: uninstall the App
+  principals: delete        # 3: the factory's principal and its secret
+  omnigent: delete          # 6: automations, sessions (with delete_worktree), agents, projects
+  machine: delete           # 7: the units, ~/.config/ai-factory/acme/, the factory HOME, the clone
+  github: delete            # 8: factory labels, the ai-factory rulesets, the control issue
+  repos:                    # 9: keep | archive | delete
+    factory: keep
+    monorepo: keep
+  app:                      # 10
+    action: by_hand
+    who: an owner of the acme organisation
+    link: https://github.com/organizations/acme/settings/apps/acme-factory/advanced
+```
+
+With `--keep identities`, `installation`, `principals` and `app` are `keep`,
+and `machine` becomes
+`{action: delete, keep: [app_key, databricks_file, host_config, owner_login]}`,
+which keeps the files in the last column [above](#machine-paths).
+
+- Each entry is `delete`, `keep` or `{action: by_hand, who, link}`. Only
+  `machine` takes a list of what to keep, and only `repos` a choice per repo.
+- `--apply` refuses a plan for another factory, an unknown key, or a missing
+  entry for a step that has something to remove. Steps 4 and 5 get entries in
+  M4.
+- Step 1 has no entry: `--apply` always stops the factory first (D11). In M3
+  the Architect adds a `work` entry, with what to finish, hand over or drop.
+- `--apply` carries out the steps in the checklist's order, credentials first,
+  and ends with the by-hand steps and what stays. Each step reads the live
+  state again, so a re-run skips what is already gone.
+
+## `aif doctor`
+
+The checks in [initializer.md](initializer.md#commands), less the Brain's and
+the connections'. The setup checks run first; the factory's own run once
+`apply` has created what they check. Each provider task adds its own.
+
+| Check | Fails when | Task |
+|---|---|---|
+| Omnigent | the server can't be reached, is older than 0.23, or lacks `automations_enabled`, `inbox_items_available`, `session_orchestration` or `archive_worktree_cleanup` in `/v1/info` | T2 |
+| Your logins | `gh` has no login, or lacks a scope `apply` needs; no Databricks profile of yours points at the workspace, or its token is refused | T2 |
+| Names | another factory, or anything of yours, already uses the `factory.name` (agents, automations), the `project_prefix`, the `omnigent.host` or the Brain's port | T2 |
+| Managed config | in `principal` mode, Claude Code's or Codex's org-managed config pins inference, or turns bypass mode off. In `owner` mode this warns, and says what applies instead. Other managed settings are listed | T2 |
+| Models | a model in `inference.models` isn't served by the workspace (T0) | T2 |
+| Tools | a tool is missing: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux`, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
+| The machine | warns with the `max_concurrent` and `max_worktrees` totals across the machine's factories, and the memory they need; recommends a Unix user per factory when two that share one have different owners | T2 |
+| The App | it can't mint a token for the two repos by name, or its installation isn't `selected` with exactly those two | T4 |
+| The principal | its profile mints no token, SCIM `Me` isn't the principal, or the entitlement is missing. Warns `identity.warn_before` ahead of the secret's expiry | T5 |
+| The factory host | it isn't connected, a `host.env` setting is missing, per-user gateway setup state for the workspace is under its `HOME`, or the provider's `auth_command` returns a token for anyone but `inference.identity`. Warns about plugins, hooks, MCP servers or skills under its `HOME` | T6 |
+| The sandbox | a terminal started on the factory host fails, or `agents.sandbox` doesn't match it (Q18) | T6 |
+| The services | the factory host isn't under its unit | T6 |
+
+`--json` prints each check with its result, its message and its fix.
+
+## Tests
+
+| Test | Checks |
+|---|---|
+| Clients | each call against its fake; errors and logs carry no token; retries on `5xx`, on GitHub's secondary rate limit, and on a new principal's refused token requests (S10) |
+| Plan | golden plans for each sample spec against empty fakes and fully applied ones; `--only`; the later rows; `--json` |
+| Apply | the order; a second apply is a no-op; exit 3 at each admin step, and the re-run continues; `--prune` deletes only what the spec dropped; nothing is deleted without it |
+| Isolation | two factories, and agents, projects, automations and sessions of your own, on one fake Omnigent server and one fake GitHub. Neither factory's `apply`, `--prune` or `retire` touches the other's or yours |
+| Retire | the steps' order; what each `keep` leaves; a re-run after a stop; `--confirm`; the refusals |
+| Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim passes `gh auth token` through |
+| Host | `host.env`, the Omnigent config and the unit, for each mode and platform (golden files) |
+| Doctor | each check's pass, warning and failure, against the fakes and fixture config files |
+| Omnigent | agents, projects and automations against a real Omnigent 0.23 server the test starts, if T0 shows one runs in CI |
+| Live | `pytest -m live`, never in CI: a test org or account, a workspace and an Omnigent server named by environment variables |
+
+Fakes are in-memory servers behind httpx transports. They keep state, so a
+test can apply, change the spec, and plan again (D12).
+
+## Tasks
+
+Each task is one PR, in this order. Sizes are relative. Each provider task
+brings its delete code and its doctor checks. The real runs reuse the same two
+test factories, retired with their identities kept between runs, so they don't
+leave a new offline host each time.
+
+| # | Task | Size | Done when |
+|---|---|---|---|
+| T0 | Real-system checks (below), on throwaway resources deleted afterwards | M | the answers are in [spike-results.md](spike-results.md) |
+| T1 | Foundations: the clients and their fakes; the provider model; `aif plan` and `apply` with `--only`, the prompt and the exit codes, and no providers yet; `.aif/state.json`; the machine paths and `factory.json`; the spec's workspace field and rule 19; `check.yml` and `pyproject.toml` (D7) | M | `aif plan` runs against the fakes; the golden trees are rendered again |
+| T2 | `aif doctor`: the setup checks | M | `doctor` passes on this Mac in `owner` mode, and refuses `principal` mode, naming the managed config |
+| T3 | GitHub: the two repos and their files, the two stacks, labels, rulesets, repo settings and the control issue | L | `aif apply --only github` creates the test factory's repos for real, and a second run is a no-op |
+| T4 | The App: the manifest flow, the installation and its check; `aif credential github\|git`; the `gh` shim | M | the test factory's App is installed on exactly its two repos, and a push through `aif credential git` comes from its bot |
+| T5 | The principal: create it, or wait for an admin; its entitlement and secret | M | `aif apply --only databricks` creates it, and a token from its profile is the principal's |
+| T6 | The factory host: the venv, the clone and its git config, the factory `HOME`, `host.env`, the Omnigent config and its provider, the owner login, the unit | L | the test factory's host connects under launchd, comes back with the same host id after a restart, and doctor's host checks pass |
+| T7 | Omnigent: the tokens, agents, projects with Plan's config, and paused automations | M | done-when item 4 holds |
+| T8 | `apply` end to end: every provider in order, the waits and the re-run, `--prune`, the isolation tests | M | done-when items 2, 3 and 5 hold on the test factories |
+| T9 | `aif retire --list [--write]` and `--apply`, and the minimal drain | M | done-when items 6 and 7 hold |
+| T10 | The done-when run, `principal` mode included, and the docs | M | the done-when list at the top holds; the docs match what was built |
+
+**T0's checks.**
+
+| # | Check | If not |
+|---|---|---|
+| 1 | **The App.** The manifest flow on an org and on a user account. Who can create the App, and who can install it on two repos: an org owner, an App manager, a repo admin. Whether the install page can preselect the two repos. Whether the App can uninstall itself with its own key (`DELETE /app/installations/{id}`) | `apply` opens the plain install page and checks the selection afterwards, as the docs say now; retire's step 2 asks a repo admin |
+| 2 | **The principal over REST.** As a workspace admin, and as a user who isn't one but is the principal's manager: create the principal and its entitlement, create and list its OAuth secrets with their expiry, delete them and the principal | the admin creates the secret in the workspace UI, and `apply` asks you to paste it, without echo |
+| 3 | **Models.** How to list the models the AI Gateway serves, so `doctor` can check `inference.models` | `doctor` checks only that a serving endpoint of each name exists |
+| 4 | **Omnigent in CI.** Whether an Omnigent server runs in a GitHub Actions job, and takes agents, projects and scheduled tasks with no host connected | the Omnigent tests run in the live suite only |
+| 5 | **Projects.** `PATCH /v1/projects/{id}` with a new name and config, as step 13 needs | delete and re-create the project, moving its sessions and automations |
+| 6 | **A terminal for doctor.** Starting a terminal on a host over REST, and ending it, without a model turn | `doctor` checks the sandbox's own tools instead (`bwrap` on Linux) |
+| 7 | **The host as a service.** `omnigent host --server` under launchd, with `host.env`: it starts at login, restarts after a crash, and keeps its host id | a wrapper script that the unit runs |
+| 8 | **Login on.** How a factory host signs in to a server with Omnigent login on, and which token `aif`'s REST calls use | M1 supports login off only, and `doctor` says so |
+
+S13b already showed that a host restarted with the same config folder keeps
+its host id. T6 checks it again under the service, and T9 after a retire.
+
+## Decisions
+
+Proposals, for review. ADR decisions 1–24 and M0's decisions 1–8 stand.
+
+| # | Question | Proposal | Alternatives |
+|---|---|---|---|
+| D1 | Which workspace does the factory live in? The spec doesn't say | A required `identity.databricks.workspace`, the workspace's URL. `apply` finds your own profile by it, and `--databricks-profile` picks one when several match | read it from a profile at apply time (then the spec doesn't say where the factory runs, and two machines can disagree); a top-level `databricks:` section |
+| D2 | Can the two repos have different owners? | No: new rule 19. The App is private, and a private App installs only on its own account | a public App (anyone could install it, though it acts only where installed); an App per repo (two bots, two keys) |
+| D3 | How does `aif` call GitHub, Databricks and Omnigent? | httpx against their REST APIs, with no SDKs. Your tokens come from `gh auth token` and from your Databricks profile through the Databricks CLI. `aif` mints the factory's own itself: the App's JWT with PyJWT and cryptography, installation tokens, and M2M tokens with the client-credentials grant | the Databricks SDK and a GitHub library (every auth type for free, but two large dependencies, and fakes must patch them instead of serving HTTP); the `gh` and `databricks` CLIs for every call (slow, and their output is harder to fake) |
+| D4a | When do `aif credential` and the `gh` shim come? | M1, not M2. Step 11 writes them into the clone's git config and the host's `PATH`, the clone fetches through them, and done-when item 4 needs them | M2, as planned (then M1's host has no working GitHub identity) |
+| D4b | Is the Brain in M1? | No, step 15 stays in M2. M1 writes what others need from it: the `mcp` and `control` tokens, and `factory.json` | the Brain's service in M1 without its MCP tools (a service with nothing to serve) |
+| D4c | What does M1 do with M4's resources: deploy environments, connections, the staging and prod principals, the usage view, the gateway rate limit, the dev catalog grants and `deploy.yml`? | `plan` shows them as "later (M4)", and `apply` skips them. It doesn't refuse the spec | refuse specs that set them (then acme's example can't be applied); build the rate limit in M1 too, as a backstop before M2's canary |
+| D5 | Should the factory repo's `check.yml` run `aif plan --detailed-exitcode`, as the docs say? | No. Actions can't reach a local Omnigent server or use your logins, so the plan can't run there | a plan of `--only github` with the App's token (puts the App's key in Actions) |
+| D6 | How do the repos change after they are created? | `apply` pushes the factory repo only when it creates it; after that, you change it by PR, and `apply` warns when the checkout is dirty or not at `origin/main`. The monorepo's files are written once, on create or in the adopt PR, and are the monorepo's after that | `apply` opens a PR whenever a rendered file differs (on the monorepo, it would fight the factory's own agents' edits) |
+| D7 | How does the factory repo get `ai-factory`? It isn't on PyPI | Its `pyproject.toml` depends on `ai-factory==<version>`, with a `[tool.uv.sources]` git entry for the same commit. `aif` reads that entry from its install metadata; from an editable checkout, from its `origin` and pushed `HEAD`; otherwise from `--ai-factory-source`. `check.yml` runs `uv run aif …`. The factory repo commits no `uv.lock` for now | publish `ai-factory` to PyPI first; `uvx --from git+https://…@<sha>` in `check.yml` (then nothing in the repo pins the version) |
+| D8 | How careful is `apply`? | It shows the plan and asks once; `--yes` skips the question. Deletes happen only with `--prune`. Exit 3 means it stopped waiting on someone else. `retire --apply` has no `--yes`: you type the name, or pass `--confirm <name>` | no question, as `terraform apply -auto-approve`; a question per delete |
+| D9 | How is each provider tested for real before the whole `apply` works? | `--only <provider>` on `plan` and `apply` | the live suite only (then the real systems are first met in T8) |
+| D10 | What happens without the rights for a step? | A non-owner is made an App manager by an org owner, then runs the flow. A workspace admin creates the principal with its entitlement and makes you its manager, then `apply` creates the secret (T0 confirms a manager can). Either way `apply` prints the request and exits 3 | the admin runs `aif apply --only app` or `--only databricks` (then the key or secret is made on their machine) |
+| D11 | How does M1's `retire` stop the factory without the Brain? | A minimal drain: pause the automations, then wait until no factory session is running, as `aif drain` will | refuse to retire while a factory session runs (no way out for a stuck session) |
+| D12 | How are the providers tested? | In-memory fakes; a real Omnigent server in CI, if T0 shows it runs there; an opt-in live suite | a recorded-response library (brittle across API changes); live tests only |
+| D13 | What does the factory host run? | A venv of its own per factory, with the pinned `ai-factory` and so its Omnigent. `apply` syncs it from the factory repo's `pyproject.toml`; git's helper and the provider's `auth_command` run from it too | the factory repo checkout's `.venv` (changes under the host when you switch branches); the Omnigent on `PATH` (upgrades on its own) |
+
+Once accepted, D1 and D2 go into factory-spec.md, D4a to D4c into
+initializer.md's milestones, D5 into its generated-repo layout, and Q3 is
+marked decided.
+
+## Risks
+
+- **Browser steps.** The manifest flow, the install page and the `owner`
+  login need a person. The fakes cover the code around them; the real flows
+  run in the live runs only.
+- **Principal mode can't run on this Mac.** Its org-managed config wins over
+  the factory host's own config, so done-when item 8 needs a Linux host with `systemd --user` and
+  no managed config. S10d's container had no service manager. Without such a
+  host, item 8 runs in a container with the factory host started by hand.
+- **Rulesets on private repos need a paid plan.** On a free account, `apply`
+  warns and skips them, and `doctor` says so.
+- **Each new host stays listed offline.** Omnigent 0.23 can't delete one.
+  Keeping the host's config folder across retires, and reusing the same
+  test factories, keep the count down.
+- **Omnigent internals.** The host's config format and
+  `omnigent.inner.databricks_token` aren't public APIs. The pin and the host
+  tests contain them, as for rule 13.
+- **A new principal's first minutes.** In S10 its token requests failed about
+  half the time at first. `apply` and `doctor` retry before they fail.
+- **The `mcp` token sits in Omnigent's copy of each bundle**, as
+  [brain.md](brain.md#credentials) says. Rotating it means uploading the
+  agents again.
+- **Secrets.** `aif` never prints a token or key. The clients redact them
+  from errors, and the files that hold them are `0600`.
