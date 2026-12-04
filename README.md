@@ -23,7 +23,29 @@ on [Omnigent](https://omnigent.ai):
 One Omnigent server can run several factories, each with its own Brain, next to
 your other Omnigent work.
 
-> **Status: design.** There is no code yet. Start with [ADR 0001](docs/adr/0001-ai-factory-initializer.md).
+> **Status: M0.** `aif` validates a `factory.yaml` and renders the files a factory
+> runs on. It creates nothing on GitHub, Databricks or Omnigent yet; that is M1.
+> Start with [ADR 0001](docs/adr/0001-ai-factory-initializer.md).
+
+## Try it
+
+From a checkout, with [uv](https://docs.astral.sh/uv/) and, for the pipeline
+diagram, [Graphviz](https://graphviz.org):
+
+```sh
+uv sync
+uv run aif validate --spec examples/acme/factory.yaml
+uv run aif render --check --spec examples/acme/factory.yaml
+```
+
+| Command | Does |
+|---|---|
+| `aif validate [--json]` | Checks `factory.yaml` against the [validation rules](docs/design/factory-spec.md#validation-rules), rendering the bundles in memory so Omnigent's loader can check them. Writes nothing |
+| `aif render [--check]` | Writes the generated files into the factory repo: `PROTOCOL.md`, `bundles/`, `automations/`, `docs/pipeline.dot` and `.svg`, and `.github/workflows/check.yml`. `--check` writes nothing and fails if one is stale |
+| `aif schema` | Prints the spec's JSON Schema, also in [`schema/`](schema/factory-spec.v1.json) for editors |
+
+[`examples/acme/`](examples/acme/) is the annotated example spec with its
+rendered tree; [its pipeline](examples/acme/docs/pipeline.svg) is drawn from it.
 
 ## Docs
 

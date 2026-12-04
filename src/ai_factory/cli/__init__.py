@@ -1,8 +1,10 @@
 """The `aif` command line.
 
-Results go to stdout; issues, warnings and errors to stderr.
+Results go to stdout: `aif validate`'s issues are its result. Other
+commands' issues, and warnings and errors, go to stderr.
 """
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -14,6 +16,7 @@ from ai_factory.render.pipeline import graphviz
 from ai_factory.render.tree import changes, write
 from ai_factory.spec.issues import Issue
 from ai_factory.spec.load import LoadedSpec, SpecReadError, load
+from ai_factory.spec.schema import schema_text
 
 app = typer.Typer(
     name="aif",
@@ -22,8 +25,9 @@ app = typer.Typer(
     add_completion=False,
 )
 
-INVALID = 2
-"""`aif render`'s exit code for a spec it can't read or that isn't valid."""
+UNREADABLE = 2
+"""The exit code for a spec that can't be read; `aif render` uses it for an
+invalid spec too."""
 
 SpecOption = Annotated[
     Path,
@@ -51,6 +55,40 @@ def root(
     """Validate and render an AI factory from its factory.yaml."""
 
 
+@app.command("validate")
+def validate_command(
+    as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
+    spec: SpecOption = Path("factory.yaml"),
+) -> None:
+    """Check the spec: rules 1 to 18, with rule 13 on the bundles it renders.
+    Writes nothing. Exits 0 if it is valid, 1 if not, 2 if it can't be read."""
+    try:
+        loaded = load(spec)
+    except SpecReadError as error:
+        if not as_json:
+            _read_error(spec, error)
+        else:
+            error_data = {"message": _read_message(spec, error), "line": error.line}
+            typer.echo(json.dumps({"valid": False, "error": error_data, "issues": []}, indent=2))
+        raise typer.Exit(UNREADABLE) from None
+    issues = check(loaded, spec.parent).issues
+    if as_json:
+        result = {"valid": not issues, "issues": [issue.as_dict() for issue in issues]}
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    elif issues:
+        _report(loaded, issues, err=False)
+    else:
+        typer.echo(f"{loaded.source} is valid.")
+    if issues:
+        raise typer.Exit(1)
+
+
+@app.command("schema")
+def schema_command() -> None:
+    """Print the FactorySpec's JSON Schema, for editors."""
+    typer.echo(schema_text(), nl=False)
+
+
 @app.command("render")
 def render_command(
     check_only: Annotated[
@@ -68,8 +106,8 @@ def render_command(
         _warn("Graphviz isn't installed, so docs/pipeline.svg isn't drawn")
     checked = check(loaded, spec.parent, dot=dot)
     if checked.tree is None:
-        _report(loaded, checked.issues)
-        raise typer.Exit(INVALID)
+        _report(loaded, checked.issues, err=True)
+        raise typer.Exit(UNREADABLE)
     for warning in checked.tree.warnings:
         _warn(warning)
     if check_only:
@@ -91,24 +129,30 @@ def _load(path: Path) -> LoadedSpec:
     try:
         return load(path)
     except SpecReadError as error:
-        if error.line:
-            message = f"{path}:{error.line}: {error.message}"
-        elif str(path) in error.message:
-            message = error.message
-        else:
-            message = f"{path}: {error.message}"
-        typer.echo(message, err=True)
-        raise typer.Exit(INVALID) from None
+        _read_error(path, error)
+        raise typer.Exit(UNREADABLE) from None
 
 
-def _report(loaded: LoadedSpec, issues: list[Issue]) -> None:
+def _read_error(path: Path, error: SpecReadError) -> None:
+    where = f"{path}:{error.line}: " if error.line else ""
+    typer.echo(where + _read_message(path, error), err=True)
+
+
+def _read_message(path: Path, error: SpecReadError) -> str:
+    """The error, naming the file if the message doesn't."""
+    if error.line or str(path) in error.message:
+        return error.message
+    return f"{path}: {error.message}"
+
+
+def _report(loaded: LoadedSpec, issues: list[Issue], *, err: bool) -> None:
     for issue in issues:
         where = f"{loaded.source}:{issue.line}" if issue.line else loaded.source
         path = f" {issue.path}:" if issue.path else ""
-        typer.echo(f"{where}:{path} {issue.message} [rule {issue.rule}]", err=True)
+        typer.echo(f"{where}:{path} {issue.message} [rule {issue.rule}]", err=err)
         if issue.fix:
-            typer.echo(f"  fix: {issue.fix}", err=True)
-    typer.echo(f"{_count(len(issues), 'issue')}.", err=True)
+            typer.echo(f"  fix: {issue.fix}", err=err)
+    typer.echo(f"{_count(len(issues), 'issue')}.", err=err)
 
 
 def _warn(message: str) -> None:

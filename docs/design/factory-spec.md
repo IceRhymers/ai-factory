@@ -261,8 +261,9 @@ brain:
 12. `repos.factory.name` and `repos.monorepo.name` differ, and the tracker
     repo is one of them.
 13. The rendered bundles load with Omnigent's spec loader, and every tool a
-    role's prompt names is one its bundle registers. Every `overlay` and
-    custom `prompt` file exists. A bundle's `instructions.md` is at most
+    role's prompt names is one its bundle registers. Every `overlay`, custom
+    `prompt` and automation `prompt` file exists, outside `bundles/` and
+    `automations/`, and renders. A bundle's `instructions.md` is at most
     10,000 bytes on claude-native, as the shell quotes it, and 32,000 on
     codex-native ([spike T0](spike-results.md#t0-tool-names-models-and-instruction-size)).
 14. Every scout source except `databricks` and `github` resolves to a

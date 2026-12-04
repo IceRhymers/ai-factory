@@ -84,14 +84,20 @@ RRULEs) and `omnigent>=0.23,<0.24`. Graphviz is optional, for the SVG.
 
 | Command | Does | Exit codes |
 |---|---|---|
-| `aif validate [--json]` | Loads `factory.yaml`, checks rules 1–18, renders into a temporary directory and checks the bundles (rule 13). Never writes to the repo | 0 valid, 1 invalid, 2 can't read the spec |
+| `aif validate [--json]` | Loads `factory.yaml`, checks rules 1–18, then renders the tree in memory and checks the bundles (rule 13). Never writes to the repo | 0 valid, 1 invalid, 2 can't read the spec |
 | `aif render [--check]` | Checks the spec as `aif validate` does, then writes the generated files (below) into the factory repo. `--check` writes nothing and fails if a committed file differs from a fresh render | 0, 1 stale (`--check`), 2 invalid spec |
 | `aif schema` | Prints the FactorySpec's JSON Schema | 0 |
 
 `aif render` and `aif schema` are new; see [Decisions](#decisions). Both
 `validate` and `render` take `--spec <path>`, default `factory.yaml`; the
-factory repo is the directory it is in. Results go to stdout; issues,
-warnings and errors to stderr.
+factory repo is the directory it is in. Results go to stdout, and
+`validate`'s issues are its result; `render`'s issues, and warnings and
+errors, go to stderr.
+
+Rule 13 runs only once rules 1–18 pass, since it needs the bundles rendered.
+A template that can't render, such as an overlay that is missing or calls
+`tool()` for a tool its role lacks, is a rule 13 issue at the overlay's or
+prompt's path in the spec.
 
 `--json` prints:
 
@@ -104,7 +110,9 @@ warnings and errors to stderr.
 
 Every issue has a rule number, a spec path and a line. The Architect (M3) runs
 `aif validate --json` until the spec is valid, so the message and the fix are
-written for an agent as much as for a person.
+written for an agent as much as for a person. A spec that can't be read
+(exit 2) prints `{"valid": false, "error": {"message": …, "line": …},
+"issues": []}`.
 
 ## The spec
 

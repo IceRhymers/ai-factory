@@ -31,7 +31,7 @@ def _issues(extra: str = "", text: str = MINIMAL) -> list[Issue]:
 
 def test_every_rule_has_an_invalid_fixture() -> None:
     covered = {int(path.stem.split("-", 1)[0]) for path in (SPECS / "invalid").glob("*.yaml")}
-    assert covered == set(range(1, 19)) - {13}, "rule 13 is tested on rendered bundles"
+    assert covered == set(range(1, 19))
 
 
 @pytest.mark.parametrize(

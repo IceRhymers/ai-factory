@@ -1,0 +1,27 @@
+# expect: 13 roles.reviewer.overlay
+# An overlay the factory repo doesn't have.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman: {}
+  builder: {}
+  reviewer: {overlay: roles/missing.md}
+  release: {}
+  clarifier: {}
