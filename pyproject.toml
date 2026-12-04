@@ -46,6 +46,9 @@ extend-exclude = ["tests/golden", "examples"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
+[tool.ruff.lint.isort]
+known-local-folder = ["fakes", "omnigent_server", "providers"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true

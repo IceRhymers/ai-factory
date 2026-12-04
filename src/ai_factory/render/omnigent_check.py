@@ -19,10 +19,8 @@ Parts 2 and 3 use Omnigent internals, not a public API, which is why
 ai-factory pins Omnigent to 0.23 and the tests run this on every sample spec.
 """
 
-import io
 import json
 import re
-import tarfile
 from collections.abc import Iterator, Mapping
 from functools import cache
 from typing import Any
@@ -30,6 +28,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ai_factory.catalog.load import ASK_TOOLS, FACTORY_SERVER, FACTORY_TOOLS
+from ai_factory.clients.omnigent import bundle_archive
 from ai_factory.render.bundle import (
     BRIDGE_ROLE,
     CONFIG,
@@ -167,14 +166,7 @@ def _server_checks(spec: FactorySpec, bundle: Bundle) -> Iterator[Issue]:
 
 def pack(files: Mapping[str, str]) -> bytes:
     """The bundle as the tar.gz `aif apply` uploads: its files at their paths."""
-    out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w:gz") as tar:
-        for path in sorted(files):
-            data = files[path].encode()
-            info = tarfile.TarInfo(path)
-            info.size, info.mode = len(data), 0o644
-            tar.addfile(info, io.BytesIO(data))
-    return out.getvalue()
+    return bundle_archive(files)
 
 
 def load_bundle(files: Mapping[str, str]) -> Any:

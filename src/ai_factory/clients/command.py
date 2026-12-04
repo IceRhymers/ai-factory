@@ -1,0 +1,54 @@
+"""Running the CLIs aif borrows your logins from (`gh`, `databricks`) and `git`
+and `uv`, behind one signature that tests replace."""
+
+import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+MISSING = 127
+"""The exit code for a command that isn't installed, as a shell gives."""
+
+
+@dataclass(frozen=True)
+class Result:
+    returncode: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+
+class Runner(Protocol):
+    def __call__(
+        self,
+        args: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> Result: ...
+
+
+def run(
+    args: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Result:
+    """Run a command and capture its output. A command that isn't installed
+    gives `MISSING`, not an exception."""
+    try:
+        done = subprocess.run(
+            list(args),
+            cwd=cwd,
+            env=dict(env) if env is not None else None,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return Result(MISSING, "", f"{args[0]} isn't installed, or isn't on PATH")
+    return Result(done.returncode, done.stdout, done.stderr)
