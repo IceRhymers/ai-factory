@@ -1,13 +1,14 @@
 """An in-memory Omnigent 0.23 server, with login off: /v1/info, hosts, agents,
 projects, scheduled tasks and sessions, answering as the real one does.
 
-A session's shell runs its command for real, with `/bin/sh` in the session's
-workspace, as a host with no sandbox would; a test may swap `shell` for one of
-its own."""
+A host's files are this machine's: a workspace is checked, and a session's
+shell runs its command for real, with `/bin/sh` in the session's workspace, as
+a host with no sandbox would; a test may swap `shell` for one of its own."""
 
 import email.parser
 import hashlib
 import io
+import os
 import secrets
 import subprocess
 import tarfile
@@ -38,28 +39,44 @@ INFO = {
     "features": {"session_orchestration": True, "automations_v2": True},
 }
 """The keys of a real 0.23 server's /v1/info that aif reads, out of many more."""
-TASK_FIELDS = (
-    "name",
-    "prompt",
-    "rrule",
-    "agent_id",
-    "timezone",
-    "model_override",
-    "reasoning_effort",
-    "permission_mode",
-    "mcp_services",
-    "max_cost_usd",
-    "session_mode",
-    "session_id",
-    "workspace",
-    "base_branch",
-    "host_id",
-    "execution_target",
-    "project_id",
-    "source_session_id",
-    "first_run_at",
-    "kind",
+TASK_DEFAULTS: dict[str, Any] = {
+    "timezone": "UTC",
+    "model_override": None,
+    "reasoning_effort": None,
+    "permission_mode": None,
+    "mcp_services": [],
+    "max_cost_usd": None,
+    "session_mode": "new",
+    "session_id": None,
+    "source_session_id": None,
+    "kind": "automation",
+    "workspace": None,
+    "base_branch": None,
+    "host_id": None,
+    "execution_target": "connected_host",
+    "project_id": None,
+}
+"""A task's fields as the server gives them, but for those it must be sent."""
+TASK_FIELDS = ("name", "prompt", "rrule", "agent_id", *TASK_DEFAULTS, "first_run_at")
+"""The fields of a task's create."""
+TASK_UPDATE_FIELDS = (
+    *(f for f in TASK_FIELDS if f not in ("source_session_id", "kind", "first_run_at")),
+    "state",
 )
+"""The fields of a task's PATCH."""
+PERMISSION_MODES = {
+    "claude-native": ("default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"),
+    "codex-native": (
+        "default",
+        "ask-for-approval",
+        "approve-for-me",
+        "full-access",
+        "read-only",
+        "bypass",
+    ),
+}
+"""Each native harness's permission modes for a task."""
+WORKTREE = "random worktree requires a connected host and repository workspace"
 PROJECT_FIELDS = ("name", "config")
 SESSION_FIELDS = ("agent_id", "host_id", "workspace", "title")
 """The fields of a session's create that aif sends, of many more."""
@@ -79,6 +96,30 @@ def _error(status: int, code: str, message: str) -> httpx.Response:
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(8)}"
+
+
+def agent_id(name: str) -> str:
+    """An uploaded agent's id, as Omnigent derives it from its owner, `local`
+    with login off, and its name."""
+    return hashlib.sha256(f"installed:local\0{name}".encode()).hexdigest()[:32]
+
+
+class Refused(Exception):
+    """A request the server refuses, with its answer."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        super().__init__(response.status_code)
+        self.response = response
+
+
+def _invalid(message: str) -> Refused:
+    return Refused(_error(400, "invalid_input", message))
+
+
+def _value_error(message: str) -> Refused:
+    """FastAPI's 422 for a model validator's error."""
+    detail = [{"type": "value_error", "loc": ["body"], "msg": f"Value error, {message}"}]
+    return Refused(reply(422, {"detail": detail}))
 
 
 @dataclass
@@ -163,7 +204,10 @@ class FakeOmnigent(FakeServer):
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.origins.append(request.headers.get("origin"))
-        return super().handle(request)
+        try:
+            return super().handle(request)
+        except Refused as refused:
+            return refused.response
 
     def not_found(self, request: httpx.Request) -> httpx.Response:
         return reply(404, {"detail": "Not Found"})
@@ -192,7 +236,15 @@ class FakeOmnigent(FakeServer):
             return
         host.update(name=name, status="online" if online else "offline")
 
-    def add_session(self, title: str, *, agent_id: str, project_id: str | None = None) -> str:
+    def add_session(
+        self,
+        title: str,
+        *,
+        agent_id: str,
+        project_id: str | None = None,
+        host_id: str | None = None,
+        workspace: str | None = None,
+    ) -> str:
         session_id = _new_id("conv")
         self.state.sessions[session_id] = {
             "id": session_id,
@@ -200,6 +252,8 @@ class FakeOmnigent(FakeServer):
             "title": title,
             "agent_id": agent_id,
             "project_id": project_id,
+            "host_id": host_id,
+            "workspace": workspace,
             "archived": False,
             "created_at": _now(),
         }
@@ -244,7 +298,7 @@ class FakeOmnigent(FakeServer):
                 existing.data.update(version=existing.data["version"] + 1, updated_at=_now())
             return reply(200, existing.data)
         data = {
-            "id": _new_id("agent"),
+            "id": agent_id(name),
             "object": "agent",
             "name": name,
             "version": 1,
@@ -278,8 +332,7 @@ class FakeOmnigent(FakeServer):
     # projects
 
     def _projects(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
-        projects = sorted(self.state.projects.values(), key=lambda p: p["name"])
-        return reply(200, list_page(request, projects))
+        return reply(200, list_page(request, list(self.state.projects.values())))
 
     def _create_project(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
         body = body_of(request) or {}
@@ -343,12 +396,20 @@ class FakeOmnigent(FakeServer):
             return reply(
                 422, {"detail": [{"type": "missing", "loc": ["body", k]} for k in missing]}
             )
-        if body["agent_id"] not in self.state.agents:
-            return _error(404, "not_found", f"Agent {body['agent_id']} not found")
+        fields = {**TASK_DEFAULTS, **{k: v for k, v in body.items() if k != "first_run_at"}}
+        if fields["base_branch"] is not None and (
+            fields["host_id"] is None or fields["workspace"] is None
+        ):
+            raise _value_error(WORKTREE)
+        fields["workspace"] = self._placement(
+            fields["agent_id"], fields["permission_mode"], fields["host_id"], fields["workspace"]
+        )
+        if fields["project_id"] is not None:
+            self._project_or_404(fields["project_id"])
         task: Json = {
             "id": _new_id("task"),
             "object": "scheduled_task",
-            **{k: body.get(k) for k in TASK_FIELDS},
+            **fields,
             "state": "active",
             "next_run_at": _now() + 3600,
             "created_at": _now(),
@@ -366,10 +427,38 @@ class FakeOmnigent(FakeServer):
         if task is None:
             return _error(404, "not_found", "Scheduled task not found")
         body = body_of(request) or {}
-        extra = _extra(body, (*TASK_FIELDS, "state"))
+        extra = _extra(body, TASK_UPDATE_FIELDS)
         if extra is not None:
             return extra
-        task.update(body)
+        if body.get("state", "active") not in ("active", "paused"):
+            raise _value_error("state must be 'active' or 'paused'; use DELETE to delete a task")
+        for key in ("host_id", "agent_id"):
+            if key in body and body[key] is None:
+                raise _value_error(f"{key} cannot be null")
+        unset = ("session_mode", "mcp_services")
+        fields = {k: v for k, v in body.items() if v is not None or k not in unset}
+        agent = fields.get("agent_id") or task["agent_id"]
+        if agent != task["agent_id"]:
+            for stale in ("model_override", "reasoning_effort", "permission_mode"):
+                fields.setdefault(stale, None)
+        if "workspace" in fields and fields["workspace"] is None:
+            raise _value_error("workspace cannot be null")
+        host = fields.get("host_id", task["host_id"])
+        workspace = fields.get("workspace", task["workspace"])
+        if fields.get("base_branch", task["base_branch"]) is not None and (
+            host is None or workspace is None
+        ):
+            raise _invalid(WORKTREE)
+        if agent != task["agent_id"] or {"workspace", "host_id"} & fields.keys():
+            mode = fields.get("permission_mode", task["permission_mode"])
+            checked = self._placement(agent, mode, host, workspace)
+            if "workspace" in fields:
+                fields["workspace"] = checked
+        elif "permission_mode" in fields:
+            self._placement(agent, fields["permission_mode"], None, None)
+        if fields.get("project_id") is not None:
+            self._project_or_404(fields["project_id"])
+        task.update(fields)
         if body.get("state") == "paused":
             task["next_run_at"] = None
         elif body.get("state") == "active":
@@ -403,15 +492,12 @@ class FakeOmnigent(FakeServer):
             return extra
         if "agent_id" not in body:
             return reply(422, {"detail": [{"type": "missing", "loc": ["body", "agent_id"]}]})
-        if body["agent_id"] not in self.state.agents:
-            return _error(404, "not_found", f"Agent {body['agent_id']} not found")
         host_id = body.get("host_id")
-        if host_id is not None and not any(h["host_id"] == host_id for h in self.state.hosts):
-            return _error(404, "not_found", "host not found")
-        session_id = self.add_session(body.get("title") or "", agent_id=body["agent_id"])
-        session = self.state.sessions[session_id]
-        session.update(host_id=host_id, workspace=body.get("workspace"))
-        return reply(201, session)
+        workspace = self._placement(body["agent_id"], None, host_id, body.get("workspace"))
+        session_id = self.add_session(
+            body.get("title") or "", agent_id=body["agent_id"], host_id=host_id, workspace=workspace
+        )
+        return reply(201, self.state.sessions[session_id])
 
     def _shell(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         session = self.state.sessions.get(m["id"])
@@ -430,6 +516,15 @@ class FakeOmnigent(FakeServer):
         if session is None:
             return _error(404, "not_found", "Session not found")
         body = body_of(request) or {}
+        if "project_id" in body:
+            if body["project_id"] is None:
+                raise _invalid(
+                    'project_id must be a project id or "" to unfile; '
+                    "omit the field to leave membership unchanged"
+                )
+            if body["project_id"]:
+                self._project_or_404(body["project_id"])
+            body["project_id"] = body["project_id"] or None
         session.update({k: v for k, v in body.items() if k != "delete_worktree"})
         return reply(200, session)
 
@@ -437,6 +532,46 @@ class FakeOmnigent(FakeServer):
         if self.state.sessions.pop(m["id"], None) is None:
             return _error(404, "not_found", "Session not found")
         return reply(200, {"id": m["id"], "deleted": True})
+
+    # checks
+
+    def _placement(
+        self, agent_id: str, mode: str | None, host_id: str | None, workspace: str | None
+    ) -> str | None:
+        """Where a task or session runs, checked as the server does: its agent,
+        its permission mode, its host, and its workspace on that host. Returns
+        the workspace's real path."""
+        if mode is not None and not any(mode in modes for modes in PERMISSION_MODES.values()):
+            raise _invalid(f"Unsupported permission_mode: {mode!r}")
+        agent = self.state.agents.get(agent_id)
+        if agent is None:
+            raise Refused(_error(404, "not_found", f"Agent {agent_id} not found"))
+        harness = agent.data.get("harness")
+        if mode is not None and mode not in PERMISSION_MODES.get(str(harness), ()):
+            raise _invalid(f"permission_mode {mode!r} is not supported for {harness!r}")
+        host = None
+        if host_id is not None:
+            host = next((h for h in self.state.hosts if h["host_id"] == host_id), None)
+            if host is None:
+                raise Refused(reply(404, {"detail": "host not found"}))
+        if workspace is None:
+            return None
+        if host is None:
+            raise _invalid("host_id required when workspace is set")
+        if not workspace.startswith("/"):
+            raise _invalid("workspace must be an absolute path starting with /")
+        name = host["name"]
+        if host["status"] != "online":
+            raise _invalid(f"host '{name}' is offline; reconnect the host and try again")
+        if not os.path.exists(workspace):
+            raise _invalid(f"workspace path does not exist on host '{name}': {workspace}")
+        if not os.path.isdir(workspace):
+            raise _invalid(f"workspace path is not a directory on host '{name}': {workspace}")
+        return os.path.realpath(workspace)
+
+    def _project_or_404(self, project_id: str) -> None:
+        if project_id not in self.state.projects:
+            raise Refused(_error(404, "not_found", "Project not found"))
 
 
 def _extra(body: Json, allowed: tuple[str, ...]) -> httpx.Response | None:

@@ -10,6 +10,8 @@ from typing import Protocol
 
 MISSING = 127
 """The exit code for a command that isn't installed, as a shell gives."""
+TIMED_OUT = 124
+"""The exit code for a command that ran past its timeout, as `timeout(1)` gives."""
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,7 @@ class Runner(Protocol):
         *,
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> Result: ...
 
 
@@ -38,9 +41,11 @@ def run(
     *,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    timeout: float | None = None,
 ) -> Result:
     """Run a command and capture its output. A command that isn't installed
-    gives `MISSING`, not an exception."""
+    gives `MISSING`, and one still running after `timeout` seconds is killed
+    and gives `TIMED_OUT`, not an exception."""
     try:
         done = subprocess.run(
             list(args),
@@ -49,9 +54,12 @@ def run(
             capture_output=True,
             text=True,
             check=False,
+            timeout=timeout,
         )
     except FileNotFoundError:
         return Result(MISSING, "", f"{args[0]} isn't installed, or isn't on PATH")
+    except subprocess.TimeoutExpired:
+        return Result(TIMED_OUT, "", f"{args[0]} didn't finish within {timeout:g} seconds")
     return Result(done.returncode, done.stdout, done.stderr)
 
 

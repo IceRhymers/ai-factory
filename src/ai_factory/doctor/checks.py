@@ -29,7 +29,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from ai_factory.catalog.load import PROJECT_NAMES
-from ai_factory.clients.command import MISSING
+from ai_factory.clients.command import MISSING, TIMED_OUT
 from ai_factory.clients.databricks import CONSUME, workspace_host
 from ai_factory.clients.http import SECRETS, HttpError
 from ai_factory.clients.omnigent import bundle_archive
@@ -129,6 +129,8 @@ class Doctor:
     """Whether your `gh` login worked."""
     host_id: str | None = None
     """The factory host's id, once the host check has found it connected."""
+    host_env: dict[str, str] | None = None
+    """`host.env`'s settings, once the host check has read them."""
 
     @cached_property
     def harnesses(self) -> list[Harness]:
@@ -664,6 +666,7 @@ def factory_host(d: Doctor) -> Iterator[Finding]:
         return
     yield from _connected(d)
     env = yield from _host_env(d)
+    d.host_env = env
     yield from _gateway_state(d)
     if env is not None:
         yield from _mints(d, env)
@@ -916,15 +919,17 @@ SHELL_TIMEOUT = 30
 SHELL_TRIES = 3
 """Tries at the session's shell, while its runner starts on the host."""
 STARTING = frozenset({409, 502, 503})
-BUBBLEWRAP = "install bubblewrap (bwrap), or set agents.sandbox: none on a container host"
+BOUNDARY = "run the factory in a container or VM, as its boundary, and set agents.sandbox: none"
 
 
 def sandbox(d: Doctor) -> Iterator[Finding]:
     """Whether a command runs in the clone, in a session of `<factory>-doctor`
-    on the factory host, confined as `agents.sandbox` says: it tries to write
-    to the factory's state directory, which the sandbox keeps out. It runs
-    through the session's shell route, with no model turn, then deletes the
-    session and the agent."""
+    on the factory host, with no sandbox, as the factory's sessions do: it
+    writes to the factory's state directory. Omnigent sandboxes only an agent
+    whose bundle declares one, and the factory's bundles declare none, whether
+    `agents.sandbox` is default or none. So it warns on default: the sessions
+    can reach whatever your user can. It runs through the session's shell
+    route, with no model turn, then deletes the session and the agent."""
     if not _host_applied(d):
         return
     if d.host_id is None:
@@ -977,7 +982,7 @@ def sandbox(d: Doctor) -> Iterator[Finding]:
 
 
 def _probe(path: Path) -> str:
-    """Prints the working directory, then `on` when the sandbox keeps `path`
+    """Prints the working directory, then `on` when something keeps `path`
     from being written, or `off`. The write is in a subshell: when a special
     builtin's redirection fails, a POSIX shell such as dash exits."""
     target = shlex.quote(str(path))
@@ -998,12 +1003,10 @@ def _shell(d: Doctor, session_id: str, command: str) -> dict[str, Any]:
 
 def _probed(d: Doctor, result: dict[str, Any], clone: Path) -> Iterator[Finding]:
     paths = d.paths
-    want = "off" if d.spec.agents.sandbox == "none" else "on"
     log = f"see the factory host's log, {paths.host_log}"
-    bubblewrap = want == "on" and paths.platform == "linux"
     if result.get("timed_out"):
         yield failed(
-            f"a command didn't finish within {SHELL_TIMEOUT} seconds in the sandbox on the "
+            f"a command didn't finish within {SHELL_TIMEOUT} seconds in a session on the "
             "factory host",
             log,
         )
@@ -1012,8 +1015,8 @@ def _probed(d: Doctor, result: dict[str, Any], clone: Path) -> Iterator[Finding]
     if result.get("exit_code") != 0 or not lines:
         said = _last_line(str(result.get("stderr") or ""))
         yield failed(
-            "a command fails in the sandbox on the factory host" + (f": {said}" if said else ""),
-            BUBBLEWRAP if bubblewrap else log,
+            "a command fails in a session on the factory host" + (f": {said}" if said else ""),
+            log,
         )
         return
     cwd, state = lines[0].strip(), lines[-1].strip()
@@ -1023,27 +1026,20 @@ def _probed(d: Doctor, result: dict[str, Any], clone: Path) -> Iterator[Finding]
     if state not in ("on", "off"):
         yield failed(f"the sandbox probe printed {state!r}, not on or off", log)
         return
-    if state != want:
-        if want == "on":
-            yield failed(
-                f"a session on the factory host can write to {paths.state}, though "
-                "agents.sandbox is default, so Omnigent's sandbox should keep it out",
-                BUBBLEWRAP if bubblewrap else log,
-            )
-        else:
-            yield failed(
-                f"a session on the factory host can't write to {paths.state}, though "
-                "agents.sandbox is none",
-                log,
-            )
-        return
-    if want == "on":
-        yield passed(
-            f"a session on the factory host runs in the clone, in Omnigent's sandbox, "
-            f"which keeps it out of {paths.state}"
+    if state == "on":
+        yield failed(
+            f"a session on the factory host can't write to {paths.state}, though "
+            "aif doctor's agent declares no sandbox",
+            log,
         )
-    else:
+    elif d.spec.agents.sandbox == "none":
         yield passed("a session on the factory host runs in the clone, with no sandbox")
+    else:
+        yield warned(
+            "the factory's sessions run in the clone with no Omnigent sandbox, so they can "
+            "reach whatever your user can",
+            BOUNDARY,
+        )
 
 
 def _delete(d: Doctor, session_id: str | None, agent_id: str) -> list[str]:
@@ -1097,15 +1093,18 @@ BYPASS_OFF: dict[Harness, str] = {
     "claude-native": "claude-native agents run in auto, not bypassPermissions",
     "codex-native": "codex-native agents run with the approvals and sandbox it allows",
 }
-ELSEWHERE = (
-    "run the factory on a machine without org-managed harness config, or set "
-    "inference.identity: owner to run inference as you"
-)
+UNMANAGED = "run the factory on a machine without org-managed harness config"
+ELSEWHERE = f"{UNMANAGED}, or set inference.identity: owner to run inference as you"
+HELPER_TIMEOUT = 30
+"""The seconds a managed token helper has to give a token."""
 
 
 def managed_config(d: Doctor) -> Iterator[Finding]:
     """Org-managed config of a harness the factory uses. It names keys only:
-    managed values may hold secrets or internal URLs."""
+    managed values may hold secrets or internal URLs. In owner mode, once the
+    host check has read `host.env`, it runs the token helper of a route the
+    config pins with `host.env`, as the factory host's sessions would, and
+    never shows what it prints."""
     principal = d.spec.inference.identity == "principal"
     found = [
         s
@@ -1133,6 +1132,12 @@ def managed_config(d: Doctor) -> Iterator[Finding]:
                     "not as the factory's principal",
                     ELSEWHERE,
                 )
+            elif (why := _no_token(d, source)) is not None:
+                yield failed(
+                    f"{pins}, and its token helper gives no token on the factory host ({why}): "
+                    f"{source.harness} agents' turns would fail",
+                    UNMANAGED,
+                )
             else:
                 yield warned(
                     f"{pins}: {source.harness} agents use its route and login, "
@@ -1151,6 +1156,26 @@ def managed_config(d: Doctor) -> Iterator[Finding]:
             )
         if not (source.pins or source.bypass_off or source.others):
             yield passed(f"{where} sets nothing")
+
+
+def _no_token(d: Doctor, source: managed.Source) -> str | None:
+    """Why the source's token helper, run with `host.env`, gives no token.
+    None when it gives one, which becomes a secret, or when it isn't run:
+    there is no helper, or no `host.env` was read."""
+    if not source.helper or d.host_env is None:
+        return None
+    result = d.system.command(source.helper, env=d.host_env, timeout=HELPER_TIMEOUT)
+    token = result.stdout.strip()
+    if result.ok and token:
+        SECRETS.add(token)
+        return None
+    if result.returncode == TIMED_OUT:
+        return f"it didn't finish within {HELPER_TIMEOUT} seconds"
+    if result.returncode == MISSING:
+        return "its command isn't found"
+    if not result.ok:
+        return f"it exits {result.returncode}"
+    return "it prints nothing"
 
 
 def _keys(keys: tuple[str, ...]) -> str:

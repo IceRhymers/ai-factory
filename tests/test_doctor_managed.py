@@ -1,6 +1,6 @@
 """Reading org-managed Claude Code and Codex config: each source, its keys,
-the keys that pin inference or turn bypass mode off, and what can't be read.
-No values are kept."""
+the keys that pin inference or turn bypass mode off, the token helper it
+names, and what can't be read. No values are kept but the helper's command."""
 
 import base64
 import json
@@ -89,6 +89,7 @@ def test_claude_settings_and_their_drop_ins(tmp_path: Path) -> None:
                 "modelOverrides",
             ),
             bypass_off=("permissions.disableBypassPermissionsMode",),
+            helper=("/bin/sh", "-c", "/opt/helper"),
         ),
         Source("claude-native", str(drop_in), keys=("hooks",)),
         Source("claude-native", str(mcp), keys=("mcpServers",)),
@@ -206,6 +207,48 @@ def test_codex_preferences_hold_base64_toml(tmp_path: Path) -> None:
             bypass_off=("allowed_approval_policies",),
         ),
     ]
+
+
+def test_the_token_helpers(tmp_path: Path) -> None:
+    _write(tmp_path, CLAUDE_LINUX / "managed-settings.json", '{"apiKeyHelper": "org-token -c"}')
+    _write(tmp_path, CLAUDE_LINUX / "managed-settings.d" / "10.json", '{"apiKeyHelper": ""}')
+    _write(
+        tmp_path,
+        CODEX / "managed_config.toml",
+        'model_provider = "org"\n[model_providers.org.auth]\n'
+        'command = "org-token"\nargs = ["--for", "codex"]\n'
+        '[model_providers.other.auth]\ncommand = "other-token"\n',
+    )
+    _write(
+        tmp_path,
+        CODEX / "requirements.toml",
+        'model_provider = "org"\n[model_providers.org.auth]\ncommand = "org-token"\n',
+    )
+    found = sources(tmp_path, "linux", "alice")
+    assert [s.helper for s in found] == [
+        ("/bin/sh", "-c", "org-token -c"),
+        (),
+        ("org-token", "--for", "codex"),
+        (),
+    ]
+    assert "org-token" not in repr(found)
+
+
+def test_codex_config_with_no_token_helper(tmp_path: Path) -> None:
+    for n, config in enumerate(
+        [
+            'model_provider = "org"\n[model_providers.other.auth]\ncommand = "x"\n',
+            '[model_providers.org.auth]\ncommand = "x"\n',
+            'model_provider = ["org"]\n[model_providers.org.auth]\ncommand = "x"\n',
+            'model_provider = "org"\n[model_providers.org]\nauth = "x"\n',
+            'model_provider = "org"\n[model_providers.org.auth]\nargs = ["x"]\n',
+            'model_provider = "org"\n[model_providers.org.auth]\ncommand = "x"\nargs = "y"\n',
+            'model_provider = "org"\n[model_providers.org.auth]\ncommand = "x"\nargs = [1]\n',
+        ]
+    ):
+        _write(tmp_path / str(n), CODEX / "managed_config.toml", config)
+        (source,) = sources(tmp_path / str(n), "linux", "alice")
+        assert source.helper == (), config
 
 
 def test_what_cant_be_read(tmp_path: Path) -> None:

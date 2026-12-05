@@ -39,7 +39,8 @@ INSTRUCTIONS_LIMITS: dict[Harness, int] = {"claude-native": 10_000, "codex-nativ
 """Bytes of `instructions.md`: on claude-native as the shell quotes it, since it
 goes on a tmux command line; on codex-native as UTF-8 (spike T0)."""
 
-MCP_TOKEN = "${AIF_MCP_TOKEN}"
+MCP_TOKEN_ENV = "AIF_MCP_TOKEN"
+MCP_TOKEN = f"${{{MCP_TOKEN_ENV}}}"
 """The Factory MCP bearer token. `aif apply` fills it in before the upload."""
 
 INBOX_ROLE = "foreman"
@@ -189,14 +190,16 @@ def config(spec: FactorySpec, role: Role) -> BundleConfig:
 def doctor_bundle(spec: FactorySpec, role: Role) -> dict[str, str]:
     """The files of `<factory>-doctor`, the agent `aif doctor` runs a command
     in on the factory host: `role`'s harness and model, no tools, and an
-    `os_env` with the factory's sandbox, which a session's shell route needs.
-    A sandbox with no `type` is the platform's own."""
+    `os_env`, which a session's shell route needs, with no sandbox. The
+    factory's agents get none either: Omnigent sandboxes only an agent that
+    declares a sandbox, and theirs declare none, or with `agents.sandbox`
+    default no `os_env` at all."""
     settings = _dump(config(spec, role))
     settings.pop("guardrails", None)
     settings["name"] = agent_name(spec, DOCTOR_ROLE)
     settings["description"] = "aif doctor's check of the factory host's sandbox"
     settings["tool_groups"] = _dump(ToolGroups(user_inbox=False))
-    settings["os_env"] = {"sandbox": _dump(Sandbox()) if spec.agents.sandbox == "none" else {}}
+    settings["os_env"] = {"sandbox": _dump(Sandbox())}
     return {CONFIG: yaml_text(settings, _FLOW), INSTRUCTIONS: DOCTOR_INSTRUCTIONS}
 
 

@@ -4,17 +4,19 @@
 The real server's tests run with `pytest --omnigent`, as CI does.
 """
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ai_factory.clients.http import HttpError
 from ai_factory.clients.omnigent import ORIGIN, Omnigent, bundle_archive
-from ai_factory.render.bundle import INSTRUCTIONS, Bundle, bundles
+from ai_factory.render.bundle import INSTRUCTIONS, PERMISSION_MODES, Bundle, bundles
 from ai_factory.spec import load
 
-from fakes.omnigent import FakeOmnigent
+from fakes.omnigent import FakeOmnigent, agent_id
 
 MINIMAL = Path(__file__).parent / "fixtures" / "specs" / "valid" / "minimal.yaml"
 YEARLY = "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;BYHOUR=3;BYMINUTE=0"
@@ -101,6 +103,15 @@ def test_agents(omnigent: Omnigent) -> None:
     assert (raised.value.status, raised.value.code) == (404, "not_found")
 
 
+def test_an_agents_id_comes_from_its_name(omnigent: Omnigent) -> None:
+    bundle = _bundle()
+    created = omnigent.upload_agent(bundle_archive(bundle.files))
+    assert created["id"] == agent_id(bundle.name)
+    omnigent.delete_agent(created["id"])
+    again = omnigent.upload_agent(bundle_archive(bundle.files))
+    assert again["id"] == created["id"]
+
+
 def test_projects(omnigent: Omnigent) -> None:
     config = {"use_worktree": False, "base_branch": "main"}
     created = omnigent.create_project("mini Build", config)
@@ -122,6 +133,15 @@ def test_projects(omnigent: Omnigent) -> None:
     omnigent.delete_project(created["id"])
     assert omnigent.project(created["id"]) is None
     assert omnigent.projects() == []
+
+
+def test_a_project_with_no_config(omnigent: Omnigent) -> None:
+    empty = omnigent.create_project("mini Plan", {})
+    assert empty["config"] == {}
+    none = omnigent.create_project("mini Build")
+    found = omnigent.project(none["id"])
+    assert found is not None
+    assert (none["config"] or {}, found["config"] or {}) == ({}, {})
 
 
 def test_scheduled_tasks(omnigent: Omnigent) -> None:
@@ -149,6 +169,90 @@ def test_scheduled_tasks(omnigent: Omnigent) -> None:
 
     omnigent.delete_scheduled_task(created["id"])
     assert omnigent.scheduled_task(created["id"]) is None
+    assert omnigent.scheduled_tasks() == []
+
+
+def _task(omnigent: Omnigent) -> dict[str, Any]:
+    """A task as aif makes one, but with no host or workspace, which a real
+    server checks on a connected host."""
+    bundle = _bundle()
+    agent = omnigent.upload_agent(bundle_archive(bundle.files))
+    project = omnigent.create_project("mini Operations")
+    return {
+        "name": "mini:sweep",
+        "prompt": "Sweep once.\nThen stop.\n",
+        "rrule": YEARLY,
+        "agent_id": agent["id"],
+        "timezone": "Europe/London",
+        "model_override": "system.ai.gpt-6-1",
+        "permission_mode": PERMISSION_MODES[bundle.role.harness],
+        "max_cost_usd": 5.0,
+        "session_mode": "new",
+        "project_id": project["id"],
+    }
+
+
+def test_a_task_reads_back_as_sent(omnigent: Omnigent) -> None:
+    task = _task(omnigent)
+    created = omnigent.create_scheduled_task(task)
+    assert {key: created[key] for key in task} == task
+    for key in ("reasoning_effort", "workspace", "base_branch", "host_id"):
+        assert created[key] is None, key
+    found = omnigent.scheduled_task(created["id"])
+    assert found is not None
+    assert {key: found[key] for key in task} == task
+
+
+def test_a_tasks_patch_clears_what_it_sets_null(omnigent: Omnigent) -> None:
+    created = omnigent.create_scheduled_task(_task(omnigent))
+    cleared = omnigent.update_scheduled_task(
+        created["id"],
+        {"model_override": None, "max_cost_usd": None, "reasoning_effort": None},
+    )
+    assert (cleared["model_override"], cleared["max_cost_usd"]) == (None, None)
+    assert cleared["prompt"] == created["prompt"]
+    unfiled = omnigent.update_scheduled_task(created["id"], {"project_id": None})
+    assert unfiled["project_id"] is None
+
+    for null in ("host_id", "agent_id", "workspace"):
+        with pytest.raises(HttpError) as raised:
+            omnigent.update_scheduled_task(created["id"], {null: None})
+        assert raised.value.status == 422, null
+        assert f"{null} cannot be null" in raised.value.detail
+    with pytest.raises(HttpError) as raised:
+        omnigent.update_scheduled_task(created["id"], {"project_id": "proj_missing"})
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
+    with pytest.raises(HttpError) as raised:
+        omnigent.update_scheduled_task(created["id"], {"base_branch": "main"})
+    assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+    assert "random worktree requires" in raised.value.detail
+
+
+def test_a_tasks_placement_is_checked(omnigent: Omnigent) -> None:
+    task = _task(omnigent)
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_scheduled_task({**task, "base_branch": "main"})
+    assert raised.value.status == 422
+    assert "random worktree requires" in raised.value.detail
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_scheduled_task({**task, "workspace": "/tmp"})
+    assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+    assert "host_id required when workspace is set" in raised.value.detail
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_scheduled_task({**task, "host_id": "0" * 32, "workspace": "/tmp"})
+    assert raised.value.status == 404
+    assert "host not found" in raised.value.detail
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_scheduled_task({**task, "project_id": "proj_missing"})
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_scheduled_task({**task, "permission_mode": "full-auto"})
+    assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+    other = "full-access" if task["permission_mode"] == "bypassPermissions" else "bypassPermissions"
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_scheduled_task({**task, "permission_mode": other})
+    assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+    assert "is not supported for" in raised.value.detail
     assert omnigent.scheduled_tasks() == []
 
 
@@ -181,6 +285,82 @@ def test_sessions_on_the_fake() -> None:
     client.delete_session(first)
     assert len(client.sessions(include_archived=True)) == 1
     assert set(fake.origins) == {ORIGIN}
+
+
+def test_workspaces_on_the_fake(tmp_path: Path) -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    task = _task(client)
+    online = fake.add_host("box")
+    offline = fake.add_host("away", online=False)
+    real = tmp_path / "clone"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    (tmp_path / "file").write_text("")
+    placed = {"host_id": online, "workspace": str(link), "base_branch": "main"}
+
+    created = client.create_scheduled_task({**task, **placed})
+    assert created["workspace"] == os.path.realpath(real)
+    refusals = {
+        "relative": ({"host_id": online, "workspace": "clone"}, "must be an absolute path"),
+        "offline": (
+            {"host_id": offline, "workspace": str(real)},
+            "host 'away' is offline; reconnect the host and try again",
+        ),
+        "missing": (
+            {"host_id": online, "workspace": str(tmp_path / "gone")},
+            f"workspace path does not exist on host 'box': {tmp_path / 'gone'}",
+        ),
+        "file": (
+            {"host_id": online, "workspace": str(tmp_path / "file")},
+            f"workspace path is not a directory on host 'box': {tmp_path / 'file'}",
+        ),
+    }
+    for case, (fields, said) in refusals.items():
+        with pytest.raises(HttpError) as raised:
+            client.create_scheduled_task({**task, **fields})
+        assert (raised.value.status, said in raised.value.detail) == (400, True), case
+        with pytest.raises(HttpError) as raised:
+            client.update_scheduled_task(created["id"], fields)
+        assert (raised.value.status, said in raised.value.detail) == (400, True), case
+    assert [t["id"] for t in client.scheduled_tasks()] == [created["id"]]
+
+
+def test_a_tasks_agent_switch_clears_its_settings_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    created = client.create_scheduled_task(_task(client))
+    files = dict(_bundle().files)
+    files["config.yaml"] = files["config.yaml"].replace("name: mini-", "name: other-", 1)
+    other = client.upload_agent(bundle_archive(files))
+    assert other["id"] != created["agent_id"]
+    switched = client.update_scheduled_task(created["id"], {"agent_id": other["id"]})
+    assert (switched["model_override"], switched["permission_mode"]) == (None, None)
+    again = client.update_scheduled_task(
+        created["id"], {"agent_id": created["agent_id"], "permission_mode": "default"}
+    )
+    assert (again["agent_id"], again["permission_mode"]) == (created["agent_id"], "default")
+
+
+def test_a_sessions_project_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    agent = client.upload_agent(bundle_archive(_bundle().files))
+    project = client.create_project("mini Plan")
+    session = fake.add_session("one", agent_id=agent["id"])
+    assert (
+        client.update_session(session, {"project_id": project["id"]})["project_id"]
+        == (project["id"])
+    )
+    assert [s["id"] for s in client.sessions(project="mini Plan")] == [session]
+    with pytest.raises(HttpError) as raised:
+        client.update_session(session, {"project_id": None})
+    assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+    with pytest.raises(HttpError) as raised:
+        client.update_session(session, {"project_id": "proj_missing"})
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
+    assert client.update_session(session, {"project_id": ""})["project_id"] is None
 
 
 def test_lists_are_read_page_by_page() -> None:

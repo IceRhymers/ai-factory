@@ -15,8 +15,10 @@ the Brain that switches them on is M2.
 **Done when** `aif apply` creates a factory from a hand-written spec, and
 `aif retire` takes it down to what stays. In detail:
 
-1. `aif doctor` on this Mac passes in `owner` mode, and refuses `principal`
-   mode, naming the managed config it found.
+1. `aif doctor` on this Mac passes its setup checks in `owner` mode, and
+   refuses `principal` mode, naming the managed config it found. Once the
+   factory host is made, it fails in `owner` mode too: the managed token
+   helpers give the host no token ([Risks](#risks)).
 2. `aif apply` on a test factory in `owner` mode creates everything M1 owns
    ([Resources](#resources)), including the four projects: the App installed
    on exactly the two repos, the principal with its secret, and the factory
@@ -26,7 +28,9 @@ the Brain that switches them on is M2.
 4. A chat started from the Plan project's "+" runs the intake agent on the
    factory host, in the clone. From it, `git push` and `gh pr create` act as
    the App's bot, and the Databricks CLI as the principal. Its Factory MCP
-   tools fail until the Brain exists (M2).
+   tools fail until the Brain exists (M2). On this Mac the chat's turns fail
+   on the managed config, so the commands run through a session's shell
+   instead, and the turns run in item 8.
 5. A second test factory applied to the same server clashes with nothing.
    Neither one's `apply` or `retire` touches the other's resources, or your
    own agents, projects and sessions.
@@ -187,9 +191,9 @@ databricks
 host
   + host          acme                     clone, HOME, host.env, gateway provider, launchd unit
 omnigent
-  + agents        acme-builder             and 12 more
+  + agents        acme-foreman             and 12 more
   + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
-  + automations   acme:tick                and 4 more, all paused
+  + automations   acme:tick                and 4 more; paused
 ```
 
 `+` creates, `~` updates, `-` deletes (with `--prune` only), `!` waits on
@@ -232,10 +236,10 @@ the retire column names the step of the
 | 9 | Databricks principals | the factory's principal, in both inference modes: create it, or wait for an admin to (D10); the `workspace-consume` entitlement; an OAuth secret, written to its profile in the factory's Databricks file with `auth_type = oauth-m2m`. The principal is found by its name; several by that name stop the plan, unless the state records one of them. A secret's value comes only when it is made, so a profile that is missing, lacks a key, points at another workspace, is another principal's or is refused gets a new secret, and the one the state recorded is deleted. The new one must mint a token before `apply` goes on. The state records the principal's two ids, and the secret's id and expiry, never its value. Later (M4): the staging and prod principals, the grants (the test environments' catalogs, and the usage view in `principal` mode), the rate limits in `principal` mode, and the connections | 3: delete its secrets and its profile, then remove the principal from the workspace; an account admin deletes it from the account (T0) | T5 |
 | 10 | Connections | later (M4) | none | |
 | 11 | Host clone and factory host | everything in step 11, as one resource made of parts, in this order: the venv, synced with `uv sync --locked --no-dev` from the factory repo's `uv.lock`; the clone, as the App; its git config; the shim; the factory `HOME`; `host.env`; the host's Omnigent config, with its name, its host id and the `gateway` provider; in `owner` mode your login; and the unit. Each part is checked on this machine alone, so the plan works before the providers the host needs have applied. A change to the venv, `host.env`, the Omnigent config or the unit restarts the host at once: M1 has no drain yet. Then `apply` waits up to 90 seconds for the host to come online, as itself. The plan stops on a path at the clone that isn't a clone of the monorepo, or a config file that can't be read. The state records the host's id under `omnigent.host` | 7: stop the unit and remove it, then the files; `host_config` and `owner_login` can be kept | T6 |
-| 12 | Omnigent agents | upload each bundle as a `.tar.gz`, with the `mcp` token filled in. Uploaded agents are listed only with `?scope=user` (T0) | 6, after the sessions are archived, with `force=true` | T7 |
-| 13 | Omnigent projects | create the four; with `intake.conversation`, Plan's config. Rename it and replace its config in one PATCH (T0), or re-create a deleted one and move its sessions and automations into it | 6, last | T7 |
-| 14 | Automations | create, then pause in the same step: a task is created `active`, and takes no `state` on create (T0). PATCH everything but `state` | 6, first: Omnigent deletes an agent even while a task names it (T0) | T7 |
-| 15 | Brain | later (M2). M1 writes the `mcp` and `control` tokens and the `aif list` registration (D4b) | 7 | T1, T7 |
+| 12 | Omnigent agents | upload each bundle, a disabled role's too, as a `.tar.gz` with the `mcp` token filled in. Uploaded agents are listed only with `?scope=user` (T0). The state records each agent's id, the archive's hash and the version the server gave it, so a changed bundle or token, or a version changed on the server, uploads it again. `--prune` archives the open sessions of an agent the spec no longer has, then deletes it with `force=true` | 6, after its open sessions are archived, with `force=true` | T7 |
+| 13 | Omnigent projects | create the four. With `intake.conversation`, Plan's config sets `agent_id`, `host_id`, `workspace` and `use_worktree: false`, so its "+" starts the intake agent on the factory host, in the clone. Only those four keys are aif's, and only in Plan: the rest of a project's config, such as its icon, stays as set. Without `intake.conversation`, Plan loses the four while they still name the intake agent. A new prefix renames the projects, with any config in the same PATCH (T0). A project deleted on the server is made again, and its open sessions and automations are moved into the new one. A move cut short goes on at the next `apply` | 6, last | T7 |
+| 14 | Automations | create each on the factory host, in the clone, in its phase's project, then pause it in the same step: a task is created `active`, and takes no `state` on create (T0). If the pause fails, the task is deleted again. The server checks the workspace on the host, so `apply` stops when the host isn't online. An update PATCHes every field but `state`, so one switched on stays on. `--prune` deletes an automation the spec no longer has before any agent | 6, first: Omnigent deletes an agent even while a task names it (T0) | T7 |
+| 15 | Brain | later (M2). M1 writes the `mcp` and `control` tokens and the `aif list` registration (D4b). The first agent's upload makes the tokens. When either is missing, it is made again and every agent is uploaded again. Neither is in the state or the plan | 6: the tokens; 7: the registration | T1, T7 |
 
 Step 1 of the checklist, settling the work and stopping, is a minimal drain in
 M1 (D11). Steps 4 and 5 have nothing to remove until M4.
@@ -246,8 +250,9 @@ slower plan. A name that is taken on a server or account, but by nothing this
 factory's state or registration knows, is a clash: `plan` and `doctor` refuse
 it rather than adopt it. The state keeps each resource by provider, kind and
 name, with the id the server gave it: agents, automations and projects under
-`omnigent`, and the factory host as `host`/`host`. Doctor's names check reads
-those ids, so T6 and T7 keep to them.
+`omnigent`, and the factory host as `host`/`host`. A project's record names
+its phase too, so a new prefix finds it. Doctor's names check reads those ids,
+so T6 and T7 keep to them, and `plan` stops with the same message.
 
 GitHub's rows run in this order: the two repos, the adopt PR, the labels and
 the control issue, then the rulesets and the settings. `apply` stops at the
@@ -278,7 +283,7 @@ password database, not `$HOME`: the factory host runs `aif credential` with a
 | `~/.local/share/ai-factory/<factory>/venv/` | the pinned `ai-factory` and its Omnigent, synced from the factory repo's `uv.lock`, which the host and git's helper run (D7, D13). `.aif-uv-lock` holds the lock's sha256, so a new lock syncs it again. `ai-factory` depends on `databricks-sdk` for Omnigent's token helper, rather than on Omnigent's `databricks` extra, which brings a database server's drivers | T6 | no |
 | `~/.local/share/ai-factory/<factory>/omnigent-data/` | the host's `OMNIGENT_DATA_DIR` | T6 | no |
 | `workspace.clone`, and `<clone>-worktrees/` | the clone; by default `~/.local/share/ai-factory/<factory>/monorepo` | T6 | no |
-| `~/.local/state/ai-factory/<factory>/` | the host's log, `host.log`; its `TMPDIR`, `tmp/`; the Brain's store (M2). The sandbox keeps sessions out of it, which doctor's sandbox check tries | T6 | no |
+| `~/.local/state/ai-factory/<factory>/` | the host's log, `host.log`; its `TMPDIR`, `tmp/`; the Brain's store (M2). No sandbox keeps sessions out of it (Q18): doctor's sandbox check writes to it to tell | T6 | no |
 | `~/.cache/ai-factory/<factory>/` | installation tokens, until five minutes before they expire | T4 | no |
 | `~/Library/LaunchAgents/ai-factory-<factory>-host.plist`, or `~/.config/systemd/user/ai-factory-<factory>-host.service` | the host's unit. It runs `/bin/sh -c 'set -a; . host.env; set +a; exec <venv>/bin/omnigent host-service-entry --server <url>'`, since launchd's own `PATH` has no tmux (T0). `host-service-entry` is what `omnigent host enable` puts in its own unit: it runs the host without prompts, waits while another daemon serves the same host id, and exits 0 rather than 78 when the host can't sign in. So the plist's `KeepAlive {SuccessfulExit: false}` with `ThrottleInterval 10`, and systemd's `Restart=on-failure`, restart a host that crashed but leave stopped one that can't sign in. Both log to `host.log` | T6 | no |
 
@@ -339,14 +344,14 @@ the connections'. The setup checks run first; the factory's own run once
 | Your logins | `gh` has no login, or lacks a scope `apply` needs: `repo`, `read:org` and `workflow`. Warns when GitHub lists no scopes for the token, as for a fine-grained one. No Databricks profile of yours points at the workspace, or its token is refused | T2 |
 | Names | the `factory.name` is registered to another repo; another factory on this machine, on the same server, uses the `project_prefix` or `omnigent.host`; any uses the Brain's port, or something listens on it. On the server: agents with the bundles' names, automations named `<factory>:…`, the four projects' names, or a connected host with the `omnigent.host`, that `.aif/state.json` doesn't record as the factory's own, by id. An offline host warns: a retired factory's stays listed | T2 |
 | GitHub | you can't create the repos where the spec names them: you aren't a member of the org, or are invited but haven't accepted, or the owner is another user's account or no account at all. A repo by either name that isn't the factory's; a checkout whose origin is another repo; a monorepo to adopt that doesn't exist, or has no base branch. Warns when GitHub Free gives a private repo no rulesets, and when you aren't an admin of a repo, so `apply` will wait for one | T3 |
-| Managed config | in `principal` mode, Claude Code's or Codex's org-managed config pins inference's route or login, turns bypass mode off, or can't be read. Bypass mode is off when Claude Code's `permissions.disableBypassPermissionsMode` is `disable`, or Codex's approval policy or sandbox allows less than `never` and `danger-full-access`. In `owner` mode these warn, and say what applies instead. Other managed keys warn, by name: values are never shown. The sources are Claude Code's managed settings, their drop-ins and `managed-mcp.json`; Codex's `managed_config.toml` and `requirements.toml`; and on macOS, both harnesses' managed preferences | T2 |
+| Managed config | in `principal` mode, Claude Code's or Codex's org-managed config pins inference's route or login, turns bypass mode off, or can't be read. Bypass mode is off when Claude Code's `permissions.disableBypassPermissionsMode` is `disable`, or Codex's approval policy or sandbox allows less than `never` and `danger-full-access`. In `owner` mode these warn, and say what applies instead. Once the host check has read `host.env`, a pinned route's token helper also runs with it, as the host's sessions would, for up to 30 seconds: Claude Code's `apiKeyHelper` with `/bin/sh -c`, or the `auth` command and args of Codex's managed `model_provider`. It fails when the helper exits non-zero, prints nothing, isn't found or doesn't finish; what it prints is never shown. Other managed keys warn, by name: values are never shown. The sources are Claude Code's managed settings, their drop-ins and `managed-mcp.json`; Codex's `managed_config.toml` and `requirements.toml`; and on macOS, both harnesses' managed preferences | T2, T7 |
 | Models | a model the spec names, in `inference.models` or as a role's or automation's `model`, isn't in the AI Gateway's list, `GET /ai-gateway/v1/models`. Warns when a model's `api_types` lacks the harness's route; the list isn't strict, so that doesn't fail (T0) | T2 |
 | Tools | a tool is missing or too old: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux` 3.3 or newer, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
 | The machine | never fails. Totals `max_concurrent` (with the automations) and `max_worktrees` across the machine's factories, and the memory they need: 0.5 GB a session and 0.5 GB a factory host ([operations.md](operations.md#where-to-run-it)). Warns when that's more than the machine's memory, or a container's limit, or when the memory can't be read. Recommends a Unix user per factory when two that share one have different owners | T2 |
 | The App | it can't mint a token for the two repos by name, or its installation isn't `selected` with exactly those two. Also when the installation is suspended or has new permissions to accept, or when its key is missing or GitHub refuses it. It acts with the App's own key, not your login, and checks nothing until `apply` has recorded the App on this machine | T4 |
 | The principal | its profile lacks a key or points at another workspace; the workspace refuses its secret or its tokens; SCIM `Me` isn't the principal, whose `Me` gives its application id as `userName`; or the principal lacks `workspace-consume`, which is read with your login. Warns `identity.warn_before` ahead of the secret's `expire_time`, as the state records it, or else as the principal's one active secret lists it. It signs in with the profile, not your login, and checks nothing until `apply` has written it | T5 |
 | The factory host | its Omnigent config lacks its name, its host id or the provider as aif writes it; it isn't connected, or has never connected. A `host.env` setting isn't aif's, its `PATH` doesn't start with the shim's directory or lacks a tool, or its `TMPDIR` is missing; the shim isn't the factory's, or Codex's config doesn't set `allow_login_shell = false`. A `state.json` that names the workspace is in a dot-directory of its `HOME`, as per-user gateway setup leaves; `.claude`, `.codex`, `.config` and `.databricks` are the `HOME`'s own, and skipped. The provider's `auth_command`, run with `host.env`, gives no token, or one the workspace refuses, or one for anyone but the principal, or in `owner` mode you. Warns about plugins, hooks, MCP servers or skills in Claude Code's or Codex's config under its `HOME`, or in its `.agents/skills`; their own `CLAUDE.md` and `AGENTS.md` aren't checked. It checks nothing until `apply` has made the host | T6 |
-| The sandbox | doctor uploads `<factory>-doctor`: the first enabled role's bundle, with no guardrails, every tool group off, and an `os_env` with the factory's sandbox, Omnigent's default or `type: none`. A session of it, `aif doctor: <factory>`, runs on the factory host in the clone, and a command runs there through the session's shell route, with no model turn: `pwd`, then a write to the factory's state directory. It fails when the command fails or times out, runs outside the clone, or `agents.sandbox` doesn't match the write (Q18): Omnigent's sandbox must refuse it, and `none` allow it. On Linux the fix is bubblewrap. The shell is tried 3 times on `409`, `502` and `503`, while the session's runner starts. Doctor deletes the session and the agent after (T0), and warns when it can't. It is skipped unless the host check found the host connected. No role may be named `doctor` (rule 1) | T6 |
+| The sandbox | doctor uploads `<factory>-doctor`: the first enabled role's bundle, with no guardrails, every tool group off, and `os_env: {sandbox: {type: none}}`, which the shell route needs. The factory's own bundles declare no sandbox either, and Omnigent confines only an agent that declares one. A session of it, `aif doctor: <factory>`, runs on the factory host in the clone, and a command runs there through the session's shell route, with no model turn: `pwd`, then a write to the factory's state directory. It fails when the command fails or times out, runs outside the clone, or can't write. It passes with `agents.sandbox: none`, and warns with `default`, whose sessions can reach whatever your user can (Q18). The shell is tried 3 times on `409`, `502` and `503`, while the session's runner starts. Doctor deletes the session and the agent after (T0), and warns when it can't. It is skipped unless the host check found the host connected. No role may be named `doctor` (rule 1) | T6, T7 |
 | The services | the unit is missing, launchd hasn't loaded it or systemd doesn't enable it, or the host isn't running | T6 |
 
 Each finding passes, warns or fails, with a fix for each failure and most
@@ -373,7 +378,7 @@ session, which it deletes.
 | Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim, run as a real script: it passes `gh auth token` through, skips itself on `PATH`, and exits 127 without a real `gh` |
 | Host | `host.env`, the Omnigent config and the unit, for each mode and platform (golden files), and Omnigent's own readers of the config; each part, what restarts the host, and its id kept; the venv's sync; launchd's and systemd's commands, against a fake of each; the wait to come online; `owner` mode's login; what stops the plan; retiring, and what each `keep` leaves; doctor's checks of the host, the sandbox and the services |
 | Doctor | each check's pass, warning, failure and skip, against the fakes, managed config files under a test root, and a test machine's commands, memory and ports; the Omnigent and names checks against a real server too. No values from managed config in the output |
-| Omnigent | agents, projects and automations against a real Omnigent 0.23 server the test starts, with `opentelemetry-api` below 1.46 (T0). `pytest --omnigent` runs them; CI always does, and a plain `pytest` skips them |
+| Omnigent | the provider against the fake server: the agents and the tokens, the four projects and Plan's config, the paused automations, a project deleted and made again, what stops the plan, pruning, retiring, and doctor's names check after an apply. The client's agents, projects and automations against the fake and against a real Omnigent 0.23 server the test starts, with `opentelemetry-api` below 1.46 (T0), so the fake answers as the real one does. `pytest --omnigent` runs the real server's; CI always does, and a plain `pytest` skips them |
 | Live | `pytest -m live`, never in CI: a test org or account, a workspace and an Omnigent server named by environment variables |
 
 Fakes are in-memory servers behind httpx transports. They keep state, so a
@@ -390,7 +395,7 @@ leave a new offline host each time.
 |---|---|---|---|
 | T0 | Real-system checks (below), on throwaway resources deleted afterwards | M | the answers are in [spike-results.md](spike-results.md#m1-t0-the-app-the-principal-and-omnigent-for-apply) |
 | T1 | Foundations: the clients and their fakes; the provider model; `aif plan` and `apply` with `--only`, the prompt and the exit codes, and no providers yet; `.aif/state.json`; the machine paths and `factory.json`; the spec's workspace field and rule 19; `check.yml`, `pyproject.toml` and `uv.lock` (D7); the `opentelemetry-api` cap, and a real Omnigent server in this repo's CI (D12) | M | `aif plan` runs against the fakes; the golden trees are rendered again; CI starts the server and reads `/v1/info` |
-| T2 | `aif doctor`: the setup checks | M | `doctor` passes on this Mac in `owner` mode, and refuses `principal` mode, naming the managed config |
+| T2 | `aif doctor`: the setup checks | M | `doctor`'s setup checks pass on this Mac in `owner` mode, and refuse `principal` mode, naming the managed config |
 | T3 | GitHub: the two repos and their files, the two stacks, labels, rulesets, repo settings and the control issue | L | `aif apply --only github` creates the test factory's repos for real, and a second run is a no-op |
 | T4 | The App: the manifest flow, the installation and its check; `aif credential github\|git`; the `gh` shim | M | the test factory's App is installed on exactly its two repos, and a push through `aif credential git` comes from its bot |
 | T5 | The principal: create it, or wait for an admin; its entitlement and secret | M | `aif apply --only databricks` creates it, and a token from its profile is the principal's |
@@ -451,10 +456,13 @@ its [factory repo layout](initializer.md#org-factory). Q3 is decided in
 - **Browser steps.** The manifest flow, the install page, fixing an
   installation's repos and the `owner` login need a person. The fakes cover
   the code around them; the real flows run in the live runs only.
-- **Principal mode can't run on this Mac.** Its org-managed config wins over
-  the factory host's own config, so done-when item 8 needs a Linux host with `systemd --user` and
-  no managed config. S10d's container had no service manager. Without such a
-  host, item 8 runs in a container with the factory host started by hand.
+- **Inference can't run on this Mac.** Its org-managed config wins over the
+  factory host's own config, so `principal` mode can't run. Nor can `owner`
+  mode: under the factory host's own `HOME`, the managed token helpers exit 1
+  (T7; Codex's got `401` in spike S10c), so no turn runs. So done-when item 8
+  needs a Linux host with `systemd --user` and no managed config, and item 4's
+  turns run there too. S10d's container had no service manager. Without such
+  a host, item 8 runs in a container with the factory host started by hand.
 - **Rulesets on private repos need a paid plan.** On GitHub Free, `apply`
   warns and skips them, and `doctor` says so. GitHub shows an org's plan only
   to its owners, so for anyone else `apply` learns it when the rulesets API

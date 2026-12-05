@@ -5,8 +5,9 @@ and 2026-12-03, S10d on 2026-12-03, and M0's and M1's T0 on 2026-12-04. All
 ran against a local Omnigent 0.23.0 server on macOS, with Claude Code 2.1.325
 and Codex 0.172.0, but for one of M1's T0 checks, which ran in GitHub Actions.
 Inference went through the Databricks AI Gateway. Every spike but S10d also
-ran its Omnigent hosts on that Mac, where Omnigent's seatbelt sandbox wrapped
-each session's terminal. S10d ran its host in a Linux container
+ran its Omnigent hosts on that Mac. Seatbelt confined their native harnesses
+only if the throwaway bundles declared a sandbox, which wasn't recorded
+([Other findings](#other-findings)). S10d ran its host in a Linux container
 ([below](#s10d-inference-as-the-principal-on-a-clean-host)). The spike bundles
 and the REST driver were throwaway and are not in this repo. The spikes
 themselves are defined in [open-questions.md](open-questions.md#spikes).
@@ -395,9 +396,10 @@ What this means for the design:
   whoever that config names. Nor may managed Claude Code settings turn off
   bypass mode, or claude-native agents run in `auto` whatever their role says.
   Employee laptops often have both. `aif doctor` refuses such a host in
-  `principal` mode and warns in `owner` mode (Q17), and lists any other managed
-  settings it finds (hooks, plugins, permission rules, sandbox, attribution,
-  telemetry), since they reach every agent too.
+  `principal` mode. In `owner` mode it warns, or fails when the config's token
+  helper gives the factory host no token, as S10c's did (Q17). It lists any
+  other managed settings it finds (hooks, plugins, permission rules, sandbox,
+  attribution, telemetry), since they reach every agent too.
 - Each factory's host runs with factory-only config: its own `HOME` and the
   S10b settings. S10d's `gateway` provider runs the token helper with
   Omnigent's own Python, so no `python3` needs to come first on `PATH`.
@@ -522,7 +524,8 @@ container with bubblewrap installed, `bwrap --dev /dev` can't mount a new
 `/dev/pts` ("Permission denied"), and Omnigent's `bwrap` arguments include
 `--dev /dev`, so it would fail the same way; that wasn't run through Omnigent.
 So every S10d bundle had `os_env.sandbox.type: none`. Every spike before ran
-under seatbelt on macOS.
+on macOS, where seatbelt confines a native harness only when its bundle
+declares a sandbox ([Other findings](#other-findings)).
 
 ## S13: Omnigent projects
 
@@ -998,8 +1001,10 @@ went with their folders, and the owner's own server gained nothing.
 | An idle session's runner stops after an hour with no work, and its harness with it: "runner idle timeout reached after 3600.0s with no active work; shutting down" (S10d). The timeout is `runner.idle_timeout_s` in the host's Omnigent config. The next message relaunched each session, resumed and in its launch mode. In Omnigent's source, turns, async tools, timers and approvals count as work, and a pending ask holds the runner for up to 24 h. | `aif` keeps the default, so idle sessions free their memory. It fits S9: an ask waited 19 h 42 min, and `escalation.deadline` stays at most 23 h. |
 | A host process stopped with SIGTERM, or killed for memory, ends its sessions' harnesses but leaves their tmux servers running, a few MB each (S10d). | On Linux the factory host's systemd unit stops every process in its cgroup, systemd's default (`KillMode=control-group`), and a container stops with its processes. Not checked under launchd. |
 | Without a ChatGPT login, Codex logs "remote control requires ChatGPT authentication" about once a second for as long as it runs (S10d). | Noise only: turns weren't affected. |
-| On Linux without bubblewrap, Codex logs "Codex could not find bubblewrap on PATH … Codex will use the bundled bubblewrap" (S10d), even in `full-access`, which runs no Codex sandbox. | Noise in `full-access`. A Linux factory host installs bubblewrap anyway, for Omnigent's sandbox (Q18). |
+| On Linux without bubblewrap, Codex logs "Codex could not find bubblewrap on PATH … Codex will use the bundled bubblewrap" (S10d), even in `full-access`, which runs no Codex sandbox. | Noise in `full-access`. A Linux factory host with `agents.sandbox: default` needs bubblewrap anyway, or Omnigent starts no terminal (Q18). |
 | The Databricks CLI, from 1.0, keeps a U2M login's tokens in the OS keyring. With `HOME` set to the factory `HOME`, macOS found no default keychain, and `databricks auth login` (1.21) failed after the browser step: `store token: keyring set timed out`. It had written the profile all the same, with an empty `[DEFAULT]` (M1's T6). `auth_storage = plaintext` in `[__settings__]`, in the file `DATABRICKS_CONFIG_FILE` names, or `DATABRICKS_AUTH_STORAGE=plaintext`, keeps them in `~/.databricks/token-cache.json` instead: `databricks auth describe` names the setting as the source. | In `owner` mode `aif apply` writes the setting into the factory's Databricks file before the login, so every CLI run with that file finds the tokens, the host's included, with no variable to pass. The tokens sit in a plaintext `0600` file in the factory `HOME`, a limitation [operations.md](operations.md#whose-login-runs-inference) states. A profile with no setting is signed in again, and the settings and an empty `[DEFAULT]` count as no profiles when retiring removes the file. |
+| Omnigent confines a native harness's terminal only when the agent's `os_env` declares a sandbox; with no `os_env` it runs unconfined. On Linux the session's environment still resolves Omnigent's default sandbox, so without `bwrap` on `PATH` no terminal starts, as for S10d's first sessions. Omnigent's sandbox hides the workspace's dotfiles, `.git` among them, unless `cwd_allow_hidden` lists them, and an uploaded bundle may grant only paths in its workspace (M1's T7, from Omnigent 0.23's source). | With `agents.sandbox: default` the bundles have no `os_env`, so the factory's sessions run unconfined, and `aif doctor` warns. Doctor's own agent declares `type: none`, as the shell route needs an `os_env`, so its probe runs as the factory's sessions do. A sandbox the bundles declare is open (Q18). |
+| On this Mac, a chat from Plan's "+" started the intake agent on the factory host, in the clone, but its turn failed: under the host's own `HOME`, the managed `apiKeyHelper` gave no token. Run with `host.env`, both managed token helpers, Claude Code's and the `auth` command of Codex's managed provider, exit 1 (M1's T7). S10c's Codex helper got `401` the same way. | `owner` mode can't run inference on this Mac either. `aif doctor` runs a pinned route's helper with `host.env` and fails when it gives no token. Done-when item 4 ran its commands through a session's shell route instead. |
 
 ## Decisions taken from the results
 
@@ -1027,8 +1032,9 @@ Decided with the owner on 2026-12-01 (recorded in the ADR, decisions 16–18):
   codex-native's side requests).
 - S8: scout deduplication (before M4).
 - Q17: whether `owner` mode also deploys the dev target as the owner.
-- Q18: Omnigent's bubblewrap sandbox on a Linux VM, with the git, `gh` and
-  Databricks CLI calls a worker makes under it.
+- Q18: a sandbox the bundles declare, on macOS and on a Linux VM, that lets
+  the clone's `.git` through and keeps the factory's state out, with the git,
+  `gh` and Databricks CLI calls a worker makes under it.
 - After S13b: a second host as a real second Unix user (S13b used one Unix
   user with separate folders).
 - Q14: S10b's settings keep the owner's setup out of a session, except

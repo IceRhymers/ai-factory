@@ -84,7 +84,7 @@ CATALOG_ROLES: tuple[str, ...] = (
 """The catalog's roles, in the order the spec and the docs list them."""
 DOCTOR_ROLE = "doctor"
 """No role may have this name: `aif doctor` uploads an agent of its own,
-`<factory>-doctor`, to try the factory host's sandbox."""
+`<factory>-doctor`, to try a session on the factory host."""
 
 CORE_ROLES: tuple[str, ...] = (
     "foreman",
@@ -745,7 +745,10 @@ class Agents(Model):
     guardrails: list[Literal["blast-radius", "spawn-bounds", "cost-cap"]] = []
     """Opt-in catalog packs; not supported yet."""
     sandbox: Literal["default", "none"] = "default"
-    """`none` turns Omnigent's sandbox off, for a factory host that is itself a container."""
+    """`none` renders `os_env.sandbox.type: none` into each bundle, for a factory
+    host whose container or VM is its boundary. With `default` the bundles have
+    no `os_env`, and Omnigent sandboxes only an agent that declares a sandbox, so
+    their sessions are unconfined too, and `aif doctor` warns."""
 
 
 class Brain(Model):
