@@ -131,9 +131,9 @@ How agents use them:
   also sets the App's bot as the commit author. Worktrees share that config.
   The host's own `GIT_CONFIG_GLOBAL` keeps your global hooks and helpers out.
 - **`gh`**: a shim first on the factory host's `PATH` runs the real `gh` with
-  a fresh token in `GH_TOKEN`. It finds the factory from the clone's git
-  config (`aif.factory`), so factories that share a Unix user each get their
-  own App's token. Claude Code and Omnigent's runners call `gh` too, and get
+  a fresh token in `GH_TOKEN`. Each factory has its own shim, which names its
+  factory, so factories that share a Unix user each get their own App's
+  token. Claude Code and Omnigent's runners call `gh` too, and get
   the App. The shim passes `gh auth token` through unchanged, because the
   Omnigent host calls it every 60 s. Codex's login shell would put your own
   `gh` first again, so the factory's Codex config turns it off
@@ -463,7 +463,7 @@ stays listed as offline.
 
 Factories on one machine may share a Unix user. Each has its own credentials,
 and nothing in the factory makes one act as another: the git credential
-helper is set per clone, the `gh` shim reads the clone's factory, and each
+helper is set per clone, each factory's `gh` shim names its factory, and each
 host's provider and each bundle's connections are the factory's own. But
 agents run with full permissions, so one factory's agents *could* read another
 factory's App key or secret when they share a Unix user. That is fine when one

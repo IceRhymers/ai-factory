@@ -90,6 +90,7 @@ src/ai_factory/
     git.py              git for the first commits and the adopt PR's branch, with your gh login
     github.py           repos and their files, labels, rulesets, settings, the control issue
     app.py              the manifest flow and the installation
+    envfile.py          the factory's env file: each writer keeps the others' lines
     databricks.py       the principal, its entitlement and its secret
     host.py             clone, HOME, host.env, Omnigent config, service unit, owner login
     omnigent.py         agents, projects, automations
@@ -145,11 +146,11 @@ generated file names the workspace. They change for `check.yml` (D7).
 | `aif apply [--only <provider>] [--prune] [--yes]` | Plans, shows the plan and asks once, then applies it one provider at a time. `--prune` also deletes what the spec no longer has (D8) | 0 done, 1 failed, 3 stopped: waiting on someone else (D10) |
 | `aif retire --list [--write [--keep identities]]` | Lists what the factory has and its open work, into `.aif/retire/inventory.json`. `--write` also writes the default [retire plan](#the-retire-plan) | 0, 1 |
 | `aif retire --apply [--confirm <name>]` | Shows the retire plan, asks you to type the factory's name, and carries it out | 0 done, 1 failed, 3 a step needs rights you don't have |
-| `aif credential github\|git` | For the `gh` shim and git, not for people: prints a fresh installation token, or answers git's credential protocol | 0, 1 |
+| `aif credential github\|git --factory <name>` | For the `gh` shim and git, not for people: prints a fresh installation token, or answers git's credential protocol. It reads only the factory's env file, its key and its token cache, not the spec | 0, 1 |
 
 `aif retire` with neither flag starts the Architect, in M3; until then it says
-so. Every command takes `--spec <path>` and `--factory <name>`, which finds the
-factory repo through its registration. `doctor`, `plan` and `apply` take
+so. Every other command takes `--spec <path>` and `--factory <name>`, which
+finds the factory repo through its registration. `doctor`, `plan` and `apply` take
 `--databricks-profile` when more than one of your profiles points at the
 workspace. `apply` takes `--ai-factory-source <git url>@<commit>`, with the
 commit's full id, for the `ai-factory` a new factory repo pins (D7). The
@@ -201,8 +202,8 @@ done.
 
 | Step | Needs | `apply` |
 |---|---|---|
-| Create the App | an owner of the org, or an App manager. On a user account, you | runs the manifest flow in your browser. Without the right, asks an owner to make you an App manager: the flow's callback is on your machine, so an owner elsewhere can't finish it for you |
-| Install the App on the two repos | an owner of the org, or an admin of both repos, unless the org limits installs to owners. Not an App manager as such, but whoever creates a repo is its admin (T0) | opens the install page with the two repos preselected; for someone else, prints its link. Then waits for the installation, which it finds with the App's own key when someone else installs, and checks it |
+| Create the App | an owner of the org, or an App manager. On a user account, you | runs the manifest flow in your browser. Without the right, GitHub's page refuses you, and once the wait runs out `apply` says to ask an owner to make you an App manager: the flow's callback is on your machine, so an owner elsewhere can't finish it for you |
+| Install the App on the two repos | an owner of the org, or an admin of both repos, unless the org limits installs to owners. Not an App manager as such, but whoever creates a repo is its admin (T0) | opens the install page with the two repos preselected, and waits for the installation. It finds it with the App's own key, whoever installs it, and checks it. Without the right, stops with the page's link for someone who has it; the re-run finds their installation. When the org limits installs to owners, GitHub sends yours to them as a request, and `apply` stops until an owner approves it. An installation on other repos, or suspended, or with new permissions to accept, waits for a person in the browser: a `gh` login can't change one |
 | Create the principal, with `workspace-consume` | a workspace admin | asks an admin to create it and make you its manager. An admin who runs `apply` creates it, and is its manager already |
 | Create the principal's OAuth secret | its manager (T0) | creates it, for 730 days, the most Databricks allows |
 | Delete the repos (retire) | the `delete_repo` scope on your `gh` login | prints `gh auth refresh -s delete_repo` |
@@ -219,7 +220,7 @@ the retire column names the step of the
 |---|---|---|---|---|
 | 1 | Factory repo | create; commit `factory.yaml`, the rendered tree, `pyproject.toml` with its `uv.lock` (D7) and a `.gitignore` with `.aif/` and `.venv/` in your checkout, and push that as its first commit. What you have already is kept: your commits, your `pyproject.toml`, and your `.gitignore`, which gains the two lines. A repo of that name is the factory's when the state records it or the checkout's origin names it. After that it changes by PR, and `apply` warns when the checkout has changes not committed, isn't at the repo's `main`, has no origin or another one, or isn't a git checkout (D6) | 9: keep, archive or delete | T3 |
 | 2 | Monorepo | `create`: a private repo, from the stacks, with `AGENTS.md`, the issue forms, the PR template, `ci.yml` and a `.gitignore` in its first commit. `adopt`: one PR, from the branch `ai-factory/files`, with the files its base branch lacks, but not `ci.yml` or `.gitignore`, since the repo has its own. The PR is opened once: closed or merged, it isn't opened again. After that the files are the monorepo's (D6). The issue forms go to the tracker repo, whichever of the two it is | 9; an adopted one is only kept or archived | T3 |
-| 3 | GitHub App | the manifest flow, with a `setup_url` back to the same callback; the install page with the two repos preselected; the installation, checked as `selected` with exactly those two (T0) | 2: uninstall it with its own key (T0); 10: by hand | T4 |
+| 3 | GitHub App | the manifest flow, with a `setup_url` back to the same callback; the App's key and lines on this machine; the install page with the two repos preselected; the installation, checked as `selected` with exactly those two, not suspended and with the App's permissions accepted (T0). The plan stops on an App by the name that isn't the factory's, or one whose key this machine lacks or GitHub refuses | 2: uninstall it with its own key (T0); 10: by hand | T4 |
 | 4 | Labels | on the tracker repo: a label per state and modifier, named with `tracker.label_prefix` (`<label_prefix><state>`), then `source:*`, `role:*` for each enabled role, and `epic`; 35 for acme. Create, and update the name's case, the colour and the description. `--prune` deletes the labels the factory no longer wants: those the state records, and those with the prefix | 8: the factory's, and no others | T3 |
 | 5 | Rulesets | `ai-factory` on the base branch of both repos (the factory repo's is `main`): a PR, the required checks, no force-push or deletion. `ai-factory-tags` on `v*` of the monorepo: no change or deletion. Created after each repo's first commit, since with no bypass list they bind owners too (T0). They need an admin of the repo. GitHub Free has none for private repos: `apply` warns and goes on without them | 8 | T3 |
 | 6 | Repo settings | on the monorepo: `pipeline.pr.merge_method` only, and delete branches on merge. They need an admin of the repo, and GitHub shows them only to those who can change them | none: left as set | T3 |
@@ -261,7 +262,7 @@ Every path is per factory, under the factory host's Unix user. Directories are
 
 | Path | Holds | Task | Kept with `--keep identities` |
 |---|---|---|---|
-| `~/.config/ai-factory/<factory>/env` | `AIF_MCP_TOKEN`, `AIF_CONTROL_TOKEN`, the App's id and installation id, and the path of its key | T4, T7 | the App's lines |
+| `~/.config/ai-factory/<factory>/env` | `AIF_MCP_TOKEN`, `AIF_CONTROL_TOKEN`, and the App's lines: `AIF_GITHUB_APP_ID`, `AIF_GITHUB_APP_KEY` (its key's path), `AIF_GITHUB_INSTALLATION_ID`, and `AIF_GITHUB_REPOS`, the two repos its tokens are minted for. Each writer keeps the others' lines | T4, T7 | the App's lines |
 | `~/.config/ai-factory/<factory>/github-app.pem` | the App's private key. The docs put it in `env`; a key is several lines, so it gets a file of its own | T4 | yes |
 | `~/.config/ai-factory/<factory>/databrickscfg` | the principal's M2M profile; in `owner` mode, your login's profile too | T5, T6 | yes |
 | `~/.config/ai-factory/<factory>/host.env` | the factory host's environment ([operations.md](operations.md#several-factories-on-one-omnigent)), with a short `TMPDIR`: tmux's socket path must stay under 104 bytes (T0) | T6 | no: rewritten |
@@ -337,7 +338,7 @@ the connections'. The setup checks run first; the factory's own run once
 | Models | a model the spec names, in `inference.models` or as a role's or automation's `model`, isn't in the AI Gateway's list, `GET /ai-gateway/v1/models`. Warns when a model's `api_types` lacks the harness's route; the list isn't strict, so that doesn't fail (T0) | T2 |
 | Tools | a tool is missing or too old: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux` 3.3 or newer, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
 | The machine | never fails. Totals `max_concurrent` (with the automations) and `max_worktrees` across the machine's factories, and the memory they need: 0.5 GB a session and 0.5 GB a factory host ([operations.md](operations.md#where-to-run-it)). Warns when that's more than the machine's memory, or a container's limit, or when the memory can't be read. Recommends a Unix user per factory when two that share one have different owners | T2 |
-| The App | it can't mint a token for the two repos by name, or its installation isn't `selected` with exactly those two | T4 |
+| The App | it can't mint a token for the two repos by name, or its installation isn't `selected` with exactly those two. Also when the installation is suspended or has new permissions to accept, or when its key is missing or GitHub refuses it. It acts with the App's own key, not your login, and checks nothing until `apply` has recorded the App on this machine | T4 |
 | The principal | its profile mints no token, SCIM `Me` isn't the principal, or the entitlement is missing. Warns `identity.warn_before` ahead of the secret's `expire_time` | T5 |
 | The factory host | it isn't connected, a `host.env` setting is missing, per-user gateway setup state for the workspace is under its `HOME`, or the provider's `auth_command` returns a token for anyone but `inference.identity`. Warns about plugins, hooks, MCP servers or skills under its `HOME` | T6 |
 | The sandbox | a command fails in a session of a `<factory>-doctor` agent on the factory host, or `agents.sandbox` doesn't match it (Q18). The agent has an `os_env` with the factory's sandbox, and the command runs through the session's shell route, with no model turn. Doctor deletes the session and the agent after (T0) | T6 |
@@ -361,7 +362,8 @@ never their values, and writes nothing.
 | GitHub | the first commits and the adopt PR, with real git against the fake GitHub's bare repos; the monorepo's files for acme and for a spec that adopts one (golden files); the D6 warnings, the clashes, GitHub Free, and the waits for write access and for an admin |
 | Isolation | two factories, and agents, projects, automations and sessions of your own, on one fake Omnigent server and one fake GitHub. Neither factory's `apply`, `--prune` or `retire` touches the other's or yours |
 | Retire | the steps' order; what each `keep` leaves; a re-run after a stop; `--confirm`; the refusals |
-| Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim passes `gh auth token` through |
+| App | the manifest flow and the install page, with a test browser against the fake GitHub; the App's lines and key on the machine; the waits for an owner, a request to install and a wrong installation; the stops: a name taken, a key missing or refused, the wait running out |
+| Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim, run as a real script: it passes `gh auth token` through, skips itself on `PATH`, and exits 127 without a real `gh` |
 | Host | `host.env`, the Omnigent config and the unit, for each mode and platform (golden files) |
 | Doctor | each check's pass, warning, failure and skip, against the fakes, managed config files under a test root, and a test machine's commands, memory and ports; the Omnigent and names checks against a real server too. No values from managed config in the output |
 | Omnigent | agents, projects and automations against a real Omnigent 0.23 server the test starts, with `opentelemetry-api` below 1.46 (T0). `pytest --omnigent` runs them; CI always does, and a plain `pytest` skips them |
