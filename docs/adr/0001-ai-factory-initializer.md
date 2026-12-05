@@ -201,14 +201,15 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   on `PATH` (spike S10). → The `gateway` provider's `auth_command` runs it with
   the Python of Omnigent's own environment, by full path, and both flags;
   `aif doctor` runs the command and checks whose token it returns (S10d).
-- **Omnigent runs every session's terminal in a sandbox by default**: seatbelt
-  on macOS, bubblewrap (`linux_bwrap`) on Linux. Without `bwrap` on `PATH`, no
-  terminal starts, and Omnigent's `bwrap` call can't mount `/dev/pts` in a
-  default rootless container (spike S10d). Every earlier spike ran under
-  seatbelt. → A Linux factory host installs bubblewrap. A container host, a
-  Databricks App included (M5), renders `os_env.sandbox.type: none` into every
-  bundle, and the container is the boundary
-  ([Q18](../design/open-questions.md)). `aif doctor` starts a terminal on the
+- **Omnigent confines a native harness only when its agent declares a
+  sandbox**: seatbelt on macOS, bubblewrap (`linux_bwrap`) on Linux (M1's T7).
+  An agent with no `os_env` runs unconfined, though on Linux no terminal
+  starts without `bwrap` on `PATH`; and Omnigent's `bwrap` call can't mount
+  `/dev/pts` in a default rootless container (spike S10d). → A container or VM
+  host, a Databricks App included (M5), renders `os_env.sandbox.type: none`
+  into every bundle, and is the boundary. Elsewhere the bundles declare no
+  sandbox yet either, and `aif doctor` warns
+  ([Q18](../design/open-questions.md)). It runs a command in a session on the
   factory host to check.
 - **Signalling the Omnigent server breaks its restart.** The pidfile goes with
   the old server, a desktop app starts a second server on another port, and
@@ -269,8 +270,11 @@ From spikes S10 and S10d ([spike results](../design/spike-results.md#s10-factory
   employee. In `owner` mode it warns, and lists what applies instead: the
   organisation's route and workspace, `auto` instead of `bypassPermissions`,
   and the managed rules, hooks, plugins, attribution and telemetry. Every spike
-  before S10d ran that way and passed. In both modes it lists the other
-  managed settings it finds.
+  before S10d ran that way and passed, but with the owner's own `HOME`. Under
+  the factory host's own, the managed token helpers gave no token (S10c, M1's
+  T7), so `aif doctor` runs them with the host's settings and fails in `owner`
+  mode too when they give none. In both modes it lists the other managed
+  settings it finds.
 - **Claude Code's `--mcp-config` adds to the user's MCP servers** unless
   `--strict-mcp-config` is passed too, and a bundle can't add launch args
   beyond the permission mode. → The Brain launches worker sessions with

@@ -12,7 +12,7 @@ and 24.
 
 | Host | Good for | Notes |
 |---|---|---|
-| Your laptop | trying a factory, first light, developing `ai-factory` | It sleeps, and launchd user services stop when you log out. Run `aif drain` before you close the lid. On a work laptop whose organisation manages Claude Code's or Codex's config, inference can run only as you (`owner` mode, below). |
+| Your laptop | trying a factory, first light, developing `ai-factory` | It sleeps, and launchd user services stop when you log out. Run `aif drain` before you close the lid. On a work laptop whose organisation manages Claude Code's or Codex's config, inference can't run as the factory's principal, and runs as you (`owner` mode) only where the managed token helpers work under the factory's own `HOME`. `aif doctor` checks (below). |
 | A small always-on VM, server or container | running a factory 24/7 | Linux with `systemd --user` and lingering on (`loginctl enable-linger <user>`), so services run without a login, or a container's own process manager. A few cores, memory for the sessions (below), and disk for `limits.host.max_worktrees` worktrees cover the default limits. |
 | Databricks Apps (M5) | running without a machine to look after | One App per factory, holding its Brain on Lakebase and its factory host, against a self-managed Omnigent on Databricks Apps ([brain.md](brain.md#deployment)). |
 
@@ -48,11 +48,17 @@ at its default. A worker waiting on your answer isn't idle; it holds its
 memory for up to 24 hours. The survey archives finished workers, which frees
 theirs at once.
 
-**Sandbox.** Omnigent runs every session's terminal in a sandbox by default:
-seatbelt on macOS, bubblewrap on Linux, which must be installed. In a default
-rootless container bubblewrap can't start, so `aif` renders
-`os_env.sandbox.type: none` into the bundles there, and the container is the
-boundary (spike S10d, [Q18](open-questions.md)).
+**Sandbox.** Omnigent confines a session's harness only when its agent's
+`os_env` declares a sandbox: seatbelt on macOS, bubblewrap on Linux. The
+factory's bundles declare none. With `agents.sandbox: default` they have no
+`os_env`, so every session can reach whatever the host's user can, and
+`aif doctor` warns. On Linux such a session still needs `bwrap` on `PATH`, or
+Omnigent starts no terminal (spike S10d). With `none` the bundles render
+`os_env.sandbox.type: none`, for a container or VM that is the boundary. In a
+default rootless container bubblewrap can't start anyway (spike S10d).
+Declaring a sandbox is open ([Q18](open-questions.md)): Omnigent's hides the
+clone's dotfiles, `.git` among them, unless the bundle allows them, and an
+uploaded bundle may grant only paths in its workspace.
 
 **Org-managed harness config.** Claude Code's managed settings
 (`managed-settings.json`, its drop-ins in `managed-settings.d/`, and
@@ -68,11 +74,18 @@ says ([spike S10](spike-results.md#s10-factory-identities-in-a-session)). What
 | `inference.identity` | Managed config that pins the route or turns bypass mode off | Other managed settings |
 |---|---|---|
 | `principal` | refused: every agent would run as the employee, not the factory. So is managed config that can't be read | listed as warnings |
-| `owner` | a warning that lists what applies: the organisation's route and workspace, not the factory's, and `auto` instead of `bypassPermissions` | listed as warnings, since they reach every agent too: permission rules, hooks, plugins, commit and PR attribution, telemetry |
+| `owner` | a warning that lists what applies: the organisation's route and workspace, not the factory's, and `auto` instead of `bypassPermissions`. A failure when the route's token helper, run with the factory host's settings, gives no token | listed as warnings, since they reach every agent too: permission rules, hooks, plugins, commit and PR attribution, telemetry |
 
-Every spike before S10d ran on such a laptop and passed, so `owner` mode works
-there as far as the organisation's config allows. To run as the principal, use
-a VM, server or container without managed config.
+Once `apply` has made the factory host, `aif doctor` runs each pinned route's
+token helper as the host's sessions would: Claude Code's `apiKeyHelper`, or
+the `auth` command of Codex's managed `model_provider`, with `host.env`. It
+never shows what the helper prints. Every spike before S10d ran on such a
+laptop and passed in `owner` mode, but with the owner's own `HOME`. The
+factory host has a `HOME` of its own (factory-only config, below), and there
+the laptop's helpers gave no token: Codex's got `401` (spike S10c), and in M1
+both exited 1, so no turn ran. So on such a laptop the factory runs no
+inference in either mode. Use a VM, server or container without managed
+config.
 
 **Factory-only config.** The factory's agents run on an Omnigent host of
 their own, not the host your own sessions use. It starts with its own `HOME`
@@ -202,7 +215,7 @@ are the bot's.
 | Stops when | the principal's secret expires or is deleted; the Brain warns ahead | your login on the host expires or is revoked, or you leave |
 | Spend | the principal's own, measured and limited apart from yours ([Spend](#spend)) | yours, mixed with your own use; the budget uses Omnigent's live figure alone |
 | Agents can reach on Databricks | what the principal is granted | everything you can reach: agents run with full permissions as the user that holds your login |
-| Org-managed harness config on the host | refused | allowed, with a warning ([Where to run it](#where-to-run-it)) |
+| Org-managed harness config on the host | refused | allowed, with a warning, unless its token helper gives the factory host no token ([Where to run it](#where-to-run-it)) |
 | Shown in | spike S10d | spike S10d |
 
 In `owner` mode `aif apply` runs `databricks auth login` for the factory host

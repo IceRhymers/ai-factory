@@ -167,7 +167,7 @@ agents:                           # defaults for every rendered bundle
   permission: full                # rendered per harness: bypassPermissions (claude-native), full-access (codex-native)
   policies: {}                    # Omnigent policies by name, passed through as guardrails.policies
   guardrails: []                  # opt-in catalog packs: blast-radius, spawn-bounds, cost-cap
-  sandbox: default                # default: Omnigent's sandbox | none: off, for a container host (Q18)
+  sandbox: default                # default: unconfined, so doctor warns | none: for a container or VM host (Q18)
 
 brain:
   listen: 127.0.0.1:6790          # one port per factory on the host; aif init picks the next free one
