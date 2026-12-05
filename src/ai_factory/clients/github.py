@@ -91,6 +91,10 @@ class GitHub:
         """A user or an organisation (`type` says which)."""
         return self._get(f"/users/{login}")
 
+    def bot(self, slug: str) -> Json | None:
+        """An App's bot account, `<slug>[bot]`, whose id its commits' email has."""
+        return self._get(f"/users/{_segment(slug + '[bot]')}")
+
     def membership(self, org: str) -> Json | None:
         """Your membership of an organisation: `role` is `admin` for an owner."""
         return self._get(f"/user/memberships/orgs/{org}")
@@ -340,5 +344,5 @@ class GitHub:
 
 
 def _segment(value: str) -> str:
-    """A label name as one URL path segment."""
+    """A label name, or a bot's login, as one URL path segment."""
     return quote(value, safe="")

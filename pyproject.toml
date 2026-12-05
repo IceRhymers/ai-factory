@@ -18,6 +18,8 @@ dependencies = [
     "cryptography>=42",
     # Omnigent 0.23's server returns 500 on every request with opentelemetry-api 1.46.
     "opentelemetry-api<1.46",
+    # Omnigent's token helper, the factory host's auth_command, mints with it.
+    "databricks-sdk>=0.153,<1",
 ]
 
 [project.scripts]

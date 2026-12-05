@@ -309,10 +309,12 @@ class FakeGitHub(FakeServer):
         return self.git_root / f"{repo.data['full_name']}.git"
 
     def add_app(self, slug: str, owner: str) -> tuple[int, str]:
-        """An App, with its id and private key."""
+        """An App, with its id and private key, and its bot account."""
         key = private_key()
         app = App(self.next_id(), slug, owner, key, _public_key(key), f"Iv1.{secrets.token_hex(8)}")
         self.apps[app.id] = app
+        bot = f"{slug}[bot]"
+        self.accounts[bot.lower()] = Account(bot, self.next_id(), "Bot")
         return app.id, key
 
     def install(
@@ -407,7 +409,7 @@ class FakeGitHub(FakeServer):
         return reply(200, data, {"X-OAuth-Scopes": ", ".join(scopes)})
 
     def _account(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        account = self.accounts.get(m["login"].lower())
+        account = self.accounts.get(unquote(m["login"]).lower())
         return reply(200, account.brief()) if account else reply(404, {"message": "Not Found"})
 
     def _org(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:

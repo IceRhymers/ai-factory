@@ -205,7 +205,9 @@ The private key sits with the other tokens in
 `~/.config/ai-factory/<factory>/env`, and the OAuth secret in the factory's
 profile in `~/.config/ai-factory/<factory>/databrickscfg`, a file of its own
 that the factory host names in `DATABRICKS_CONFIG_FILE`, not in
-`~/.databrickscfg`. In `owner` mode your login is another profile in that file.
+`~/.databrickscfg`. In `owner` mode your login is another profile in that file,
+and its tokens are in a plaintext file under the factory `HOME`, not the OS
+keyring ([operations.md](operations.md#whose-login-runs-inference)).
 All are readable only by the factory's Unix user. No person's GitHub login is
 used once the factory runs, nor, in `principal` mode, any person's Databricks
 login; the factory host's own config keeps the owner's own setup out

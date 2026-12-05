@@ -1,9 +1,13 @@
 """The machine paths, per factory, under the factory host's Unix user.
 
 The table is in docs/design/m1-plan.md (Machine paths). Directories are
-`0700`, and files that hold a secret `0600`.
+`0700`, and files that hold a secret `0600`. The home is the Unix user's, from
+the password database, not `$HOME`: the factory host runs `aif credential`
+with a `HOME` of its own.
 """
 
+import os
+import pwd
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +18,15 @@ from ai_factory.provision.state import atomic_write
 PLATFORMS = ("darwin", "linux")
 PRIVATE_DIR = 0o700
 SECRET_FILE = 0o600
+SOCKET_PATH = {"darwin": 104, "linux": 108}
+"""A Unix socket's path limit, in bytes, with its NUL."""
+TMUX_SOCKET = len("/omnigent-terminal-XXXXXXXX/tmux.sock")
+"""What Omnigent adds to `TMPDIR` for a terminal's tmux socket."""
+
+
+def user_home() -> Path:
+    """This Unix user's home, from the password database."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
 @dataclass(frozen=True)
@@ -108,6 +121,20 @@ class Paths:
     def state(self) -> Path:
         """The host's log, and the Brain's store (M2)."""
         return self.home / ".local" / "state" / "ai-factory" / self.factory
+
+    @property
+    def host_log(self) -> Path:
+        return self.state / "host.log"
+
+    @property
+    def tmp(self) -> Path:
+        """The factory host's `TMPDIR`: its own, or `/tmp` when that is too long
+        for a tmux socket in it. Omnigent makes each terminal's directory there
+        private."""
+        own = self.state / "tmp"
+        if len(os.fsencode(own)) + TMUX_SOCKET < SOCKET_PATH[self.platform]:
+            return own
+        return Path("/tmp")
 
     @property
     def cache(self) -> Path:

@@ -1,5 +1,6 @@
 """Running the CLIs aif borrows your logins from (`gh`, `databricks`) and `git`
-and `uv`, behind one signature that tests replace."""
+and `uv`, behind one signature that tests replace; and, on your terminal, the
+one that signs you in."""
 
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -52,3 +53,14 @@ def run(
     except FileNotFoundError:
         return Result(MISSING, "", f"{args[0]} isn't installed, or isn't on PATH")
     return Result(done.returncode, done.stdout, done.stderr)
+
+
+def interactive(args: Sequence[str], env: Mapping[str, str] | None = None) -> int:
+    """Run a command on your terminal, its output uncaptured, and give its exit
+    code: `MISSING` for one that isn't installed."""
+    try:
+        return subprocess.run(
+            list(args), env=dict(env) if env is not None else None, check=False
+        ).returncode
+    except FileNotFoundError:
+        return MISSING

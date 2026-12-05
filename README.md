@@ -47,7 +47,7 @@ uv run aif render --check --spec examples/acme/factory.yaml
 | `aif validate [--json]` | Checks `factory.yaml` against the [validation rules](docs/design/factory-spec.md#validation-rules), rendering the bundles in memory so Omnigent's loader can check them. Writes nothing |
 | `aif render [--check]` | Writes the generated files into the factory repo: `PROTOCOL.md`, `bundles/`, `automations/`, `docs/pipeline.dot` and `.svg`, and `.github/workflows/check.yml`. `--check` writes nothing and fails if one is stale |
 | `aif schema` | Prints the spec's JSON Schema, also in [`schema/`](schema/factory-spec.v1.json) for editors |
-| `aif doctor [--json]` | Checks that the Omnigent server, your `gh` and Databricks logins, the factory's names and GitHub repos, org-managed harness config, the models, the tools and this machine are ready for `aif apply`, with a fix for each problem. Writes nothing |
+| `aif doctor [--json]` | Checks that the Omnigent server, your `gh` and Databricks logins, the factory's names and GitHub repos, org-managed harness config, the models, the tools and this machine are ready for `aif apply`, then what `aif apply` has made, with a fix for each problem. Writes nothing but the sandbox check's agent and session, which it deletes |
 | `aif plan [--only <provider>] [--json] [--detailed-exitcode]` | Reads the live state of each resource and prints the changes. Writes nothing but `.aif/state.json` |
 | `aif apply [--only <provider>] [--prune] [--yes]` | Shows the plan, asks once, then applies it. Exits 3 when a step waits on someone else; run it again once they are done. `--ai-factory-source <git url>@<commit>` names the `ai-factory` a new factory repo pins, when this `aif` wasn't installed from git |
 

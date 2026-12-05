@@ -1,0 +1,38 @@
+# expect: 1 roles.custom.doctor
+# A custom role with the name of aif doctor's agent.
+spec_version: 1
+
+factory:
+  name: mini
+
+repos:
+  factory:
+    name: example-org/mini-factory
+  monorepo:
+    name: example-org/mini-monorepo
+
+identity:
+  databricks:
+    workspace: https://example.cloud.databricks.com
+
+inference:
+  models:
+    strong: system.ai.claude-opus-4-8
+    fast: system.ai.claude-sonnet-4-6
+
+trust:
+  owner: alice
+
+roles:
+  foreman:   {}
+  builder:   {}
+  reviewer:  {}
+  ci_medic:  {}
+  release:   {}
+  clarifier: {}
+  janitor:   {}
+  custom:
+    doctor:
+      description: Checks things
+      prompt: roles/doctor.md
+      wiring: daily

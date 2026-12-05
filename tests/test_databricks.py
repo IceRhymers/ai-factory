@@ -566,6 +566,27 @@ def test_retiring_keeps_the_files_other_profiles(applied: World) -> None:
     assert applied.file.read_text() == f"[other]\nhost = {OTHER}\n\n"
 
 
+def test_retiring_removes_a_file_of_no_other_profiles(applied: World) -> None:
+    """The CLI's settings, and the empty `[DEFAULT]` its logins add, are no profiles."""
+    text = applied.file.read_text()
+    applied.file.write_text(f"[DEFAULT]\n\n[__settings__]\nauth_storage = plaintext\n\n{text}")
+    dbx.retire(applied.context())
+    assert not applied.file.exists()
+
+
+def test_a_setting_keeps_the_files_profiles(tmp_path: Path) -> None:
+    path = tmp_path / "databrickscfg"
+    path.write_text(f"[other]\nhost = {OTHER}\n")
+    dbx.write_setting(path, "auth_storage", "plaintext")
+    want = f"[other]\nhost = {OTHER}\n\n[__settings__]\nauth_storage = plaintext\n\n"
+    assert path.read_text() == want
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    dbx.write_setting(path, "auth_storage", "plaintext")
+    assert path.read_text() == want
+    assert dbx.remove_profile(path, "other")
+    assert not path.exists()
+
+
 def test_retiring_as_its_manager_waits_for_an_admin(applied: World) -> None:
     principal = applied.principal()
     applied.login("bob")

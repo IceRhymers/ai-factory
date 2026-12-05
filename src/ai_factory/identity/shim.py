@@ -53,15 +53,19 @@ def text(factory: str, aif: str) -> str:
     return _TEMPLATE.format(factory=shlex.quote(factory), aif=shlex.quote(aif))
 
 
+def current(path: Path, factory: str, aif: str) -> bool:
+    """Whether the shim at `path` is this one, and `0755`."""
+    try:
+        same = path.read_text(encoding="utf-8") == text(factory, aif)
+        return same and path.stat().st_mode & 0o777 == MODE
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def write(path: Path, factory: str, aif: str) -> bool:
     """Write the shim, `0755` in a `0700` directory. Returns whether it changed."""
-    want = text(factory, aif)
-    try:
-        same = path.read_text(encoding="utf-8") == want and path.stat().st_mode & 0o777 == MODE
-    except (OSError, UnicodeDecodeError):
-        same = False
-    if same:
+    if current(path, factory, aif):
         return False
     private_dir(path.parent)
-    atomic_write(path, want, mode=MODE)
+    atomic_write(path, text(factory, aif), mode=MODE)
     return True

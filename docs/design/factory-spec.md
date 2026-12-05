@@ -224,7 +224,8 @@ brain:
    and fields for a later milestone (`tracker.kind: jira`, a non-empty
    `agents.guardrails`), which fail as not supported yet. Fields that don't
    apply fail too: `stacks` with `mode: adopt`, and the Jira-only tracker
-   fields on a GitHub tracker. A custom role can't take a catalog role's name.
+   fields on a GitHub tracker. A custom role can't take a catalog role's name,
+   or `doctor`, which names `aif doctor`'s own agent, `<factory>-doctor`.
 2. Every lifecycle state the spec uses has a lane and an enabled role that
    moves items out of it (for example, a `kind: test` check needs an enabled
    tester or custom check role, and `ready` needs the builder). The same
