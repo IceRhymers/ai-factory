@@ -114,6 +114,7 @@ tests/
                         commands aif runs, with real git against the fake GitHub's bare repos
   golden/monorepo/      the monorepo's files for acme, which creates one, and for a spec
                         that adopts one
+  golden/plans/         what plan and apply print, for the same two
   live/                 opt-in: `pytest -m live` against real systems
 ```
 
@@ -189,11 +190,15 @@ databricks
   · rate limits   strong, fast             later (M4)
   · connections   slack, jira, glean       later (M4)
 host
-  + host          acme                     clone, HOME, host.env, gateway provider, launchd unit
+  + host          acme                     clone, HOME, host.env, Omnigent config, launchd unit
 omnigent
   + agents        acme-foreman             and 12 more
   + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
   + automations   acme:tick                and 4 more; paused
+
+Waiting on someone else:
+  principal acme-factory: ask a workspace admin to create the service principal acme-factory, with the workspace-consume entitlement, and to make you its manager
+    https://acme.cloud.databricks.com/settings/workspace/identity-and-access/service-principals
 ```
 
 `+` creates, `~` updates, `-` deletes (with `--prune` only), `!` waits on
@@ -368,10 +373,10 @@ session, which it deletes.
 | Test | Checks |
 |---|---|
 | Clients | each call against its fake; errors and logs carry no token; retries on `5xx`, on GitHub's secondary rate limit, and on a new principal's refused token requests (S10). A check of a secret made earlier retries only S10's `400`, so a wrong secret fails at once |
-| Plan | golden plans for each sample spec against empty fakes and fully applied ones; `--only`; the later rows; `--json` |
-| Apply | the order; a second apply is a no-op; exit 3 at each admin step, and the re-run continues; `--prune` deletes only what the spec dropped; nothing is deleted without it |
+| Plan | a golden transcript for acme, and for a spec that adopts its monorepo: `plan`, each `--only` and `--json` against empty fakes, then `apply`, then the same plans once applied. The later rows. The sample [above](#commands) is checked against what `plan` prints |
+| Apply | every provider, in order; a second apply changes nothing. Exit 3 at each wait on someone else: an install request, the principal, and its manager. Exit 1 when the App flow's wait runs out. Each re-run carries on where the last stopped. `--prune` deletes only what the spec dropped, and nothing is deleted without it |
 | GitHub | the first commits and the adopt PR, with real git against the fake GitHub's bare repos; the monorepo's files for acme and for a spec that adopts one (golden files); the D6 warnings, the clashes, GitHub Free, and the waits for write access and for an admin |
-| Isolation | two factories, and agents, projects, automations and sessions of your own, on one fake Omnigent server and one fake GitHub. Neither factory's `apply`, `--prune` or `retire` touches the other's or yours |
+| Isolation | two factories beside things of your own on the same fakes: a repo and an App in the factory's org, a principal, a host, agents, a project, an automation, sessions (one in a factory's project) and files. Neither factory's `apply` or `--prune` changes anything but its own, or starts another's unit. T9 adds `retire` |
 | Retire | the steps' order; what each `keep` leaves; a re-run after a stop; `--confirm`; the refusals |
 | App | the manifest flow and the install page, with a test browser against the fake GitHub; the App's lines and key on the machine; the waits for an owner, a request to install and a wrong installation; the stops: a name taken, a key missing or refused, the wait running out |
 | Databricks | the principal, its entitlement and its secret against the fake workspace, as an admin and as someone who isn't; the profile, `0600`, with the file's other profiles kept; the waits for an admin and for a manager; the profiles that get a new secret; a lost state; several principals by the name; retiring; doctor's check of the principal |
@@ -401,8 +406,8 @@ leave a new offline host each time.
 | T5 | The principal: create it, or wait for an admin; its entitlement and secret | M | `aif apply --only databricks` creates it, and a token from its profile is the principal's |
 | T6 | The factory host: the venv, the clone and its git config, the factory `HOME`, `host.env`, the Omnigent config and its provider, the owner login, the unit | L | the test factory's host connects under launchd, comes back with the same host id after a restart, and doctor's host checks pass |
 | T7 | Omnigent: the tokens, agents, projects with Plan's config, and paused automations | M | done-when item 4 holds |
-| T8 | `apply` end to end: every provider in order, the waits and the re-run, `--prune`, the isolation tests | M | done-when items 2, 3 and 5 hold on the test factories |
-| T9 | `aif retire --list [--write]` and `--apply`, and the minimal drain | M | done-when items 6 and 7 hold |
+| T8 | `apply` end to end: every provider in order, the waits and the re-run, `--prune`, the isolation tests | M | done-when items 2 and 3 hold on the test factories, and item 5 for `apply` and `--prune` |
+| T9 | `aif retire --list [--write]` and `--apply`, and the minimal drain | M | done-when items 6 and 7 hold, and item 5 for `retire` |
 | T10 | The done-when run, `principal` mode included, and the docs | M | the done-when list at the top holds; the docs match what was built |
 
 **T0's checks.** All eight ran on 2026-12-04; the results are in
