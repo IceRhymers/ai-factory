@@ -3,7 +3,8 @@
 Managed config wins over what Omnigent passes a harness (spike S10), so it
 decides whose route and login inference uses, and whether bypass mode is on.
 This reads it to say what it sets. It never changes it, and keeps no values,
-since they may hold secrets or internal URLs: only the keys.
+since they may hold secrets or internal URLs: only the keys, and the command
+of the token helper it names, which doctor runs but never shows.
 
 | Source | macOS | Linux |
 |---|---|---|
@@ -29,7 +30,7 @@ import plistlib
 import re
 import tomllib
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,9 @@ CLAUDE_ROUTE_ENV = re.compile(
 )
 """Environment variables that do the same."""
 CLAUDE_BYPASS = ("permissions", "disableBypassPermissionsMode")
+CLAUDE_HELPER = "apiKeyHelper"
+CLAUDE_HELPER_SHELL = "/bin/sh"
+"""The shell Claude Code runs `apiKeyHelper` in."""
 
 CODEX_ROUTE_CONFIG = frozenset(
     {
@@ -101,6 +105,10 @@ class Source:
     """The keys that turn bypass mode off."""
     error: str | None = None
     """Why it couldn't be read."""
+    helper: tuple[str, ...] = field(default=(), repr=False)
+    """The command that gives the pinned route its token: Claude Code's
+    `apiKeyHelper`, as its shell runs it, or the `auth` command of Codex's
+    `model_provider`. Never shown."""
 
     @property
     def others(self) -> tuple[str, ...]:
@@ -166,7 +174,9 @@ def _claude_settings(where: str, data: Mapping[str, Any]) -> Source:
         if isinstance(permissions, Mapping) and permissions.get(CLAUDE_BYPASS[1]) == "disable"
         else ()
     )
-    return Source("claude-native", where, tuple(keys), tuple(pins), bypass_off)
+    script = data.get(CLAUDE_HELPER)
+    helper = (CLAUDE_HELPER_SHELL, "-c", script) if isinstance(script, str) and script else ()
+    return Source("claude-native", where, tuple(keys), tuple(pins), bypass_off, helper=helper)
 
 
 # Codex
@@ -221,7 +231,23 @@ def _codex_source(
             )
             if k in data and data[k] != wanted
         ]
-    return Source("codex-native", where, tuple(data), pins, tuple(bypass))
+    helper = () if requirements else _codex_helper(data)
+    return Source("codex-native", where, tuple(data), pins, tuple(bypass), helper=helper)
+
+
+def _codex_helper(data: Mapping[str, Any]) -> tuple[str, ...]:
+    """The `auth` command and args of the `model_provider` config names."""
+    name, providers = data.get("model_provider"), data.get("model_providers")
+    if not (isinstance(name, str) and isinstance(providers, Mapping)):
+        return ()
+    provider = providers.get(name)
+    auth = provider.get("auth") if isinstance(provider, Mapping) else None
+    if not isinstance(auth, Mapping):
+        return ()
+    command, args = auth.get("command"), auth.get("args", [])
+    if not (isinstance(command, str) and command) or _strings(args) != args:
+        return ()
+    return (command, *args)
 
 
 def _strings(value: Any) -> list[str]:

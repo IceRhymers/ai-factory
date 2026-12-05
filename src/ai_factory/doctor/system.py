@@ -44,8 +44,13 @@ class System:
     physical_memory: Callable[[], int | None] = physical_memory
     listening: Callable[[str, int], bool] = listening
 
-    def command(self, args: Sequence[str], env: Mapping[str, str] | None = None) -> Result:
-        return (self.run or command.run)(args, env=env)
+    def command(
+        self,
+        args: Sequence[str],
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> Result:
+        return (self.run or command.run)(args, env=env, timeout=timeout)
 
     def memory(self) -> int | None:
         """The memory sessions can use, in bytes: the machine's, or a

@@ -102,7 +102,12 @@ class Git:
         self.calls: list[tuple[list[str], Path | None]] = []
 
     def __call__(
-        self, args: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+        self,
+        args: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> Result:
         self.calls.append((list(args), cwd))
         if args[1] == self.fails:
@@ -221,7 +226,11 @@ def test_uv_lock(tmp_path: Path) -> None:
     calls: list[tuple[list[str], Path | None]] = []
 
     def uv(
-        args: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+        args: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> Result:
         calls.append((list(args), cwd))
         assert cwd is not None

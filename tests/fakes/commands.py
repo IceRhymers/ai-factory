@@ -52,6 +52,7 @@ class Call:
     args: list[str]
     cwd: Path | None
     env: Mapping[str, str] | None
+    timeout: float | None = None
 
 
 @dataclass
@@ -115,9 +116,10 @@ class Commands:
         *,
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> Result:
         args = list(args)
-        self.calls.append(Call(args, cwd, env))
+        self.calls.append(Call(args, cwd, env, timeout))
         if tuple(args) in self.replies:
             return self.replies[tuple(args)]
         if args[:1] == ["git"]:

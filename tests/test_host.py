@@ -2,7 +2,7 @@
 service manager of the test's own: the clone, the factory `HOME`, `host.env`,
 the Omnigent config and the unit, your login in owner mode, restarts, the
 host's id, retiring, and doctor's checks of the host, its sandbox and its
-unit."""
+unit, and of the managed token helpers it runs with `host.env`."""
 
 import functools
 import os
@@ -22,8 +22,10 @@ from ruamel.yaml import YAML
 from typer.testing import CliRunner, Result
 
 from ai_factory.cli import app as cli
+from ai_factory.clients.command import MISSING, TIMED_OUT
+from ai_factory.clients.http import REDACTED, redact
 from ai_factory.doctor import checks
-from ai_factory.doctor.checks import BUBBLEWRAP, Doctor
+from ai_factory.doctor.checks import Doctor
 from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
 from ai_factory.identity import shim
@@ -241,9 +243,15 @@ class World:
         state = State.load(self.root, spec.factory.name)
         return Context(spec, self.root, tree, state, self.paths, self.clients(spec), echo=_ignore)
 
-    def doctor(self, *, omnigent: bool = True, databricks: bool = True) -> dict[str, Found]:
-        """doctor's checks of the host, its sandbox and its unit: each
-        finding's result, message and fix, by check."""
+    def doctor(
+        self,
+        *,
+        omnigent: bool = True,
+        databricks: bool = True,
+        keys: Sequence[str] = HOST_CHECKS,
+    ) -> dict[str, Found]:
+        """doctor's checks of the host, its sandbox and its unit, or of `keys`:
+        each finding's result, message and fix, by check."""
         spec, tree = self.loaded()
         state = State.load(self.root, spec.factory.name)
         d = Doctor(
@@ -259,7 +267,7 @@ class World:
         )
         found: dict[str, Found] = {}
         for key, _, run in checks.SETUP:
-            if key not in HOST_CHECKS:
+            if key not in keys:
                 continue
             try:
                 found[key] = [(f.status, f.message, f.fix) for f in run(d)]
@@ -568,8 +576,7 @@ def test_doctors_agent(acme: World, sandbox: str) -> None:
     assert "guardrails" not in config
     assert config["executor"]["auth"] == {"type": "provider", "name": "acme"}
     assert not any(on for on in config["tool_groups"].values())
-    want = {"type": "none"} if sandbox == "none" else {}
-    assert config["os_env"] == {"sandbox": want}
+    assert config["os_env"] == {"sandbox": {"type": "none"}}
     assert agent.name == "acme-doctor"
 
 
@@ -1145,8 +1152,14 @@ def test_retiring_in_owner_mode(solo: World, keep: tuple[str, ...]) -> None:
 # doctor
 
 WRITABLE = pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any directory")
-"""The sandbox's stand-in is a directory its user can't write to."""
+"""A sandbox's stand-in is a directory its user can't write to."""
 SHELL = "/v1/sessions/[^/]+/resources/environments/default/shell"
+NO_SANDBOX = (
+    "warn",
+    "the factory's sessions run in the clone with no Omnigent sandbox, so they can reach "
+    "whatever your user can",
+    checks.BOUNDARY,
+)
 
 
 @pytest.fixture
@@ -1156,14 +1169,21 @@ def ready(applied: World) -> World:
     return applied
 
 
-def confined(paths: Paths, sessions: list[Json] | None = None, sh: str = "/bin/sh") -> Shell:
-    """A session's shell in Omnigent's sandbox, as far as the probe can tell:
-    the factory's state directory can't be written to. It keeps the sessions
-    it ran in."""
+def kept(sessions: list[Json]) -> Shell:
+    """A session's shell, as the fake runs it, that keeps the sessions it ran in."""
 
     def shell(session: Json, command: str, timeout: int) -> Json:
-        if sessions is not None:
-            sessions.append(dict(session))
+        sessions.append(dict(session))
+        return run_shell(session, command, timeout)
+
+    return shell
+
+
+def confined(paths: Paths, sh: str = "/bin/sh") -> Shell:
+    """A session's shell in a sandbox, as far as the probe can tell: the
+    factory's state directory can't be written to."""
+
+    def shell(session: Json, command: str, timeout: int) -> Json:
         mode = stat.S_IMODE(paths.state.stat().st_mode)
         paths.state.chmod(0o500)
         try:
@@ -1196,11 +1216,10 @@ def test_doctor_checks_nothing_before_apply(acme: World) -> None:
     assert acme.doctor() == {"host": [], "sandbox": [], "services": []}
 
 
-@WRITABLE
 def test_doctor_passes_the_factory_host(ready: World) -> None:
     paths = ready.paths
     sessions: list[Json] = []
-    ready.omnigent.shell = confined(paths, sessions)
+    ready.omnigent.shell = kept(sessions)
     found = ready.doctor()
     assert found["host"] == [
         ("pass", "the factory host acme is connected to http://127.0.0.1:6767", None),
@@ -1223,14 +1242,7 @@ def test_doctor_passes_the_factory_host(ready: World) -> None:
         ),
         ("pass", "no plugins, hooks, MCP servers or skills in the factory HOME", None),
     ]
-    assert found["sandbox"] == [
-        (
-            "pass",
-            "a session on the factory host runs in the clone, in Omnigent's sandbox, which "
-            f"keeps it out of {paths.state}",
-            None,
-        )
-    ]
+    assert found["sandbox"] == [NO_SANDBOX]
     assert found["services"] == [
         ("pass", "systemd runs the factory host, as ai-factory-acme-host", None)
     ]
@@ -1412,11 +1424,9 @@ def test_doctor_on_whom_the_principals_profile_mints_for(ready: World) -> None:
     ]
 
 
-@WRITABLE
 def test_doctor_in_owner_mode(solo: World) -> None:
     solo.applied()
     paths = solo.paths
-    solo.omnigent.shell = confined(paths)
     where = f"the profile solo-owner in {paths.databricks_file}"
     solo.mints(solo.databricks_token)
     found = solo.doctor()
@@ -1426,7 +1436,7 @@ def test_doctor_in_owner_mode(solo: World) -> None:
         f"the factory host's auth_command mints tokens for you, alice, from {where}",
         None,
     )
-    assert statuses(found["sandbox"]) == ["pass"]
+    assert found["sandbox"] == [NO_SANDBOX]
     assert found["services"] == [
         ("pass", "launchd runs the factory host, as ai-factory-solo-host", None)
     ]
@@ -1443,6 +1453,86 @@ def test_doctor_in_owner_mode(solo: World) -> None:
         f"whose tokens {where} mints: not checked, since your Databricks login failed",
         None,
     )
+
+
+CLAUDE_HELPER = ("/bin/sh", "-c", "org-token --for claude")
+CODEX_HELPER = ("org-token", "--for", "codex")
+MANAGED = (*HOST_CHECKS, "managed")
+
+
+def _ran(world: World, *helpers: tuple[str, ...]) -> list[tuple[tuple[str, ...], Any, Any]]:
+    """The helpers' runs: each one's command, environment and timeout."""
+    calls = world.commands.calls
+    return [(tuple(c.args), c.env, c.timeout) for c in calls if tuple(c.args) in helpers]
+
+
+def test_doctor_runs_managed_token_helpers_in_owner_mode(solo: World) -> None:
+    claude = solo.root / "Library/Application Support/ClaudeCode/managed-settings.json"
+    codex = solo.root / "etc/codex/managed_config.toml"
+    claude.parent.mkdir(parents=True)
+    claude.write_text('{"apiKeyHelper": "org-token --for claude"}')
+    codex.parent.mkdir(parents=True)
+    codex.write_text(
+        'model_provider = "org"\n[model_providers.org.auth]\n'
+        'command = "org-token"\nargs = ["--for", "codex"]\n'
+    )
+    pinned = [
+        (
+            "warn",
+            f"Claude Code: {claude} pins inference with apiKeyHelper: claude-native agents use "
+            "its route and login, not the factory's workspace",
+            None,
+        ),
+        (
+            "warn",
+            f"Codex: {codex} pins inference with model_provider and model_providers: "
+            "codex-native agents use its route and login, not the factory's workspace",
+            None,
+        ),
+    ]
+    assert solo.doctor(keys=MANAGED)["managed"] == pinned
+    assert _ran(solo, CLAUDE_HELPER, CODEX_HELPER) == []
+    solo.applied()
+    solo.mints(solo.databricks_token)
+    solo.commands.say(CLAUDE_HELPER, "managed-claude-token\n")
+    solo.commands.say(CODEX_HELPER, "managed-codex-token\n")
+    assert solo.doctor(keys=MANAGED)["managed"] == pinned
+    env = fh.parse_host_env(solo.paths.host_env.read_text())
+    timeout = checks.HELPER_TIMEOUT
+    assert _ran(solo, CLAUDE_HELPER, CODEX_HELPER) == [
+        (CLAUDE_HELPER, env, timeout),
+        (CODEX_HELPER, env, timeout),
+    ]
+    assert redact("managed-claude-token, managed-codex-token") == f"{REDACTED}, {REDACTED}"
+    gives_none = (
+        f"Claude Code: {claude} pins inference with apiKeyHelper, and its token helper gives "
+        "no token on the factory host ({}): claude-native agents' turns would fail"
+    )
+    for code, stdout, why in [
+        (1, "half-a-token\n", "it exits 1"),
+        (0, "\n", "it prints nothing"),
+        (MISSING, "", "its command isn't found"),
+        (TIMED_OUT, "", "it didn't finish within 30 seconds"),
+    ]:
+        solo.commands.say(CLAUDE_HELPER, stdout, code, stderr="no profile for you\n")
+        assert solo.doctor(keys=MANAGED)["managed"] == [
+            ("fail", gives_none.format(why), checks.UNMANAGED),
+            pinned[1],
+        ]
+    solo.paths.host_env.unlink()
+    solo.commands.calls.clear()
+    assert solo.doctor(keys=MANAGED)["managed"] == pinned
+    assert _ran(solo, CLAUDE_HELPER, CODEX_HELPER) == []
+
+
+def test_doctor_runs_no_managed_token_helper_in_principal_mode(ready: World) -> None:
+    settings = ready.root / "etc/claude-code/managed-settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"apiKeyHelper": "org-token --for claude"}')
+    ((status, message, fix),) = ready.doctor(keys=MANAGED)["managed"]
+    assert (status, fix) == ("fail", checks.ELSEWHERE)
+    assert message.endswith("would run on its route and login, not as the factory's principal")
+    assert _ran(ready, CLAUDE_HELPER) == []
 
 
 def test_doctor_warns_of_what_the_factory_home_gives_every_agent(ready: World) -> None:
@@ -1479,21 +1569,11 @@ def test_doctor_warns_of_what_the_factory_home_gives_every_agent(ready: World) -
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_doctor_on_a_sandbox_that_doesnt_confine(tmp_path: Path, platform: str) -> None:
+def test_doctor_warns_of_sessions_with_no_sandbox(tmp_path: Path, platform: str) -> None:
     world = _world(tmp_path, "acme", platform)
     world.applied()
     world.mints(world.principal())
-    fix = (
-        BUBBLEWRAP if platform == "linux" else f"see the factory host's log, {world.paths.host_log}"
-    )
-    assert world.doctor()["sandbox"] == [
-        (
-            "fail",
-            f"a session on the factory host can write to {world.paths.state}, though "
-            "agents.sandbox is default, so Omnigent's sandbox should keep it out",
-            fix,
-        )
-    ]
+    assert world.doctor()["sandbox"] == [NO_SANDBOX]
     assert world.omnigent.state.agents == {}
 
 
@@ -1504,21 +1584,22 @@ def test_doctor_on_a_host_with_no_sandbox(ready: World) -> None:
         ("pass", "a session on the factory host runs in the clone, with no sandbox", None)
     ]
     ready.omnigent.shell = confined(ready.paths)
-    assert failures(ready.doctor()["sandbox"]) == [
+    confined_too = [
         (
             f"a session on the factory host can't write to {ready.paths.state}, though "
-            "agents.sandbox is none",
+            "aif doctor's agent declares no sandbox",
             f"see the factory host's log, {ready.paths.host_log}",
         )
     ]
+    assert failures(ready.doctor()["sandbox"]) == confined_too
+    ready.edit("  sandbox: none    ", "  sandbox: default ")
+    assert failures(ready.doctor()["sandbox"]) == confined_too
 
 
-@WRITABLE
 def test_doctor_waits_for_the_sessions_runner(ready: World) -> None:
-    ready.omnigent.shell = confined(ready.paths)
     ready.sleeps.clear()
     ready.omnigent.fail("POST", SHELL, status=409, times=2)
-    assert statuses(ready.doctor()["sandbox"]) == ["pass"]
+    assert ready.doctor()["sandbox"] == [NO_SANDBOX]
     assert ready.sleeps == [2.0, 2.0]
     ready.sleeps.clear()
     ready.omnigent.fail("POST", SHELL, status=409, times=3)
@@ -1543,21 +1624,20 @@ def test_doctor_on_what_the_sandbox_probe_prints(ready: World) -> None:
         (answers("{clone}\nmaybe\n"), "the sandbox probe printed 'maybe', not on or off", log),
         (
             answers(timed_out=True, exit_code=-1),
-            "a command didn't finish within 30 seconds in the sandbox on the factory host",
+            "a command didn't finish within 30 seconds in a session on the factory host",
             log,
         ),
         (
-            answers(exit_code=1, stderr="bwrap: No permissions to create new namespace\n"),
-            "a command fails in the sandbox on the factory host: bwrap: No permissions to "
-            "create new namespace",
-            BUBBLEWRAP,
+            answers(exit_code=1, stderr="sh: 1: no such file\n"),
+            "a command fails in a session on the factory host: sh: 1: no such file",
+            log,
         ),
     ]
     for shell, message, fix in cases:
         ready.omnigent.shell = shell
         assert ready.doctor()["sandbox"] == [("fail", message, fix)]
-    ready.omnigent.shell = answers("{clone}\non\n")
-    assert statuses(ready.doctor()["sandbox"]) == ["pass"]
+    ready.omnigent.shell = answers("{clone}\noff\n")
+    assert ready.doctor()["sandbox"] == [NO_SANDBOX]
 
 
 @WRITABLE
@@ -1565,12 +1645,12 @@ def test_doctor_on_what_the_sandbox_probe_prints(ready: World) -> None:
     "sh", [s for s in ("/bin/sh", "/bin/dash", "/bin/bash") if os.access(s, os.X_OK)]
 )
 def test_the_sandbox_probe_in_each_shell(ready: World, sh: str) -> None:
-    ready.omnigent.shell = confined(ready.paths, sh=sh)
-    assert statuses(ready.doctor()["sandbox"]) == ["pass"]
     ready.omnigent.shell = functools.partial(run_shell, sh=sh)
-    ((message, _),) = failures(ready.doctor()["sandbox"])
-    assert message.startswith(f"a session on the factory host can write to {ready.paths.state}")
+    assert ready.doctor()["sandbox"] == [NO_SANDBOX]
     assert not (ready.paths.state / checks.PROBE).exists()
+    ready.omnigent.shell = confined(ready.paths, sh=sh)
+    ((message, _),) = failures(ready.doctor()["sandbox"])
+    assert message.startswith(f"a session on the factory host can't write to {ready.paths.state}")
 
 
 def test_doctor_on_a_missing_state_directory(ready: World) -> None:
@@ -1586,11 +1666,12 @@ def test_doctor_on_a_missing_state_directory(ready: World) -> None:
 
 
 def test_doctor_warns_of_what_it_cant_delete(ready: World) -> None:
-    ready.omnigent.shell = answers("{clone}\non\n")
+    ready.omnigent.shell = answers("{clone}\noff\n")
     ready.omnigent.fail("DELETE", "/v1/sessions/[^/]+", status=404)
     ready.omnigent.fail("DELETE", "/v1/agents/[^/]+", status=409)
     found = ready.doctor()["sandbox"]
-    assert statuses(found) == ["pass", "warn"]
+    assert found[0] == NO_SANDBOX
+    assert statuses(found) == ["warn", "warn"]
     assert found[1] == (
         "warn",
         "can't delete the agent acme-doctor on the Omnigent server",

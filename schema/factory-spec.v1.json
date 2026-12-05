@@ -41,7 +41,7 @@
         },
         "sandbox": {
           "default": "default",
-          "description": "`none` turns Omnigent's sandbox off, for a factory host that is itself a container.",
+          "description": "`none` renders `os_env.sandbox.type: none` into each bundle, for a factory host whose container or VM is its boundary. With `default` the bundles have no `os_env`, and Omnigent sandboxes only an agent that declares a sandbox, so their sessions are unconfined too, and `aif doctor` warns.",
           "enum": [
             "default",
             "none"

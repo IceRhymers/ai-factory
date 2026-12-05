@@ -1,7 +1,7 @@
 """The git aif runs, against real git and a fake GitHub's bare repos: what it
 reads of a checkout, its commits, pushes and clones, and their errors."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -128,9 +128,7 @@ def test_a_push_that_fails(tmp_path: Path, commands: Commands) -> None:
 
 
 def test_a_failure_is_redacted(tmp_path: Path) -> None:
-    def git(
-        args: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
-    ) -> Result:
+    def git(args: Sequence[str], **_: object) -> Result:
         url = "https://x-access-token:ghs_secretsecretsecret@github.com/example-org/things.git"
         return Result(128, "", f"fatal: unable to access '{url}': denied\n")
 
@@ -141,9 +139,7 @@ def test_a_failure_is_redacted(tmp_path: Path) -> None:
 
 
 def test_without_git(tmp_path: Path) -> None:
-    def missing(
-        args: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
-    ) -> Result:
+    def missing(args: Sequence[str], **_: object) -> Result:
         return Result(MISSING, "", "")
 
     git = Git(tmp_path, missing)

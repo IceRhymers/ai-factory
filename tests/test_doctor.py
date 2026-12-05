@@ -104,6 +104,7 @@ class World:
         *,
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> command.Result:
         return self.commands.get(tuple(args), command.Result(MISSING, "", ""))
 

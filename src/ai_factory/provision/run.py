@@ -28,6 +28,7 @@ from ai_factory.provision.databricks import DatabricksProvider
 from ai_factory.provision.github import GitHubProvider
 from ai_factory.provision.host import HostProvider
 from ai_factory.provision.model import PROVIDERS, SYMBOLS, Change, Plan
+from ai_factory.provision.omnigent import OmnigentProvider
 from ai_factory.provision.paths import user_home
 from ai_factory.provision.registration import Registration
 from ai_factory.render.pipeline import graphviz
@@ -43,7 +44,13 @@ WAITING = 3
 
 def providers() -> list[Provider]:
     """The providers this aif has. Each M1 task adds its own."""
-    return [GitHubProvider(), AppProvider(), DatabricksProvider(), HostProvider()]
+    return [
+        GitHubProvider(),
+        AppProvider(),
+        DatabricksProvider(),
+        HostProvider(),
+        OmnigentProvider(),
+    ]
 
 
 @dataclass
