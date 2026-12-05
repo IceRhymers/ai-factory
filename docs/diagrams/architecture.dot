@@ -29,7 +29,7 @@ digraph architecture {
   }
 
   subgraph cluster_omni {
-    label="Omnigent server (local 0.23+ for v1)"; style="rounded,filled"; fillcolor="#f5eefc"; color="#9a6bd6";
+    label="Omnigent server (local 0.24+ for v1)"; style="rounded,filled"; fillcolor="#f5eefc"; color="#9a6bd6";
     autos   [label="Automations (RRULE ≥ 10 min)\ntick · intake · clarify\nrelease · janitor"];
     foreman [label="Foreman agent\n(posts notices, dispatches;\nnever codes)"];
     workers [label="Role agents\nbuilder · reviewer · tester\nci_medic · release · scout …\n(full permissions, no policies;\nworkers in their own worktrees)"];

@@ -499,7 +499,7 @@ and Databricks file are its own, so no factory's profile sits in another's
 file, and its host going down stops only that factory. Spike S13b ran two
 factories with a host each on one server: their builders ran at the same
 time, each on its own host, and stopping one host left the other factory
-working. Omnigent 0.23 can't delete a connected host, so a host you retire
+working. Omnigent 0.24 can't delete a connected host, so a host you retire
 stays listed as offline.
 
 Factories on one machine may share a Unix user. Each has its own credentials,
@@ -554,7 +554,7 @@ can act as the factory.
 
 What stays:
 
-- the factory's Omnigent host, listed as offline, since Omnigent 0.23 can't
+- the factory's Omnigent host, listed as offline, since Omnigent 0.24 can't
   delete one;
 - the GitHub App, until an org owner or App manager does step 10;
 - the principals in the account, until an account admin deletes them, where

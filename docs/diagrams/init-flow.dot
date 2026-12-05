@@ -5,7 +5,7 @@ digraph initflow {
   node  [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor="#ffffff"];
   edge  [fontname="Helvetica", fontsize=9];
 
-  doctor    [label="1. doctor (code)\nOmnigent ≥ 0.23 · automations on · Inbox on\nhost + harnesses · gh auth · Databricks profile · MCP connections"];
+  doctor    [label="1. doctor (code)\nOmnigent ≥ 0.24 · automations on · Inbox on\nhost + harnesses · gh auth · Databricks profile · MCP connections"];
   connect   [label="2. connect (code + human)\nGitHub org/repos · Jira · Slack · Glean · Databricks"];
   crawl     [label="3. discover (AGENTIC)\nrepos, CI, review comments, release history,\nJira workflows, PRD/doc templates, where requests arrive\n→ discovery report with cited evidence", fillcolor="#fff3d6"];
   interview [label="4. interview (AGENTIC: the agent prompts the human)\nonly the gaps the crawl couldn't answer:\nintake sources · autonomy per gate · release · testing · limits", fillcolor="#fff3d6"];
