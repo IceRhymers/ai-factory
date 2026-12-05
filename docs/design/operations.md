@@ -152,11 +152,15 @@ How agents use them:
   workspace's `/ai-gateway/anthropic` route and Codex its
   `/ai-gateway/codex/v1` route (`wire_api: responses`), each with the
   factory's model names and the same `auth_command`: Omnigent's own token
-  helper, run with the Python of Omnigent's environment, with `--profile` and
-  `--host`. Omnigent hands that command to Claude Code as its `apiKeyHelper`
-  and to Codex as its provider's auth command, and both run it again for a
-  fresh token. The profile is the factory's M2M profile, or your own in
-  `owner` mode ([below](#whose-login-runs-inference)). A provider of kind
+  helper, run with the Python of Omnigent's environment, with `--profile`,
+  `--host`, and `DATABRICKS_CONFIG_FILE` set to the factory's file. Omnigent
+  hands that command to Claude Code as its `apiKeyHelper` and to Codex as its
+  provider's auth command, and both run it again for a fresh token. The
+  profile is the factory's M2M profile, or your own in `owner` mode
+  ([below](#whose-login-runs-inference)). Claude Code's tiers, `opus`,
+  `sonnet`, `haiku` and `fable`, are each pinned to the first of the spec's
+  models with the tier in its name, `inference.models` first; a tier none
+  names stays unpinned. A provider of kind
   `databricks`, or a bundle's `auth: {type: databricks}`, gives claude-native
   no route on a factory `HOME` (spikes S10 and S10d). The factory's `HOME`
   holds no per-user gateway setup state for the workspace: Omnigent would use
@@ -204,10 +208,32 @@ are the bot's.
 In `owner` mode `aif apply` runs `databricks auth login` for the factory host
 ([initializer.md](initializer.md#plan-and-apply), step 11), with the host's
 `HOME` and the factory's own Databricks file, since the host can't see your
-own profiles or their token cache. The login needs a browser:
-on a remote host, forward the login's callback port (8020) to your machine for
-it. After that the login renews itself: in spike S10d a running session went
+own profiles or their token cache. The login is the profile
+`<factory>-owner`, which `identity.databricks.profile` can't be. `aif` runs it
+without your `DATABRICKS_*` variables, so they can't send it to another
+workspace or profile, and makes the file `0600` after. The login needs a
+browser: on a remote host, forward the login's callback port (8020) to your
+machine for it. After that the login renews itself: in spike S10d a running session went
 past its first token's hour, and its next turn refreshed the token on the host.
+
+A limitation: in `owner` mode your login's tokens are in a plaintext file.
+From version 1.0 the Databricks CLI keeps them in the OS keyring by default,
+and under the host's own `HOME` there is none to use. On macOS that `HOME`
+has no default keychain: the login failed after the browser step, with
+`store token: keyring set timed out`, and left its profile behind
+([spike-results.md](spike-results.md#other-findings)). On Linux the keyring
+is D-Bus's Secret Service, which a headless host doesn't run. So before the
+login `aif apply` sets `auth_storage = plaintext` in the `[__settings__]`
+section of the factory's Databricks file. The CLI then keeps the tokens in
+`.databricks/token-cache.json` under the factory `HOME`, for the login and
+for every later run with that file, the host's included. The file is
+`0600`, under the `0700` factory `HOME`, but it holds a refresh token:
+whoever can read your files can mint tokens as you until it is revoked.
+Retiring the factory deletes it, unless it keeps your login (`--keep
+identities`). A profile that a failed login left behind is signed in again
+by the next `aif apply`. If macOS asks for a keychain while you sign in,
+click Cancel, not Reset To Defaults, which would set your own login keychain
+aside.
 
 ## Credential health
 
@@ -429,10 +455,12 @@ other work too, so a factory only ever touches what it created.
 **Isolation.** Factory sessions never run on the host your own sessions use,
 because that host loads your own setup and logins
 ([spike S10](spike-results.md#s10-factory-identities-in-a-session)). They run
-on their factory's own factory host, an `omnigent host --server <url>` started
-with its own config and data folders (`OMNIGENT_CONFIG_HOME`,
-`OMNIGENT_DATA_DIR`) and the factory-only environment that `aif apply` writes
-to `~/.config/ai-factory/<factory>/host.env`:
+on their factory's own factory host, which its unit starts as
+`omnigent host-service-entry --server <url>`, with the factory-only
+environment that `aif apply` writes to
+`~/.config/ai-factory/<factory>/host.env`. It also gives the host its own
+config and data folders (`OMNIGENT_CONFIG_HOME`, `OMNIGENT_DATA_DIR`) and a
+`TMPDIR` of the factory's own when the path is short enough for tmux:
 
 | Setting | Keeps out |
 |---|---|
