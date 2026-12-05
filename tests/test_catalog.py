@@ -34,6 +34,8 @@ CONTEXT = {
     "for_role",
     "automation",
     "version",
+    "projects",
+    "targets",
 }
 OMNIGENT_TOOLS = {"sys_session_get_info", "sys_session_list", "sys_session_get_history"}
 """Omnigent tools every bundle has; `sys_user_inbox_post` needs `user_inbox`."""

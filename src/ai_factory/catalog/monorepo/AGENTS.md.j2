@@ -1,0 +1,44 @@
+# How code is written here
+
+{{ spec.factory.display_name }} builds in this repo.
+This file binds its builders and reviewers, and anyone who works alongside
+them.
+
+## Layout
+
+{% if spec.repos.monorepo.mode == "create" %}
+| Path | Holds |
+|---|---|
+{% for project in projects %}
+| `{{ project.path }}/` | {{ project.summary }} |
+{% endfor %}
+| `projects/<name>/` | each new project, in a directory of its own, with its own `pyproject.toml` and tests |
+| `docs/` | ADRs, and the roadmap documents the product role reads |
+| `.github/` | the issue forms, the PR template and `ci.yml` |
+{% else %}
+This repo keeps its own layout. Describe it here: where each project lives,
+and how to run its tests.
+{% endif %}
+
+## Pull requests
+
+- Branch from `{{ spec.pipeline.base_branch }}`, one branch per item.
+- Keep a PR under {{ spec.pipeline.pr.max_changed_lines }} changed lines. Split bigger work into items of its own.
+- Say in the PR which item it delivers, as the PR template asks.
+- PRs are merged with `{{ spec.pipeline.pr.merge_method }}`, and their branches deleted.
+{% if spec.pipeline.pr.required_ci %}
+- These checks must pass first: {% for check in spec.pipeline.pr.required_ci %}`{{ check }}`{{ ", " if not loop.last else "" }}{% endfor %}.
+{% endif %}
+
+## Testing
+
+{% if spec.repos.monorepo.mode == "create" %}
+Each project under `projects/` with a `pyproject.toml` runs its tests with
+`uv run pytest`, in its directory; `ci.yml` runs them all. A project that is a
+Databricks Asset Bundle has a `databricks.yml`: check it with
+`databricks bundle validate` before you push.
+{% else %}
+Run the tests the way this repo's CI does, before you push. A project that is
+a Databricks Asset Bundle has a `databricks.yml`: check it with
+`databricks bundle validate`.
+{% endif %}

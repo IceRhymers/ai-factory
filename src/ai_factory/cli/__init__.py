@@ -253,6 +253,15 @@ def apply_command(
         bool, typer.Option("--prune", help="Also delete what the spec no longer has.")
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Apply without asking.")] = False,
+    ai_factory_source: Annotated[
+        str | None,
+        typer.Option(
+            "--ai-factory-source",
+            help="The ai-factory a new factory repo pins, as <git url>@<commit>. By default, "
+            "the commit this aif was installed from.",
+            metavar="URL@COMMIT",
+        ),
+    ] = None,
     databricks_profile: ProfileOption = None,
     spec: SpecOption = None,
     factory: FactoryOption = None,
@@ -260,7 +269,15 @@ def apply_command(
     """Plan, show the plan and ask once, then apply it one provider at a time.
     Exits 0 done, 1 failed, 3 stopped: waiting on someone else, whom it names."""
     machine = _machine(ctx)
-    with _provisioning(ctx, spec, factory, databricks_profile, prune=prune) as context:
+    with _provisioning(
+        ctx,
+        spec,
+        factory,
+        databricks_profile,
+        prune=prune,
+        dot=machine.dot(),
+        ai_factory_source=ai_factory_source,
+    ) as context:
         code = run.apply(context, machine.providers, only, confirm=_yes if yes else _ask)
     if code:
         raise typer.Exit(code)
@@ -296,14 +313,16 @@ def _provisioning(
     *,
     prune: bool = False,
     quiet: bool = False,
+    dot: str | None = None,
+    ai_factory_source: str | None = None,
 ) -> Iterator[Context]:
     """The context `plan` and `apply` run in. An invalid spec, an AifError or a
-    failed call exits 1."""
+    failed call exits 1. `dot` is Graphviz's, to draw the pipeline with."""
     machine = _machine(ctx)
     path = _found(ctx, spec, factory, run.FAILED)
     loaded = _load(path, run.FAILED)
     root = path.parent
-    checked = check(loaded, root)
+    checked = check(loaded, root, dot=dot)
     if checked.tree is None or loaded.spec is None:
         _report(loaded, checked.issues, err=True)
         raise typer.Exit(run.FAILED)
@@ -324,6 +343,8 @@ def _provisioning(
             clients,
             prune=prune,
             echo=(lambda line: typer.echo(line, err=True)) if quiet else typer.echo,
+            warn=_warn,
+            ai_factory_source=ai_factory_source,
         )
     except (AifError, HttpError) as error:
         _fail(error, run.FAILED)

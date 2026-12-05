@@ -1,0 +1,26 @@
+bundle:
+  name: acme-app
+
+resources:
+  apps:
+    app:
+      name: acme-${bundle.target}
+      description: A FastAPI app
+      source_code_path: ./src
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://acme.cloud.databricks.com
+  staging:
+    mode: production
+    workspace:
+      host: https://acme.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+  prod:
+    mode: production
+    workspace:
+      host: https://acme.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

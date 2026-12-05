@@ -1,0 +1,22 @@
+name: Bug
+description: Report something that is broken.
+labels:
+  - source:human
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: how-to-reproduce-it
+    attributes:
+      label: How to reproduce it
+      description: The steps, as exactly as you can.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Versions, links and logs.

@@ -1,0 +1,22 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+permissions:
+  contents: read
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Test each project
+        run: |
+          for project in projects/*/; do
+            if [ -f "$project/pyproject.toml" ]; then
+              echo "::group::$project"
+              (cd "$project" && uv run pytest) || exit 1
+              echo "::endgroup::"
+            fi
+          done

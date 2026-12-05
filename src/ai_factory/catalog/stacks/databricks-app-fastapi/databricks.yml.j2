@@ -1,0 +1,23 @@
+bundle:
+  name: {{ spec.factory.name }}-app
+
+resources:
+  apps:
+    app:
+      name: {{ spec.factory.name }}-${bundle.target}
+      description: A FastAPI app
+      source_code_path: ./src
+
+targets:
+{% for target in targets %}
+  {{ target.name }}:
+    mode: {{ target.mode }}
+{% if target.default %}
+    default: true
+{% endif %}
+    workspace:
+      host: {{ spec.identity.databricks.workspace }}
+{% if target.mode == "production" %}
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+{% endif %}
+{% endfor %}

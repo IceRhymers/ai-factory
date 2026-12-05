@@ -1,0 +1,15 @@
+[project]
+name = "app"
+version = "0.1.0"
+description = "A FastAPI app on Databricks Apps"
+requires-python = ">=3.11"
+dependencies = ["fastapi", "uvicorn"]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

@@ -1,8 +1,8 @@
 """`aif doctor`'s checks, and its output.
 
 The setup checks run before `aif apply`: the Omnigent server, your logins,
-the names the factory will use, org-managed harness config, the models, the
-tools and the machine. Each provider task adds the checks of what it
+the names the factory will use, its GitHub repos, org-managed harness config,
+the models, the tools and the machine. Each provider task adds the checks of what it
 creates (docs/design/m1-plan.md, `aif doctor`).
 
 Each check gives findings: a pass, a warning or a failure, with a fix for
@@ -26,8 +26,10 @@ from ai_factory.clients.http import HttpError
 from ai_factory.doctor import managed
 from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
+from ai_factory.provision import github as gh
 from ai_factory.provision import registration
 from ai_factory.provision.context import Clients
+from ai_factory.provision.git import Git
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.registration import Registration
 from ai_factory.provision.state import State
@@ -100,6 +102,8 @@ class Doctor:
     """Whether the Omnigent check read the server, with login off."""
     databricks_read: bool = False
     """Whether your Databricks login worked."""
+    github_read: bool = False
+    """Whether your `gh` login worked."""
 
     @cached_property
     def harnesses(self) -> list[Harness]:
@@ -230,6 +234,7 @@ def _github(d: Doctor) -> Finding:
         if error.status == 401:
             return failed("GitHub: GitHub refused your gh login's token", "run gh auth login")
         raise
+    d.github_read = True
     if scopes is None:
         return warned(
             f"GitHub: logged in to gh as {login}, with a token whose scopes GitHub doesn't list",
@@ -431,6 +436,32 @@ def _free_listen(d: Doctor) -> str:
 
 def _server(url: str) -> str:
     return url.rstrip("/").lower()
+
+
+# GitHub
+
+
+def github(d: Doctor) -> Iterator[Finding]:
+    """Whether `apply` can make the factory's repos where the spec names them:
+    you can create them, no repo of someone else's has their names, and a
+    monorepo to adopt has its base branch. Warns about what `apply` goes on
+    without: rulesets on GitHub Free, and what needs an admin of a repo."""
+    if not d.github_read:
+        yield skipped("the factory's repos: not checked, since your gh login failed")
+        return
+    live = gh.Live(d.spec, d.clients.github)
+    origin = Git(d.root, d.clients.run).origin()
+    problems = gh.problems(live, d.state, origin)
+    for problem in problems:
+        yield failed(problem.message, problem.fix)
+    if problems:
+        return
+    warnings = gh.warnings(live)
+    for warning in warnings:
+        yield warned(warning.message, warning.fix)
+    if not warnings:
+        repos = [f"{live.name(role)} {gh.status(live, d.state, role)}" for role in gh.ROLES]
+        yield passed(f"the factory's repos: {'; '.join(repos)}")
 
 
 # managed config
@@ -724,6 +755,7 @@ SETUP: tuple[tuple[str, str, CheckFunction], ...] = (
     ("omnigent", "Omnigent", omnigent),
     ("logins", "Your logins", logins),
     ("names", "Names", names),
+    ("github", "GitHub", github),
     ("managed", "Managed config", managed_config),
     ("models", "Models", models),
     ("tools", "Tools", tools),

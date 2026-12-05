@@ -1,9 +1,11 @@
-"""The GitHub client against the fake: your login, repos, labels, rulesets,
-issues and pins, the App with its JWT and installation tokens, and the
-manifest flow."""
+"""The GitHub client against the fake: your login, repos with their branches,
+files and pull requests, labels, rulesets, issues and pins, the App with its
+JWT and installation tokens, and the manifest flow."""
 
+import base64
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import jwt
 import pytest
@@ -127,6 +129,64 @@ def test_deleting_a_repo_needs_the_delete_repo_scope(world: World) -> None:
     assert raised.value.status == 403
     world.client(world.fake.add_user(ME, scopes=("repo", "delete_repo"))).delete_repo(f"{ORG}/old")
     assert world.fake.repo_data(f"{ORG}/old") is None
+
+
+def test_an_orgs_plan_is_shown_to_its_owners(world: World) -> None:
+    gh = world.client()
+    assert (gh.org(ORG) or {}).get("plan") == {"name": "team"}
+    world.fake.add_org("other-org", members=(ME,))
+    other = gh.org("other-org")
+    assert other is not None and "plan" not in other
+    assert gh.org(ME) is None
+    assert gh.org("nobody") is None
+
+
+@pytest.fixture
+def git_world(tmp_path: Path) -> World:
+    """A fake whose repos have git behind them."""
+    fake = FakeGitHub(git_root=tmp_path / "git")
+    token = fake.add_user(ME)
+    fake.add_org(ORG, owners=(ME,))
+    return World(fake, token)
+
+
+def test_branches_and_contents(git_world: World) -> None:
+    repo = f"{ORG}/mono"
+    fake = git_world.fake
+    fake.add_repo(repo, files={"README.md": "# mono\n", "docs/a b.md": "spaced\n"})
+    fake.add_repo(f"{ORG}/empty")
+    gh = git_world.client()
+    branch = gh.branch(repo, "main")
+    assert branch is not None
+    assert branch["commit"]["sha"] == fake.git(repo, "rev-parse", "main").strip()
+    assert gh.branch(repo, "ai-factory/files") is None
+    assert gh.branch(f"{ORG}/empty", "main") is None
+    readme = gh.contents(repo, "README.md", "main")
+    assert readme is not None and base64.b64decode(readme["content"]) == b"# mono\n"
+    assert gh.contents(repo, "docs/a b.md", "main") is not None
+    assert gh.contents(repo, "docs", "main") is None
+    assert gh.contents(repo, "missing.md", "main") is None
+    assert gh.contents(repo, "README.md", "nothing") is None
+
+
+def test_pull_requests(git_world: World) -> None:
+    repo = f"{ORG}/mono"
+    fake = git_world.fake
+    fake.add_repo(repo, files={"README.md": "# mono\n"})
+    fake.seed(repo, {"more.md": "more\n"}, branch="topic")
+    gh = git_world.client()
+    assert gh.pulls(repo) == []
+    pull = gh.create_pull(repo, title="More", head="topic", base="main", body="Adds more.")
+    assert (pull["number"], pull["title"], pull["state"]) == (1, "More", "open")
+    head = f"{ORG}:topic"
+    assert [p["number"] for p in gh.pulls(repo, head=head)] == [1]
+    assert gh.pulls(repo, head=f"{ORG}:other") == []
+    with pytest.raises(HttpError) as raised:
+        gh.create_pull(repo, title="Again", head="topic", base="main", body="")
+    assert raised.value.status == 422
+    fake.repos[repo].pulls[1]["state"] = "closed"
+    assert gh.pulls(repo, head=head) == []
+    assert [p["number"] for p in gh.pulls(repo, head=head, state="all")] == [1]
 
 
 # labels
