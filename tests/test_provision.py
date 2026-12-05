@@ -377,7 +377,7 @@ def test_providers_run_in_order() -> None:
         run.ordered([Listed("brain", "brain")])
     with pytest.raises(ValueError, match="only the providers before it"):
         run.ordered([Listed("github", "repo", needs=("omnigent",))])
-    assert [p.name for p in run.providers()] == ["github"]
+    assert [p.name for p in run.providers()] == ["github", "app"]
     assert PROVIDERS == ("github", "app", "databricks", "host", "omnigent")
 
 

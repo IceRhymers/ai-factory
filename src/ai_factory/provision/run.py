@@ -13,13 +13,16 @@ wait on it, and `apply` refuses them.
 
 import dataclasses
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import httpx
 
 from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
 from ai_factory.provision import registration
+from ai_factory.provision.app import AppProvider
 from ai_factory.provision.context import Clients, Context, Provider, Waiting
 from ai_factory.provision.github import GitHubProvider
 from ai_factory.provision.model import PROVIDERS, SYMBOLS, Change, Plan
@@ -37,15 +40,16 @@ WAITING = 3
 
 def providers() -> list[Provider]:
     """The providers this aif has. Each M1 task adds its own."""
-    return [GitHubProvider()]
+    return [GitHubProvider(), AppProvider()]
 
 
 @dataclass
 class Machine:
     """What `doctor`, `plan` and `apply` run against: this machine's home and
     platform, the providers, the clients, for `doctor` the rest of the system,
-    and Graphviz's `dot`, which `apply` draws the pipeline with. Tests give a
-    machine of their own."""
+    and Graphviz's `dot`, which `apply` draws the pipeline with. `transports`
+    are for `aif credential`, which needs no spec. Tests give a machine of
+    their own."""
 
     home: Path = field(default_factory=Path.home)
     platform: str = sys.platform
@@ -53,6 +57,7 @@ class Machine:
     clients: Callable[[FactorySpec, str | None], Clients] = Clients.of
     system: System = field(default_factory=System)
     dot: Callable[[], str | None] = graphviz
+    transports: Mapping[str, httpx.BaseTransport] = field(default_factory=dict)
 
 
 def ordered(available: Sequence[Provider], only: str | None = None) -> list[Provider]:

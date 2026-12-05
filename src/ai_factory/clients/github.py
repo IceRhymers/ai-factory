@@ -269,12 +269,15 @@ class GitHub:
     def create_installation_token(
         self,
         installation_id: int,
-        repositories: Sequence[str],
+        repositories: Sequence[str] | None,
         permissions: Mapping[str, str] | None = None,
     ) -> Json:
         """A token for the named repos (names without their owner): `token`,
-        `expires_at`. A repo outside the installation gives 422."""
-        body: Json = {"repositories": list(repositories)}
+        `expires_at`. A repo outside the installation gives 422. With
+        `repositories` None, the token reaches every repo the installation has."""
+        body: Json = {}
+        if repositories is not None:
+            body["repositories"] = list(repositories)
         if permissions is not None:
             body["permissions"] = dict(permissions)
         created = self._send("POST", f"/app/installations/{installation_id}/access_tokens", body)
@@ -292,6 +295,12 @@ class GitHub:
         return list(self._pages("/installation/repositories", key="repositories"))
 
     # the manifest flow
+
+    def app_by_slug(self, slug: str) -> Json | None:
+        """An App by its slug. GitHub shows a private App to its own account,
+        an owner of its organisation, and the App itself, and gives 404
+        without a token (T4); a member may get 404 too."""
+        return self._get(f"/apps/{_segment(slug)}")
 
     def convert_manifest(self, code: str) -> Json:
         """The App the manifest flow just created: its id, slug, client id and
