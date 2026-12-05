@@ -176,7 +176,8 @@ class Doctor:
 
 # Omnigent
 
-MIN_OMNIGENT = (0, 23)
+MIN_OMNIGENT = (0, 24)
+OMNIGENT_FLOOR = ".".join(map(str, MIN_OMNIGENT))
 FEATURES = (
     "automations_enabled",
     "inbox_items_available",
@@ -209,8 +210,8 @@ def omnigent(d: Doctor) -> Iterator[Finding]:
         good = False
         which = f"is {version}" if version else "doesn't say its version"
         yield failed(
-            f"the Omnigent server at {server} {which}; aif needs 0.23 or newer",
-            "upgrade the server to Omnigent 0.23 or newer",
+            f"the Omnigent server at {server} {which}; aif needs {OMNIGENT_FLOOR} or newer",
+            f"upgrade the server to Omnigent {OMNIGENT_FLOOR} or newer",
         )
     features = info.get("features")
     features = features if isinstance(features, dict) else {}
@@ -219,7 +220,7 @@ def omnigent(d: Doctor) -> Iterator[Finding]:
         good = False
         yield failed(
             f"the Omnigent server at {server} lacks {_and(missing)} in /v1/info",
-            "run Omnigent 0.23 or newer, with those features on",
+            f"run Omnigent {OMNIGENT_FLOOR} or newer, with those features on",
         )
     if info.get("accounts_enabled") is True:
         yield failed(

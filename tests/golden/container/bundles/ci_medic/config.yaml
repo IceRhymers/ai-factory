@@ -18,6 +18,7 @@ tool_groups:
   projects: false
   browser: false
   user_inbox: false
+timers: false
 os_env:
   sandbox:
     type: none

@@ -60,6 +60,7 @@ SHOWN = {
     "project_id": "project",
     "host_id": "host",
     "model_override": "model",
+    "workflow_id": "workflow",
 }
 """The task's fields by the names the automation's file gives them."""
 ARCHIVES = "archives its sessions first"
@@ -475,11 +476,14 @@ def _files(ctx: Context) -> dict[str, Json]:
 
 def _task(ctx: Context, file: Mapping[str, Any], ids: Ids) -> Json:
     """The task an automation's file makes, as the server holds it: every
-    field it creates or updates, `state` aside."""
+    field it creates or updates, `state` aside. No saved workflow: an update
+    sends `workflow_id` null, without which the server keeps a workflow someone
+    attached and refuses the file's prompt."""
     bundle = next(b for b in ctx.tree.bundles if b.name == file["agent"])
     return {
         "name": file["name"],
         "prompt": file["prompt"],
+        "workflow_id": None,
         "rrule": file["rrule"],
         "agent_id": ids.agents.get(file["agent"]),
         "timezone": file["timezone"],

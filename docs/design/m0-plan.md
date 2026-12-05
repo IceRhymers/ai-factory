@@ -17,7 +17,7 @@ accepts. In detail:
    `examples/acme/factory.yaml`, and on the other sample specs (below).
 2. `aif render` writes the generated files for each sample spec, on both
    harnesses.
-3. Every rendered bundle passes `validate_agent_bundle` from Omnigent 0.23,
+3. Every rendered bundle passes the pinned Omnigent's `validate_agent_bundle`,
    the check `POST /v1/agents` runs, and `aif`'s own bundle checks.
 4. Every invalid fixture fails with its rule number and its path in the spec.
 5. This repo's CI is green: lint, types, tests.
@@ -78,7 +78,7 @@ examples/acme/          the annotated example, as a factory repo would hold it
 ```
 
 Dependencies: Typer, pydantic 2, ruamel.yaml, Jinja2, python-dateutil (for
-RRULEs) and `omnigent>=0.23,<0.24`. Graphviz is optional, for the SVG.
+RRULEs) and `omnigent>=0.24,<0.25`. Graphviz is optional, for the SVG.
 
 ## Commands
 
@@ -258,6 +258,7 @@ the file has no on/off state, since every task is created paused:
 | `skills` | `none` | Q14 |
 | `tool_groups` | `scheduled_tasks`, `memory`, `policies`, `projects` and `browser` off for every role; `user_inbox` off for all but the foreman | agent-made automations wait for approval; [Decisions](#decisions), 3 |
 | `spawn` | never set | the Brain creates worker sessions (decision 16) |
+| `timers` | `false` | Omnigent 0.24 gives agents timers by default, and saves one of two minutes or more on the server as a scheduled task; the Brain wakes the agents |
 | `os_env` | `{sandbox: {type: none}}` on a container host, else absent | Q18 |
 | `guardrails` | `{policies: <agents.policies>}` if any are set, else absent | decision 8 |
 | `tools/mcp/factory.yaml` | HTTP to `http://127.0.0.1:<brain.listen port>/mcp`, header `Authorization: Bearer ${AIF_MCP_TOKEN}`. Always loopback, even with `listen: 0.0.0.0:…` | S4. `aif apply` fills in the token before the upload, so it never enters git |
@@ -290,6 +291,7 @@ tool_groups:
   projects: false
   browser: false
   user_inbox: false
+timers: false
 ```
 
 Output is deterministic: fixed key order, LF line endings, no timestamps.
@@ -347,7 +349,7 @@ So rule 13 has three parts:
    found in an overlay or custom prompt is reported against that file.
 
 Parts 2 and 3 use Omnigent internals, not a public API. They sit in
-`render/omnigent_check.py`, Omnigent is pinned to 0.23, and a test runs them
+`render/omnigent_check.py`, Omnigent is pinned to 0.24, and a test runs them
 on every sample spec, so an Omnigent upgrade that changes them fails CI
 instead of a factory.
 
@@ -421,7 +423,7 @@ Decision 1 is as T0 changed it.
 | 4 | New commands | `aif render [--check]` and `aif schema` | render only inside `plan` (M1), which leaves M0 nothing to show its output with |
 | 5 | Should rendered automations be committed? | Yes, as `automations/<key>.yaml`, generated like the bundles, so their prompts are reviewed in PRs | render them only in `aif plan` |
 | 6 | Pipeline diagram | Commit `pipeline.dot` and `pipeline.svg`; `--check` compares the DOT | SVG only (Graphviz versions differ); a pure-Python SVG |
-| 7 | Omnigent as a dependency | A normal dependency pinned to 0.23, used in one module; where CI installs it from is still to confirm | an optional extra, with rule 13 skipped when it is missing (then CI can pass on bundles Omnigent would refuse) |
+| 7 | Omnigent as a dependency | A normal dependency pinned to 0.24, used in one module; where CI installs it from is still to confirm | an optional extra, with rule 13 skipped when it is missing (then CI can pass on bundles Omnigent would refuse) |
 | 8 | Fields for later milestones | They parse, and fail validation with "not supported yet" | leave them out of the schema until their milestone |
 
 ## Risks

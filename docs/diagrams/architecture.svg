@@ -28,7 +28,7 @@
 <g id="clust4" class="cluster">
 <title>cluster_omni</title>
 <path fill="#f5eefc" stroke="#9a6bd6" d="M756,-367C756,-367 2130.11,-367 2130.11,-367 2136.11,-367 2142.11,-373 2142.11,-379 2142.11,-379 2142.11,-531 2142.11,-531 2142.11,-537 2136.11,-543 2130.11,-543 2130.11,-543 756,-543 756,-543 750,-543 744,-537 744,-531 744,-531 744,-379 744,-379 744,-373 750,-367 756,-367"/>
-<text xml:space="preserve" text-anchor="middle" x="1443.05" y="-523.8" font-family="Helvetica,sans-Serif" font-size="16.00">Omnigent server (local 0.23+ for v1)</text>
+<text xml:space="preserve" text-anchor="middle" x="1443.05" y="-523.8" font-family="Helvetica,sans-Serif" font-size="16.00">Omnigent server (local 0.24+ for v1)</text>
 </g>
 <!-- aif -->
 <g id="node1" class="node">

@@ -15,7 +15,7 @@
 <title>doctor</title>
 <path fill="#ffffff" stroke="black" d="M417.69,-920.25C417.69,-920.25 112.19,-920.25 112.19,-920.25 106.19,-920.25 100.19,-914.25 100.19,-908.25 100.19,-908.25 100.19,-888.25 100.19,-888.25 100.19,-882.25 106.19,-876.25 112.19,-876.25 112.19,-876.25 417.69,-876.25 417.69,-876.25 423.69,-876.25 429.69,-882.25 429.69,-888.25 429.69,-888.25 429.69,-908.25 429.69,-908.25 429.69,-914.25 423.69,-920.25 417.69,-920.25"/>
 <text xml:space="preserve" text-anchor="middle" x="264.94" y="-905.8" font-family="Helvetica,sans-Serif" font-size="11.00">1. doctor (code)</text>
-<text xml:space="preserve" text-anchor="middle" x="264.94" y="-893.8" font-family="Helvetica,sans-Serif" font-size="11.00">Omnigent ≥ 0.23 · automations on · Inbox on</text>
+<text xml:space="preserve" text-anchor="middle" x="264.94" y="-893.8" font-family="Helvetica,sans-Serif" font-size="11.00">Omnigent ≥ 0.24 · automations on · Inbox on</text>
 <text xml:space="preserve" text-anchor="middle" x="264.94" y="-881.8" font-family="Helvetica,sans-Serif" font-size="11.00">host + harnesses · gh auth · Databricks profile · MCP connections</text>
 </g>
 <!-- connect -->

@@ -1,4 +1,4 @@
-"""The Omnigent client against the fake and against a real Omnigent 0.23 server
+"""The Omnigent client against the fake and against a real Omnigent 0.24 server
 (D12): the same tests on both, so the fake answers as the real one does.
 
 The real server's tests run with `pytest --omnigent`, as CI does.
@@ -55,7 +55,7 @@ def omnigent(request: pytest.FixtureRequest) -> Iterator[Omnigent]:
 
 def test_info(omnigent: Omnigent) -> None:
     info = omnigent.info()
-    assert info["server_version"].startswith("0.23.")
+    assert info["server_version"].startswith("0.24.")
     for key in (
         "single_user",
         "automations_enabled",
@@ -228,6 +228,34 @@ def test_a_tasks_patch_clears_what_it_sets_null(omnigent: Omnigent) -> None:
     assert "random worktree requires" in raised.value.detail
 
 
+def test_a_task_runs_no_saved_workflow_unless_sent_one(omnigent: Omnigent) -> None:
+    task = _task(omnigent)
+    unprompted = {k: v for k, v in task.items() if k != "prompt"}
+    for fields, said in (
+        (unprompted, "prompt is required unless workflow_id names a saved workflow"),
+        ({**task, "workflow_details": "Only bugs"}, "workflow_details needs a saved workflow"),
+    ):
+        with pytest.raises(HttpError) as raised:
+            omnigent.create_scheduled_task(fields)
+        assert (raised.value.status, said in raised.value.detail) == (422, True)
+    created = omnigent.create_scheduled_task(task)
+    assert (created["workflow_id"], created["workflow_details"]) == (None, None)
+
+    # As aif's update sends it.
+    reworded = omnigent.update_scheduled_task(
+        created["id"], {"prompt": "Sweep twice.\n", "workflow_id": None}
+    )
+    assert (reworded["prompt"], reworded["workflow_id"]) == ("Sweep twice.\n", None)
+    for fields in (
+        {"workflow_details": "Only bugs"},
+        {"workflow_id": None, "workflow_details": ""},
+    ):
+        with pytest.raises(HttpError) as raised:
+            omnigent.update_scheduled_task(created["id"], fields)
+        assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+        assert "workflow_details needs a saved workflow" in raised.value.detail
+
+
 def test_a_tasks_placement_is_checked(omnigent: Omnigent) -> None:
     task = _task(omnigent)
     with pytest.raises(HttpError) as raised:
@@ -341,6 +369,55 @@ def test_a_tasks_agent_switch_clears_its_settings_on_the_fake() -> None:
         created["id"], {"agent_id": created["agent_id"], "permission_mode": "default"}
     )
     assert (again["agent_id"], again["permission_mode"]) == (created["agent_id"], "default")
+
+
+def test_a_tasks_saved_workflow_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    task = _task(client)
+    created = client.create_scheduled_task(task)
+    triage = fake.save_workflow("Triage")
+    prefix = "$" if _bundle().role.harness == "codex-native" else "/"
+    run = f'{prefix}workflow Run the saved workflow "Triage" (ID {triage}).'
+
+    attached = client.update_scheduled_task(
+        created["id"], {"workflow_id": triage, "workflow_details": " Only bugs\n"}
+    )
+    assert attached["prompt"] == f"{run}\n\nOnly bugs"
+    assert (attached["workflow_id"], attached["workflow_details"]) == (triage, "Only bugs")
+    refusals = (
+        ({"prompt": "Sweep twice.\n"}, "this automation runs a saved workflow"),
+        ({"workflow_id": None}, "workflow_id null stops running the saved workflow"),
+        ({"workflow_id": triage, "prompt": "Sweep twice.\n"}, "leave out prompt"),
+    )
+    for fields, said in refusals:
+        with pytest.raises(HttpError) as raised:
+            client.update_scheduled_task(created["id"], fields)
+        assert (raised.value.status, said in raised.value.detail) == (400, True), fields
+    resent = client.update_scheduled_task(
+        created["id"], {"prompt": attached["prompt"], "max_cost_usd": 2.0}
+    )
+    assert (resent["workflow_id"], resent["max_cost_usd"]) == (triage, 2.0)
+    detached = client.update_scheduled_task(
+        created["id"], {"prompt": "Sweep twice.\n", "workflow_id": None}
+    )
+    assert (detached["prompt"], detached["workflow_id"], detached["workflow_details"]) == (
+        "Sweep twice.\n",
+        None,
+        None,
+    )
+
+    unprompted = {k: v for k, v in task.items() if k != "prompt"}
+    made = client.create_scheduled_task(
+        {**unprompted, "name": "mini:triage", "workflow_id": triage}
+    )
+    assert (made["prompt"], made["workflow_details"]) == (run, "")
+    with pytest.raises(HttpError) as raised:
+        client.create_scheduled_task({**task, "workflow_id": triage})
+    assert (raised.value.status, "leave out prompt" in raised.value.detail) == (422, True)
+    with pytest.raises(HttpError) as raised:
+        client.update_scheduled_task(created["id"], {"workflow_id": "0" * 32})
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
 
 
 def test_a_sessions_project_on_the_fake() -> None:

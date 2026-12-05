@@ -47,7 +47,7 @@ up a factory for your business, rooted in code.
 | 11 | **Human contact is the Omnigent Inbox only** in v1. Every escalation carries two or three options, a default and a deadline (decisions 17 and 18). | The Inbox is the system of record. Escalations go through `factory_escalate`, so other channels (Slack, push) can be added later. | Slack bot or ntfy in v1. |
 | 12 | **The Brain is a minimal web server**: one switch and a run-now button per automation, a soft and a hard kill switch, the Factory MCP endpoint, and status. It runs locally in v1 and becomes a Databricks App later. | Omnigent has no global pause, and the owner needs one place to stop everything. | A full dashboard in v1. |
 | 13 | **Databricks first.** Inference comes from the Databricks AI Gateway / model serving. Monorepo stacks are Databricks Asset Bundles and Apps; the tester deploys to a dev target and the release agent promotes staging → prod. | The factories this serves build on Databricks; inference is governed and metered there. | Personal model subscriptions as the default. |
-| 14 | **v1 runs on a local Omnigent server (0.23 or later).** | Managed Omnigent on Databricks has no recurring schedules. Self-managed Omnigent on Databricks Apps does, and is the path for later. | Managed Omnigent on Databricks for v1. |
+| 14 | **v1 runs on a local Omnigent server (0.24 or later).** | Managed Omnigent on Databricks has no recurring schedules. Self-managed Omnigent on Databricks Apps does, and is the path for later. | Managed Omnigent on Databricks for v1. |
 | 15 | **Python**: uv, Typer, pydantic, Jinja, FastAPI. | Matches Omnigent (its spec loader validates our bundles), the Databricks SDK and Databricks Apps. | TypeScript. |
 | 16 | **The Brain creates worker sessions.** The foreman calls `factory_dispatch(action_id)`. The Brain claims the item, creates the session over REST with a `git` block so Omnigent makes the worker's worktree, sends the first message, and binds the claim to the session. | Claude Code resets its shell to the session's workspace, so a worker must start in its own worktree. Claims are never pending. Nothing changes when the Brain becomes a Databricks App, since Omnigent makes the worktree on the host. ([spike results](../design/spike-results.md)) | The foreman creating `same_host` sessions (workers start in the foreman's workspace); `sys_session_create(placement="host")` (needs the `scripted_sessions` server feature, off by default). |
 | 17 | **Owner questions take two routes.** A worker that needs the answer asks with AskUserQuestion in its own session; an answer that arrives by comment or deadline is delivered to that session over REST. Gates, triage and the escalations the survey opens itself are Inbox notices with one button per option, posted by the foreman; the Brain polls for the pressed button. | An ask keeps the worker's context. A notice needs no session to wait for it and survives the session that posted it. No session waits hours only to relay a question. | A clarifier session in "ask" mode for every escalation (holds a session for up to the 24-hour limit); interrupting a waiting worker when the answer arrives another way. |
@@ -142,7 +142,9 @@ Sources: the Omnigent repo's `docs/AUTOMATIONS.md`, `docs/POLICIES.md`,
   Missed fires aren't replayed, failed runs aren't retried, and overlapping runs
   are skipped. → `aif apply` creates them over REST; the survey is safe to re-run.
 - **Agent-created automations always wait for approval.** → Only `aif` and the
-  Brain manage automations; agents get `tool_groups.scheduled_tasks: false`.
+  Brain manage automations; agents get `tool_groups.scheduled_tasks: false`,
+  and `timers: false`: Omnigent 0.24 saves an agent's timer of two minutes or
+  more as a scheduled task.
 - **No webhooks**: event triggers poll. → Ticks, plus chain kicks from the Brain.
 - **No global pause.** → The Brain's kill switch.
 - **Scheduled runs get an "unattended run" note** telling the agent not to ask
@@ -335,7 +337,7 @@ From the public Databricks and GitHub documentation, and spike S10.
   Retiring one needs them again, unless the identities are kept.
 - Two things outlive a retired factory: its GitHub App, until an org owner
   deletes it in GitHub's settings (there is no API for it), and its Omnigent
-  host, listed as offline, since Omnigent 0.23 can't delete one.
+  host, listed as offline, since Omnigent 0.24 can't delete one.
 - Each factory runs its own Omnigent host, so a second factory costs a second
   host process and its memory.
 - Factories that share a Unix user share what it can read, even with a factory
