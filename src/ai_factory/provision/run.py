@@ -26,7 +26,9 @@ from ai_factory.provision.app import AppProvider
 from ai_factory.provision.context import Clients, Context, Provider, Waiting
 from ai_factory.provision.databricks import DatabricksProvider
 from ai_factory.provision.github import GitHubProvider
+from ai_factory.provision.host import HostProvider
 from ai_factory.provision.model import PROVIDERS, SYMBOLS, Change, Plan
+from ai_factory.provision.paths import user_home
 from ai_factory.provision.registration import Registration
 from ai_factory.render.pipeline import graphviz
 from ai_factory.spec.model import FactorySpec
@@ -41,7 +43,7 @@ WAITING = 3
 
 def providers() -> list[Provider]:
     """The providers this aif has. Each M1 task adds its own."""
-    return [GitHubProvider(), AppProvider(), DatabricksProvider()]
+    return [GitHubProvider(), AppProvider(), DatabricksProvider(), HostProvider()]
 
 
 @dataclass
@@ -52,7 +54,7 @@ class Machine:
     are for `aif credential`, which needs no spec. Tests give a machine of
     their own."""
 
-    home: Path = field(default_factory=Path.home)
+    home: Path = field(default_factory=user_home)
     platform: str = sys.platform
     providers: Sequence[Provider] = field(default_factory=providers)
     clients: Callable[[FactorySpec, str | None], Clients] = Clients.of

@@ -188,8 +188,9 @@ def doctor_command(
 ) -> None:
     """Check that the Omnigent server, your logins, the factory's names, the
     harness config, the models, the tools and this machine are ready for aif
-    apply. Writes nothing. Exits 0 if no check failed (warnings allowed), 1 if
-    one did, 2 if the spec can't be read or is invalid."""
+    apply, then what apply has made. Writes nothing but the sandbox check's
+    agent and session, which it deletes. Exits 0 if no check failed (warnings
+    allowed), 1 if one did, 2 if the spec can't be read or is invalid."""
     machine = _machine(ctx)
     path = _found(ctx, spec, factory, UNREADABLE)
     loaded = _load(path, UNREADABLE)

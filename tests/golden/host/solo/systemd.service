@@ -1,0 +1,16 @@
+[Unit]
+Description=ai-factory: solo's factory host
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart="/bin/sh" "-c" "set -a; . /home/alice/.config/ai-factory/solo/host.env; set +a; exec /home/alice/.local/share/ai-factory/solo/venv/bin/omnigent host-service-entry --server http://127.0.0.1:6767"
+Restart=on-failure
+RestartPreventExitStatus=78 143
+RestartSec=10s
+StandardOutput=append:/home/alice/.local/state/ai-factory/solo/host.log
+StandardError=append:/home/alice/.local/state/ai-factory/solo/host.log
+
+[Install]
+WantedBy=default.target

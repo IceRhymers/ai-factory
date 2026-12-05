@@ -84,7 +84,11 @@ def no_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> Result:
         raise AssertionError(f"a test tried to run {args[0]}")
 
+    def refuse_interactive(args: Sequence[str], env: Mapping[str, str] | None = None) -> int:
+        raise AssertionError(f"a test tried to run {args[0]} on your terminal")
+
     monkeypatch.setattr(command, "run", refuse)
+    monkeypatch.setattr(command, "interactive", refuse_interactive)
 
 
 @pytest.fixture(autouse=True)

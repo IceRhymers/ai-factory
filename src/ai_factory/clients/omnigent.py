@@ -1,5 +1,5 @@
 """The Omnigent server's REST API, as aif uses it: /v1/info, hosts, agents,
-projects, scheduled tasks and sessions.
+projects, scheduled tasks and sessions, and a session's shell.
 
 Every request sends `Origin: omnigent://internal`, as Omnigent's own clients
 do. M1 supports servers with login off only, so there is no token unless one
@@ -64,6 +64,10 @@ class Omnigent:
     def hosts(self) -> list[Json]:
         """Every host, online or not: `host_id`, `name`, `status`."""
         return json_objects(self._send("GET", "/v1/hosts").get("hosts", []))
+
+    def host(self, host_id: str) -> Json | None:
+        """One host, online or not; None for one the server has never seen."""
+        return self._get(f"/v1/hosts/{host_id}")
 
     # agents
 
@@ -147,6 +151,18 @@ class Omnigent:
             "include_archived": "true" if include_archived else None,
         }
         return list(self._pages("/v1/sessions", params))
+
+    def create_session(self, fields: Mapping[str, Any]) -> Json:
+        """Such as `{"agent_id", "host_id", "workspace", "title"}`: it starts the
+        session's runner on the host, with no model turn."""
+        return self._send("POST", "/v1/sessions", fields)
+
+    def shell(self, session_id: str, command: str, timeout: int) -> Json:
+        """Run a shell command in a session's environment, as its agent's
+        `os_env` says, with no model turn: `stdout`, `stderr`, `exit_code` and
+        `timed_out`. An agent with no `os_env` gives 404."""
+        path = f"/v1/sessions/{session_id}/resources/environments/default/shell"
+        return self._send("POST", path, {"command": command, "timeout": timeout})
 
     def update_session(self, session_id: str, fields: Mapping[str, Any]) -> Json:
         """Such as `{"archived": true, "delete_worktree": true}`."""

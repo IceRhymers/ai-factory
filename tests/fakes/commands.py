@@ -1,11 +1,15 @@
 """The commands aif runs, for the tests that push and clone: real git, kept
 from your git config and pointed at a fake GitHub's bare repos, and fakes of
-`gh` and `uv lock`. Any other command is a test's mistake."""
+`gh`, `uv lock` and `uv sync`, `databricks auth token`, and the service
+managers, launchd's `launchctl` and systemd's `systemctl --user`. Any other
+command is a test's mistake."""
 
+import configparser
 import os
+import plistlib
 import subprocess
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +20,31 @@ EMAIL = "aif-test@example.com"
 MIRROR = "https://mirror.example.com"
 FILE = "ab/cd/" + "0123456789abcdef" * 3 + "0123456789ab"
 """A PyPI file path, which a mirror of PyPI keeps."""
+NOT_SIGNED_IN = (
+    "Error: cache: databricks OAuth is not configured for this host. no cached credentials; "
+    "run `databricks auth login` to sign in\n"
+)
+
+
+def databricks_file(env: Mapping[str, str]) -> configparser.ConfigParser:
+    """The `DATABRICKS_CONFIG_FILE` in `env`, as the CLI reads it, `[DEFAULT]` a profile too."""
+    parser = configparser.ConfigParser(default_section="\x00", interpolation=None)
+    parser.read(env.get("DATABRICKS_CONFIG_FILE", ""))
+    return parser
+
+
+def plaintext(env: Mapping[str, str], parser: configparser.ConfigParser) -> bool:
+    """Whether the Databricks CLI keeps U2M tokens in `token_cache`, as the
+    environment or the file's settings say, not in the OS keyring, which has
+    no keychain under a `HOME` of the factory's own."""
+    storage = env.get("DATABRICKS_AUTH_STORAGE") or parser.get(
+        "__settings__", "auth_storage", fallback=None
+    )
+    return storage == "plaintext"
+
+
+def token_cache(env: Mapping[str, str]) -> Path:
+    return Path(env["HOME"]) / ".databricks" / "token-cache.json"
 
 
 @dataclass(frozen=True)
@@ -23,6 +52,15 @@ class Call:
     args: list[str]
     cwd: Path | None
     env: Mapping[str, str] | None
+
+
+@dataclass
+class Unit:
+    """A unit, as its service manager has it: loaded (in launchd) or
+    enabled (in systemd), and running."""
+
+    loaded: bool = False
+    running: bool = False
 
 
 @dataclass
@@ -38,6 +76,15 @@ class Commands:
     protocol: str = "https"
     """What `gh config get git_protocol` prints."""
     identity: bool = True
+    databricks_token: str | None = None
+    """The token `databricks auth token` prints for a profile in the
+    `DATABRICKS_CONFIG_FILE` it is given; None: it prints none."""
+    units: dict[str, Unit] = field(default_factory=dict)
+    """The service manager's units, by label."""
+    on_start: Callable[[str], None] | None = None
+    """Called with a unit's label each time it starts."""
+    starts: list[str] = field(default_factory=list)
+    """The labels of the units started, in order."""
     calls: list[Call] = field(default_factory=list)
     replies: dict[tuple[str, ...], Result] = field(default_factory=dict)
     """Replies that replace a command's, by its exact arguments."""
@@ -85,7 +132,96 @@ class Commands:
             assert cwd is not None, "uv lock runs in the factory repo"
             (cwd / "uv.lock").write_text(mirrored_lock(cwd / "pyproject.toml"))
             return Result(0, "", "Resolved 3 packages\n")
+        if args == ["uv", "sync", "--locked", "--no-dev"]:
+            return self._sync(cwd, env)
+        if args[:3] == ["databricks", "auth", "token"] and args[3:4] == ["-p"]:
+            return self._token(args[4], env)
+        if args[:1] == ["launchctl"]:
+            return self._launchctl(args[1:])
+        if args[:2] == ["systemctl", "--user"]:
+            return self._systemctl(args[2:])
         raise AssertionError(f"a command the test doesn't expect: {args}")
+
+    def unit(self, label: str) -> Unit:
+        return self.units.setdefault(label, Unit())
+
+    def _start(self, label: str) -> None:
+        unit = self.unit(label)
+        unit.running = True
+        self.starts.append(label)
+        if self.on_start is not None:
+            self.on_start(label)
+
+    def _sync(self, cwd: Path | None, env: Mapping[str, str] | None) -> Result:
+        """A venv with the commands the factory repo's lock gives it."""
+        assert cwd is not None and (cwd / "uv.lock").is_file(), "uv sync runs on a uv.lock"
+        assert env is not None and "UV_PROJECT_ENVIRONMENT" in env
+        bin_dir = Path(env["UV_PROJECT_ENVIRONMENT"]) / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("aif", "omnigent", "python"):
+            (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+            (bin_dir / name).chmod(0o755)
+        return Result(0, "", "Installed 3 packages\n")
+
+    def _token(self, profile: str, env: Mapping[str, str] | None) -> Result:
+        """A U2M profile's tokens are where `databricks auth login` kept
+        them, if it could: see `plaintext`."""
+        env = env or {}
+        parser = databricks_file(env)
+        if not parser.has_section(profile):
+            return Result(1, "", f"Error: resolve: profile {profile} not found\n")
+        u2m = parser[profile].get("auth_type") == "databricks-cli"
+        if u2m and not (plaintext(env, parser) and token_cache(env).is_file()):
+            return Result(1, "", NOT_SIGNED_IN)
+        if self.databricks_token is None:
+            return Result(1, "", "Error: a new access token could not be retrieved\n")
+        return Result(0, f'{{"access_token": "{self.databricks_token}"}}\n', "")
+
+    def _launchctl(self, args: list[str]) -> Result:
+        domain = f"gui/{os.getuid()}"
+        verb, rest = args[0], args[1:]
+        if verb == "bootstrap" and rest[:1] == [domain]:
+            with open(rest[1], "rb") as plist:
+                label = plistlib.load(plist)["Label"]
+            if self.unit(label).loaded:
+                return Result(5, "", "Bootstrap failed: 5: Input/output error\n")
+            self.unit(label).loaded = True
+            self._start(label)
+            return Result(0, "", "")
+        target = (args[-1] if args else "").removeprefix(domain + "/")
+        unit = self.units.get(target)
+        if unit is None or not unit.loaded:
+            return Result(113, "", f'Could not find service "{target}" in domain for user gui\n')
+        if verb == "print":
+            state = "running" if unit.running else "not running"
+            return Result(0, f"{domain}/{target} = {{\n\tstate = {state}\n}}\n", "")
+        if verb == "bootout":
+            unit.loaded = unit.running = False
+            return Result(0, "", "")
+        if verb == "kickstart" and rest[:1] == ["-k"]:
+            self._start(target)
+            return Result(0, "", "")
+        raise AssertionError(f"a launchctl command the test doesn't expect: {args}")
+
+    def _systemctl(self, args: list[str]) -> Result:
+        if args == ["daemon-reload"]:
+            return Result(0, "", "")
+        label = args[-1].removesuffix(".service")
+        unit = self.unit(label)
+        match args[:-1]:
+            case ["is-enabled"]:
+                return Result(0, "enabled\n", "") if unit.loaded else Result(1, "disabled\n", "")
+            case ["is-active"]:
+                return Result(0, "active\n", "") if unit.running else Result(3, "inactive\n", "")
+            case ["enable"]:
+                unit.loaded = True
+            case ["restart"]:
+                self._start(label)
+            case ["disable", "--now"]:
+                unit.loaded = unit.running = False
+            case _:
+                raise AssertionError(f"a systemctl command the test doesn't expect: {args}")
+        return Result(0, "", "")
 
     def _git(self, args: list[str], cwd: Path | None, env: Mapping[str, str] | None) -> Result:
         base = os.environ if env is None else env

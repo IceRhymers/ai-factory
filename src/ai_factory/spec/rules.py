@@ -24,6 +24,7 @@ from ai_factory.spec.issues import Issue, Loc
 from ai_factory.spec.model import (
     AUTOMATION_ROLES,
     CATALOG_ROLES,
+    DOCTOR_ROLE,
     DatabricksSource,
     FactorySpec,
     GitHubSource,
@@ -129,6 +130,13 @@ def rule_1_custom_role_names(spec: FactorySpec) -> Iterator[Issue]:
                 ("roles", "custom", name),
                 f"custom role `{name}` has a catalog role's name",
                 f"rename it, or configure the catalog role as roles.{name}",
+            )
+        elif name == DOCTOR_ROLE:
+            yield Issue(
+                1,
+                ("roles", "custom", name),
+                f"custom role `{name}` has the name of aif doctor's own agent, <factory>-{name}",
+                "rename it",
             )
 
 

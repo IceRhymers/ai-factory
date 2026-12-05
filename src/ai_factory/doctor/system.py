@@ -5,7 +5,7 @@ own."""
 import getpass
 import os
 import socket
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,8 +44,8 @@ class System:
     physical_memory: Callable[[], int | None] = physical_memory
     listening: Callable[[str, int], bool] = listening
 
-    def command(self, args: Sequence[str]) -> Result:
-        return (self.run or command.run)(args)
+    def command(self, args: Sequence[str], env: Mapping[str, str] | None = None) -> Result:
+        return (self.run or command.run)(args, env=env)
 
     def memory(self) -> int | None:
         """The memory sessions can use, in bytes: the machine's, or a

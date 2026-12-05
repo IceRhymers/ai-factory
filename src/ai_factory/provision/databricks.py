@@ -46,6 +46,8 @@ AUTH_TYPE = "oauth-m2m"
 PAGE = "/settings/workspace/identity-and-access/service-principals"
 """Where an admin makes principals and their managers, on the workspace."""
 DAYS = int(SECRET_LIFETIME.removesuffix("s")) // 86400
+SETTINGS = "__settings__"
+"""The section of a Databricks file that holds the CLI's own settings, not a profile."""
 ADD_CONSUME = {"op": "add", "path": "entitlements", "value": [{"value": CONSUME}]}
 
 
@@ -96,13 +98,23 @@ def write_profile(path: Path, name: str, values: Mapping[str, str]) -> None:
     _write(path, parser)
 
 
+def write_setting(path: Path, key: str, value: str) -> None:
+    """Set one of the CLI's own settings, keeping the file's profiles."""
+    parser = read_config(path) or new_config()
+    if not parser.has_section(SETTINGS):
+        parser.add_section(SETTINGS)
+    parser[SETTINGS][key] = value
+    _write(path, parser)
+
+
 def remove_profile(path: Path, name: str) -> bool:
-    """Remove one profile, and the file once it has none. Returns whether
-    there was one."""
+    """Remove one profile, and the file once it has none. The CLI's settings,
+    and the empty `[DEFAULT]` its logins add, are no profiles. Returns
+    whether there was one."""
     parser = read_config(path)
     if parser is None or not parser.remove_section(name):
         return False
-    if parser.sections():
+    if any(parser.options(section) for section in parser.sections() if section != SETTINGS):
         _write(path, parser)
     else:
         path.unlink()

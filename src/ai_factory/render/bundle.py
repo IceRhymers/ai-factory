@@ -21,7 +21,7 @@ from ai_factory.render.jinja import Helpers, RenderError, render, render_text
 from ai_factory.render.protocol import role_protocol
 from ai_factory.render.tree import OWNED_DIRS, with_header, yaml_text
 from ai_factory.spec.issues import Loc
-from ai_factory.spec.model import FactorySpec, Harness
+from ai_factory.spec.model import DOCTOR_ROLE, FactorySpec, Harness
 from ai_factory.spec.resolve import source_connections
 
 CONFIG = "config.yaml"
@@ -47,6 +47,8 @@ INBOX_ROLE = "foreman"
 
 BRIDGE_ROLE = "scout"
 """The only role with source MCP servers."""
+
+DOCTOR_INSTRUCTIONS = "aif doctor runs commands in this agent's sessions, with no model turn.\n"
 
 _FLOW = frozenset({"auth", "args"})
 
@@ -182,6 +184,20 @@ def config(spec: FactorySpec, role: Role) -> BundleConfig:
         os_env=OsEnv(sandbox=Sandbox()) if spec.agents.sandbox == "none" else None,
         guardrails=Guardrails(policies=policies) if policies else None,
     )
+
+
+def doctor_bundle(spec: FactorySpec, role: Role) -> dict[str, str]:
+    """The files of `<factory>-doctor`, the agent `aif doctor` runs a command
+    in on the factory host: `role`'s harness and model, no tools, and an
+    `os_env` with the factory's sandbox, which a session's shell route needs.
+    A sandbox with no `type` is the platform's own."""
+    settings = _dump(config(spec, role))
+    settings.pop("guardrails", None)
+    settings["name"] = agent_name(spec, DOCTOR_ROLE)
+    settings["description"] = "aif doctor's check of the factory host's sandbox"
+    settings["tool_groups"] = _dump(ToolGroups(user_inbox=False))
+    settings["os_env"] = {"sandbox": _dump(Sandbox()) if spec.agents.sandbox == "none" else {}}
+    return {CONFIG: yaml_text(settings, _FLOW), INSTRUCTIONS: DOCTOR_INSTRUCTIONS}
 
 
 def servers(spec: FactorySpec, role: Role) -> list[HttpServer | StdioServer]:

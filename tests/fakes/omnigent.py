@@ -1,12 +1,18 @@
 """An in-memory Omnigent 0.23 server, with login off: /v1/info, hosts, agents,
-projects, scheduled tasks and sessions, answering as the real one does."""
+projects, scheduled tasks and sessions, answering as the real one does.
+
+A session's shell runs its command for real, with `/bin/sh` in the session's
+workspace, as a host with no sandbox would; a test may swap `shell` for one of
+its own."""
 
 import email.parser
 import hashlib
 import io
 import secrets
+import subprocess
 import tarfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,8 +61,12 @@ TASK_FIELDS = (
     "kind",
 )
 PROJECT_FIELDS = ("name", "config")
+SESSION_FIELDS = ("agent_id", "host_id", "workspace", "title")
+"""The fields of a session's create that aif sends, of many more."""
 
 Json = dict[str, Any]
+Shell = Callable[[Json, str, int], Json]
+"""Runs a command in a session: its result, as the runner gives it."""
 
 
 def _now() -> int:
@@ -75,6 +85,28 @@ def _new_id(prefix: str) -> str:
 class Agent:
     data: Json
     digest: str
+    config: Json = field(default_factory=dict)
+    """The bundle's `config.yaml`."""
+
+
+def run_shell(session: Json, command: str, timeout: int, sh: str = "/bin/sh") -> Json:
+    """The command, run for real by `sh` in the session's workspace."""
+    try:
+        done = subprocess.run(
+            [sh, "-c", command],
+            cwd=session["workspace"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return {"stdout": "", "stderr": "", "exit_code": -1, "timed_out": True}
+    return {
+        "stdout": done.stdout,
+        "stderr": done.stderr,
+        "exit_code": done.returncode,
+        "timed_out": False,
+    }
 
 
 @dataclass
@@ -92,6 +124,9 @@ class FakeOmnigent(FakeServer):
         self.info = dict(INFO)
         self.state = State()
         self.origins: list[str | None] = []
+        self.shell: Shell = run_shell
+        self.commands: list[str] = []
+        """The commands sessions' shells were given."""
         self.builtin = {
             "id": "agent_builtin",
             "object": "agent",
@@ -101,6 +136,7 @@ class FakeOmnigent(FakeServer):
         r = self.route
         r("GET", "/v1/info", self._info)
         r("GET", "/v1/hosts", self._hosts)
+        r("GET", "/v1/hosts/(?P<id>[^/]+)", self._host)
         r("GET", "/v1/agents", self._agents)
         r("POST", "/v1/agents", self._upload)
         r("GET", "/v1/agents/(?P<id>[^/]+)", self._agent)
@@ -116,6 +152,12 @@ class FakeOmnigent(FakeServer):
         r("PATCH", "/v1/scheduled-tasks/(?P<id>[^/]+)", self._update_task)
         r("DELETE", "/v1/scheduled-tasks/(?P<id>[^/]+)", self._delete_task)
         r("GET", "/v1/sessions", self._sessions)
+        r("POST", "/v1/sessions", self._create_session)
+        r(
+            "POST",
+            "/v1/sessions/(?P<id>[^/]+)/resources/environments/(?P<env>[^/]+)/shell",
+            self._shell,
+        )
         r("PATCH", "/v1/sessions/(?P<id>[^/]+)", self._update_session)
         r("DELETE", "/v1/sessions/(?P<id>[^/]+)", self._delete_session)
 
@@ -128,8 +170,10 @@ class FakeOmnigent(FakeServer):
 
     # seeding
 
-    def add_host(self, name: str, *, online: bool = True) -> str:
-        host_id = _new_id("host")
+    def add_host(self, name: str, *, online: bool = True, host_id: str | None = None) -> str:
+        """A host as it registers, by default with an id of the fake's own;
+        a real host's id is 32 bare hex digits."""
+        host_id = host_id or _new_id("host")
         self.state.hosts.append(
             {
                 "host_id": host_id,
@@ -139,6 +183,14 @@ class FakeOmnigent(FakeServer):
             }
         )
         return host_id
+
+    def connect(self, name: str, host_id: str, *, online: bool = True) -> None:
+        """The host comes online, or goes offline, registering if it is new."""
+        host = next((h for h in self.state.hosts if h["host_id"] == host_id), None)
+        if host is None:
+            self.add_host(name, online=online, host_id=host_id)
+            return
+        host.update(name=name, status="online" if online else "offline")
 
     def add_session(self, title: str, *, agent_id: str, project_id: str | None = None) -> str:
         session_id = _new_id("conv")
@@ -161,6 +213,12 @@ class FakeOmnigent(FakeServer):
     def _hosts(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
         return reply(200, {"hosts": self.state.hosts})
 
+    def _host(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        host = next((h for h in self.state.hosts if h["host_id"] == m["id"]), None)
+        if host is None:
+            return reply(404, {"detail": "host not found"})
+        return reply(200, {**host, "runners": []})
+
     # agents
 
     def _agents(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
@@ -182,7 +240,7 @@ class FakeOmnigent(FakeServer):
         existing = next((a for a in self.state.agents.values() if a.data["name"] == name), None)
         if existing is not None:
             if existing.digest != digest:
-                existing.digest = digest
+                existing.digest, existing.config = digest, config
                 existing.data.update(version=existing.data["version"] + 1, updated_at=_now())
             return reply(200, existing.data)
         data = {
@@ -197,7 +255,7 @@ class FakeOmnigent(FakeServer):
             "mcp_servers": [],
             "builtin": False,
         }
-        self.state.agents[data["id"]] = Agent(data, digest)
+        self.state.agents[data["id"]] = Agent(data, digest, config)
         return reply(200, data)
 
     def _agent(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
@@ -337,6 +395,35 @@ class FakeOmnigent(FakeServer):
             ids = {p["id"] for p in self.state.projects.values() if p["name"] == params["project"]}
             sessions = [s for s in sessions if s["project_id"] in ids]
         return reply(200, {**list_page(request, sessions), "page_boundary": None})
+
+    def _create_session(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
+        body = body_of(request) or {}
+        extra = _extra(body, SESSION_FIELDS)
+        if extra is not None:
+            return extra
+        if "agent_id" not in body:
+            return reply(422, {"detail": [{"type": "missing", "loc": ["body", "agent_id"]}]})
+        if body["agent_id"] not in self.state.agents:
+            return _error(404, "not_found", f"Agent {body['agent_id']} not found")
+        host_id = body.get("host_id")
+        if host_id is not None and not any(h["host_id"] == host_id for h in self.state.hosts):
+            return _error(404, "not_found", "host not found")
+        session_id = self.add_session(body.get("title") or "", agent_id=body["agent_id"])
+        session = self.state.sessions[session_id]
+        session.update(host_id=host_id, workspace=body.get("workspace"))
+        return reply(201, session)
+
+    def _shell(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        session = self.state.sessions.get(m["id"])
+        if session is None:
+            return _error(404, "not_found", "Session not found")
+        agent = self.state.agents.get(session["agent_id"])
+        if agent is None or "os_env" not in agent.config or m["env"] != "default":
+            return _error(404, "not_found", f"Resource {m['env']!r} not found")
+        body = body_of(request) or {}
+        self.commands.append(body["command"])
+        result = self.shell(session, body["command"], int(body.get("timeout") or 30))
+        return reply(200, {"object": "session.environment.shell_result", "cwd": None, **result})
 
     def _update_session(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         session = self.state.sessions.get(m["id"])

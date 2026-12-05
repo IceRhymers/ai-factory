@@ -82,6 +82,9 @@ CATALOG_ROLES: tuple[str, ...] = (
     "docs",
 )
 """The catalog's roles, in the order the spec and the docs list them."""
+DOCTOR_ROLE = "doctor"
+"""No role may have this name: `aif doctor` uploads an agent of its own,
+`<factory>-doctor`, to try the factory host's sandbox."""
 
 CORE_ROLES: tuple[str, ...] = (
     "foreman",

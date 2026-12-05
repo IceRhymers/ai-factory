@@ -1,0 +1,16 @@
+host:
+  name: solo
+  host_id: 0123456789abcdef0123456789abcdef
+providers:
+  solo:
+    kind: gateway
+    anthropic:
+      base_url: https://example.cloud.databricks.com/ai-gateway/anthropic
+      auth_command: DATABRICKS_CONFIG_FILE=/home/alice/.config/ai-factory/solo/databrickscfg /home/alice/.local/share/ai-factory/solo/venv/bin/python -m omnigent.inner.databricks_token --profile solo-owner --host https://example.cloud.databricks.com
+      models:
+        opus: system.ai.claude-opus-4-8
+        sonnet: system.ai.claude-sonnet-4-6
+    openai:
+      base_url: https://example.cloud.databricks.com/ai-gateway/codex/v1
+      wire_api: responses
+      auth_command: DATABRICKS_CONFIG_FILE=/home/alice/.config/ai-factory/solo/databrickscfg /home/alice/.local/share/ai-factory/solo/venv/bin/python -m omnigent.inner.databricks_token --profile solo-owner --host https://example.cloud.databricks.com
