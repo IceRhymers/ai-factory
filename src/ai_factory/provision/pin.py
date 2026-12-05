@@ -4,7 +4,8 @@
 with a `[tool.uv.sources]` git entry: the commit this aif was installed from.
 `detect_source` finds that commit, `pyproject` writes the file, and `uv_lock`
 locks it, so `check.yml` and the factory host sync the same versions with
-`--locked`.
+`--locked`. `uv lock` resolves from your own default index; `for_pypi`
+rewrites a lock from a mirror of PyPI to name PyPI, which Actions can reach.
 """
 
 import json
@@ -14,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from ai_factory.clients import command
@@ -23,7 +25,12 @@ from ai_factory.errors import AifError
 
 DISTRIBUTION = "ai-factory"
 PYPI = "https://pypi.org/simple"
+PYPI_FILES = "https://files.pythonhosted.org/packages/"
 SOURCE_FIX = "pass --ai-factory-source <git url>@<commit>"
+INDEX_FIX = "set uv's default index to PyPI, or to a mirror of it, with UV_DEFAULT_INDEX"
+
+_PYPI_PATH = re.compile(r"/packages/([0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/[^/?#]+)$")
+"""A file's path on PyPI, which its mirrors keep: the tail of its URL."""
 
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SCP = re.compile(r"^(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>[^/].*)$")
@@ -52,14 +59,14 @@ def ssh_to_https(url: str) -> str:
     else:
         parts = urlsplit(url)
         if parts.scheme not in ("https", "http", "ssh", "git", "git+https", "git+ssh"):
-            raise AifError(f"{_shown(url)} isn't a git URL that Actions can fetch", SOURCE_FIX)
+            raise AifError(f"{shown_url(url)} isn't a git URL that Actions can fetch", SOURCE_FIX)
         host = parts.hostname or ""
         if parts.scheme in ("https", "http", "git+https") and parts.port:
             host = f"{host}:{parts.port}"
         path = parts.path
     path = path.strip("/").removesuffix(".git")
     if not host or not path:
-        raise AifError(f"{_shown(url)} isn't a git URL that Actions can fetch", SOURCE_FIX)
+        raise AifError(f"{shown_url(url)} isn't a git URL that Actions can fetch", SOURCE_FIX)
     return f"https://{host.lower()}/{path}"
 
 
@@ -68,7 +75,7 @@ def parse_source(value: str) -> Source:
     url, at, rev = value.strip().rpartition("@")
     if not at or not url or not _COMMIT.match(rev):
         raise AifError(
-            f"--ai-factory-source {_shown(value)} isn't <git url>@<commit>",
+            f"--ai-factory-source {shown_url(value)} isn't <git url>@<commit>",
             "give the commit's full 40-character id, as git rev-parse HEAD prints it",
         )
     return Source(ssh_to_https(url), rev)
@@ -177,20 +184,66 @@ def uv_lock(directory: Path, *, run: Runner | None = None, default_index: str | 
 def lock_indexes(lock: str) -> list[str]:
     """The package indexes a `uv.lock` resolved from, in order. Actions can
     reach only public ones."""
-    try:
-        data = tomllib.loads(lock)
-    except tomllib.TOMLDecodeError as error:
-        raise AifError(f"uv.lock isn't valid TOML: {error}") from None
     found: list[str] = []
-    for package in data.get("package", []):
-        source = package.get("source", {}) if isinstance(package, dict) else {}
-        registry = source.get("registry") if isinstance(source, dict) else None
-        if isinstance(registry, str) and registry not in found:
+    for package in _packages(lock):
+        registry = _registry(package)
+        if registry is not None and registry not in found:
             found.append(registry)
     return found
 
 
-def _shown(url: str) -> str:
+def for_pypi(lock: str) -> str:
+    """The lock as Actions can sync it: from PyPI. A lock resolved from a
+    mirror of PyPI, one that keeps PyPI's file paths, is rewritten to name PyPI
+    and its files; the hashes stay the same. A lock from any other index is an
+    AifError."""
+    replace: dict[str, str] = {}
+    for package in _packages(lock):
+        registry = _registry(package)
+        if registry is None or _is_pypi(registry):
+            continue
+        replace[registry] = PYPI
+        wheels = package.get("wheels", [])
+        for file in [package.get("sdist"), *(wheels if isinstance(wheels, list) else [])]:
+            url = file.get("url") if isinstance(file, dict) else None
+            if url is None:
+                continue
+            tail = _PYPI_PATH.search(url) if isinstance(url, str) else None
+            if tail is None:
+                raise AifError(
+                    f"uv.lock has {package.get('name')} from {shown_url(registry)}, which isn't "
+                    "PyPI or a mirror of it, and Actions can't reach it",
+                    INDEX_FIX,
+                )
+            replace[url] = PYPI_FILES + tail[1]
+    for old, new in replace.items():
+        lock = lock.replace(_toml(old), _toml(new))
+    left = [index for index in lock_indexes(lock) if not _is_pypi(index)]
+    if left:
+        raise AifError(f"uv.lock still names {shown_url(left[0])} after naming PyPI", INDEX_FIX)
+    return lock
+
+
+def _packages(lock: str) -> list[dict[str, Any]]:
+    try:
+        data = tomllib.loads(lock)
+    except tomllib.TOMLDecodeError as error:
+        raise AifError(f"uv.lock isn't valid TOML: {error}") from None
+    packages = data.get("package", [])
+    return [p for p in packages if isinstance(p, dict)] if isinstance(packages, list) else []
+
+
+def _registry(package: dict[str, Any]) -> str | None:
+    source = package.get("source")
+    registry = source.get("registry") if isinstance(source, dict) else None
+    return registry if isinstance(registry, str) else None
+
+
+def _is_pypi(index: str) -> bool:
+    return index.rstrip("/") == PYPI
+
+
+def shown_url(url: str) -> str:
     """A URL fit for a message: no credentials in it."""
     return redact(_USERINFO.sub("//", url))
 

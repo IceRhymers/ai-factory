@@ -5,6 +5,7 @@ the state, the machine paths and the clients. The clients are made when a
 provider first uses one, so a plan that makes no calls needs no login.
 """
 
+import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -100,6 +101,14 @@ class Context:
     clients: Clients
     prune: bool = False
     echo: Callable[[str], None] = print
+    warn: Callable[[str], None] = field(default=lambda message: _warn(message))
+    """What `apply` goes on without, on stderr."""
+    ai_factory_source: str | None = None
+    """`--ai-factory-source`: the ai-factory the factory repo pins, `<git url>@<commit>`."""
+
+
+def _warn(message: str) -> None:
+    print(f"warning: {message}", file=sys.stderr)
 
 
 class Waiting(Exception):

@@ -1,0 +1,37 @@
+name: Feature
+description: Ask for something new. The clarifier works its details out with you.
+labels:
+  - source:human
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What you want, and why, in a sentence or two.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: 'What led to this: links, data, conversations.'
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What it covers.
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What it doesn't, for now.
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: How we know it's done.
+  - type: textarea
+    id: test-plan
+    attributes:
+      label: Test plan
+      description: How to check it works.

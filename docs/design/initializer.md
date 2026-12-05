@@ -180,14 +180,14 @@ losing it costs one slower plan.
 
 | # | Resource | Identity | Create | Update | Delete |
 |---|---|---|---|---|---|
-| 1 | Factory repo | `repos.factory.name` | create, push the rendered tree | push via PR after creation | never |
-| 2 | Monorepo | `repos.monorepo.name` | create from stacks, or adopt | PR with the factory files (`AGENTS.md`, templates, workflows including `deploy.yml`) | never |
+| 1 | Factory repo | `repos.factory.name` | create, and push your checkout's first commit: the spec, the rendered tree, `pyproject.toml` with its `uv.lock`, and `.gitignore`. What the checkout has already is kept | by PR after that; `apply` warns when your checkout differs from its `main` | never |
+| 2 | Monorepo | `repos.monorepo.name` | create from the stacks, with the factory's files in the first commit: `AGENTS.md`, the issue forms, the PR template, `ci.yml` and `.gitignore`. Or adopt, with one PR of those it lacks but `ci.yml` and `.gitignore`. The issue forms go to the tracker repo | none: the files are the monorepo's after that ([M1's D6](m1-plan.md#decisions)). `deploy.yml` is M4's | never |
 | 3 | GitHub App | `identity.github.app` | GitHub's manifest flow: `aif` opens the browser, an org owner or App manager clicks create, and `aif` receives the App's id and private key on a local callback. It then opens the install page with the two repos preselected, and the manifest's `setup_url` brings the installation's id back to the same callback. `aif` checks that the installation's `repository_selection` is `selected` and lists only the two repos, and stops otherwise with a link to the installation's settings: a `gh` login can't change the selection. The App asks for `contents`, `pull_requests`, `issues` and `workflows: write`, and `checks`, `statuses`, `actions` and `metadata: read`, and no organisation permissions, so an owner or an admin of both repos may install it. Installation tokens are always minted for the two repos by name ([spike S10](spike-results.md#s10-factory-identities-in-a-session), [M1's T0](spike-results.md#m1-t0-the-app-the-principal-and-omnigent-for-apply)) | permissions, the installation's repos | never |
-| 4 | Labels | name | create | color, description | only `factory:*` labels not in the spec, with `--prune` |
-| 5 | Rulesets | name `ai-factory` | `main`: PR required, required checks, no force-push; tags `v*`: immutable. Created after each repo's first commit, since they bind owners too | replace | with `--prune` |
-| 6 | Repo settings | the repo | merge method, auto-delete branches | set | n/a |
+| 4 | Labels | name, on the tracker repo | create | name's case, colour, description | with `--prune`, those not in the spec that the state records or that have `tracker.label_prefix` |
+| 5 | Rulesets | names `ai-factory` and `ai-factory-tags` | the base branch of each repo: PR required, required checks, no force-push or deletion; the monorepo's tags `v*`: immutable. Created after each repo's first commit, since they bind owners too. GitHub Free has none for private repos, and `apply` warns | replace | never |
+| 6 | Repo settings | the monorepo | merge method, auto-delete branches | set | n/a |
 | 7 | Deploy environments | each `deploy_from: actions` environment, as a GitHub environment on the monorepo | create, with its principal's client id and workspace as variables (no secrets); protection rules are yours to add | variables | with `--prune` |
-| 8 | Control issue | title, pinned | create if `brain.control_issue` | body | never |
+| 8 | Control issue | its title or marker, on the tracker repo | create and pin it if `brain.control_issue` | reopen it, title, body, pin it again | with `--prune` once `brain.control_issue` is off: unpin and close it |
 | 9 | Databricks principals | `identity.databricks.service_principal`, and one per staging and prod environment | create; an OAuth secret for the factory's principal, written to its profile in the factory's own Databricks file; a federation policy for each environment's principal (subject `repo:<monorepo>:environment:<name>`); the `workspace-consume` entitlement, without which the AI Gateway refuses the principal (S10 needed no grant per model); grants: `CAN QUERY` on any custom model endpoints, and the dev target's catalog and schemas; in `principal` mode, `SELECT` on a view of the principal's own rows in `system.ai_gateway.usage`, which an admin creates ([operations.md](operations.md#spend)), and the AI Gateway rate limit on each model endpoint | grants, the rate limit; `--rotate databricks` replaces the secret | never |
 | 10 | Connections | `connections.<key>.service` | the Unity Catalog connection and its external MCP service, `USE CONNECTION` for the factory's principal; for `u2m_shared`, prints the login link for its owner | grants | with `--prune` |
 | 11 | Host clone and factory host | `workspace.clone`, `omnigent.host` | clone the monorepo (Omnigent creates worktrees next to it); git config with an empty `credential.helper` and then `aif credential git`, the App's bot as author, and the factory (`aif.factory`); the `gh` shim, which passes `gh auth token` through. The factory host's environment, `~/.config/ai-factory/<factory>/host.env`, and the directories it names: a factory `HOME`, Claude Code, Codex (`allow_login_shell = false`), `gh` and git config, the Databricks file, and `PATH`; the host's Omnigent config, named `omnigent.host`, with a `gateway` provider named after the factory ([operations.md](operations.md#identity-the-factory-acts-as-itself)). Its `auth_command` mints from the factory's profile, or in `owner` mode from your own login, which `aif apply` makes into the host's Databricks file with `databricks auth login` ([operations.md](operations.md#whose-login-runs-inference)). Then the factory host's launchd or `systemd --user` unit, `ai-factory-<factory>-host`, separate from the Brain's, and starts it | fetch, config, environment; restarts the host when its environment changes, after a drain | never; `--prune` stops the host |
@@ -287,6 +287,8 @@ docs/
 brain/deploy/           service unit now; app.yaml + databricks.yml later
 .github/workflows/check.yml   GENERATED: aif validate + aif render --check on PRs. No
                         aif plan: Actions can't reach Omnigent or your logins
+.github/ISSUE_TEMPLATE/ the issue forms, when this repo is the tracker
+.gitignore              .aif/ and .venv/
 ```
 
 ### `<org>-monorepo`
@@ -297,16 +299,19 @@ projects/<name>/        one Databricks Asset Bundle per project (databricks.yml 
                         dev, staging and prod targets), or an App
 docs/                   ADRs and roadmap docs the product role reads
 .github/
-  ISSUE_TEMPLATE/       feature.yml, bug.yml (forms that apply source:human)
+  ISSUE_TEMPLATE/       feature.yml, bug.yml (forms that apply source:human), when
+                        this repo is the tracker
   pull_request_template.md
   workflows/ci.yml      per-project tests, bundle validate
   workflows/deploy.yml  bundle deploy of one release candidate to one environment;
                         the release agent runs it for staging and prod (Q16)
+.gitignore
 ```
 
-An adopted repo keeps its layout; `aif` adds `AGENTS.md`, the templates and the
-factory labels through a PR, and the Architect records the existing layout in
-`AGENTS.md`.
+An adopted repo keeps its layout and its own CI and `.gitignore`. `aif` adds
+the files it lacks of `AGENTS.md`, the issue forms and the PR template in one
+PR, from the branch `ai-factory/files`, and sets the labels itself. The
+Architect records the existing layout in `AGENTS.md`.
 
 ## This repo's layout (planned)
 

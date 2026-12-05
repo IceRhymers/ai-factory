@@ -11,10 +11,12 @@ import pytest
 from ai_factory.clients.command import MISSING, Result
 from ai_factory.errors import AifError
 from ai_factory.provision.pin import (
+    INDEX_FIX,
     PYPI,
     SOURCE_FIX,
     Source,
     detect_source,
+    for_pypi,
     lock_indexes,
     parse_source,
     pyproject,
@@ -251,3 +253,54 @@ def test_lock_indexes() -> None:
     assert lock_indexes(LOCK) == [PYPI, "https://packages.example.com/simple"]
     with pytest.raises(AifError, match="isn't valid TOML"):
         lock_indexes("[[package]\n")
+
+
+FILE = "ab/cd/" + "0123456789abcdef" * 3 + "0123456789ab"
+AT = f"https://mirror.example.com/packages/{FILE}"
+MIRRORED = f"""\
+version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "ai-factory"
+version = "0.1.0"
+source = {{ git = "{REPO}?rev={SHA}#{SHA}" }}
+
+[[package]]
+name = "httpx"
+version = "0.29.0"
+source = {{ registry = "https://mirror.example.com/simple/" }}
+sdist = {{ url = "{AT}/httpx-0.29.0.tar.gz", hash = "sha256:00" }}
+wheels = [
+    {{ url = "{AT}/httpx-0.29.0-py3-none-any.whl", hash = "sha256:11" }},
+]
+
+[[package]]
+name = "typer"
+version = "0.29.3"
+source = {{ registry = "{PYPI}/" }}
+"""
+
+
+def test_for_pypi_names_pypi_for_a_mirror_of_it() -> None:
+    lock = for_pypi(MIRRORED)
+    assert lock_indexes(lock) == [PYPI, f"{PYPI}/"]
+    assert "mirror.example.com" not in lock
+    httpx = tomllib.loads(lock)["package"][1]
+    files = "https://files.pythonhosted.org/packages"
+    assert httpx["sdist"] == {"url": f"{files}/{FILE}/httpx-0.29.0.tar.gz", "hash": "sha256:00"}
+    assert httpx["wheels"][0]["url"] == f"{files}/{FILE}/httpx-0.29.0-py3-none-any.whl"
+    assert for_pypi(lock) == lock
+
+
+def test_for_pypi_leaves_a_pypi_lock_alone() -> None:
+    pypi = LOCK.replace("https://packages.example.com/simple", PYPI)
+    assert for_pypi(pypi) == pypi
+
+
+def test_for_pypi_refuses_another_index() -> None:
+    other = MIRRORED.replace(f"packages/{FILE}/httpx-0.29.0.tar.gz", "files/httpx-0.29.0.tar.gz")
+    with pytest.raises(AifError) as caught:
+        for_pypi(other)
+    assert "httpx from https://mirror.example.com/simple/" in caught.value.message
+    assert caught.value.fix == INDEX_FIX

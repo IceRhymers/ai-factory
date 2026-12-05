@@ -25,8 +25,9 @@ your other Omnigent work.
 
 > **Status: M1, in progress.** `aif` validates a `factory.yaml` and renders the
 > files a factory runs on, and `aif doctor` checks this machine is ready for one.
-> `aif plan` and `aif apply` are in place, but they create nothing on GitHub,
-> Databricks or Omnigent yet: each M1 task adds a provider
+> `aif plan` and `aif apply` create the factory's two repos on GitHub, with
+> their first commits, labels, rulesets, settings and the control issue. The
+> GitHub App, Databricks and Omnigent come next: each M1 task adds a provider
 > ([M1 plan](docs/design/m1-plan.md)).
 > Start with [ADR 0001](docs/adr/0001-ai-factory-initializer.md).
 
@@ -46,9 +47,9 @@ uv run aif render --check --spec examples/acme/factory.yaml
 | `aif validate [--json]` | Checks `factory.yaml` against the [validation rules](docs/design/factory-spec.md#validation-rules), rendering the bundles in memory so Omnigent's loader can check them. Writes nothing |
 | `aif render [--check]` | Writes the generated files into the factory repo: `PROTOCOL.md`, `bundles/`, `automations/`, `docs/pipeline.dot` and `.svg`, and `.github/workflows/check.yml`. `--check` writes nothing and fails if one is stale |
 | `aif schema` | Prints the spec's JSON Schema, also in [`schema/`](schema/factory-spec.v1.json) for editors |
-| `aif doctor [--json]` | Checks that the Omnigent server, your `gh` and Databricks logins, the factory's names, org-managed harness config, the models, the tools and this machine are ready for `aif apply`, with a fix for each problem. Writes nothing |
+| `aif doctor [--json]` | Checks that the Omnigent server, your `gh` and Databricks logins, the factory's names and GitHub repos, org-managed harness config, the models, the tools and this machine are ready for `aif apply`, with a fix for each problem. Writes nothing |
 | `aif plan [--only <provider>] [--json] [--detailed-exitcode]` | Reads the live state of each resource and prints the changes. Writes nothing but `.aif/state.json` |
-| `aif apply [--only <provider>] [--prune] [--yes]` | Shows the plan, asks once, then applies it. Exits 3 when a step waits on someone else; run it again once they are done |
+| `aif apply [--only <provider>] [--prune] [--yes]` | Shows the plan, asks once, then applies it. Exits 3 when a step waits on someone else; run it again once they are done. `--ai-factory-source <git url>@<commit>` names the `ai-factory` a new factory repo pins, when this `aif` wasn't installed from git |
 
 Every command takes `--spec <path>`, or `--factory <name>` for a factory
 already applied on this machine. The [M1 plan](docs/design/m1-plan.md#commands)

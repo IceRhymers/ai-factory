@@ -12,6 +12,9 @@ from omnigent_server import free_port, running
 REACHABLE: set[str] = set()
 """The only hosts a test may reach over the network: the servers the tests start."""
 
+collect_ignore = ["golden"]
+"""The golden trees hold rendered tests of their own, which aren't aif's."""
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(

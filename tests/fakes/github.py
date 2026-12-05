@@ -1,10 +1,22 @@
-"""An in-memory GitHub: accounts, repos, labels, rulesets, issues and pins, Apps,
-their installations and tokens, and the manifest flow's conversion."""
+"""An in-memory GitHub: accounts, repos, labels, rulesets, issues and pins, pull
+requests, Apps, their installations and tokens, and the manifest flow's
+conversion.
 
+With a `git_root`, each repo is also a bare git repo, at
+`<git_root>/<owner>/<name>.git`, that git can push to and clone from; its
+branches and files are what the REST API shows. Without one, repos have no
+branches."""
+
+import base64
+import os
 import secrets
+import subprocess
+import tempfile
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -17,6 +29,9 @@ from fakes.server import FakeServer, body_of, link_pages, reply
 
 API = "https://api.github.com"
 Json = dict[str, Any]
+UPGRADE = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+RIGHTS = ("pull", "triage", "push", "maintain", "admin")
+"""A repo's roles, weakest first: each has the rights of those before it."""
 
 
 def private_key() -> str:
@@ -45,6 +60,9 @@ class Account:
     type: str
     members: dict[str, str] = field(default_factory=dict)
     """An organisation's members, login to role: `admin` (an owner) or `member`."""
+    invited: set[str] = field(default_factory=set)
+    """Who is invited to the organisation, and hasn't accepted yet."""
+    plan: str = "free"
 
     def brief(self) -> Json:
         return {"login": self.login, "id": self.id, "type": self.type}
@@ -53,9 +71,15 @@ class Account:
 @dataclass
 class Repo:
     data: Json
+    creator: str = ""
+    """Who created it: an admin of it, as on GitHub."""
+    collaborators: dict[str, str] = field(default_factory=dict)
+    """Login to role, one of `RIGHTS`."""
     labels: dict[str, Json] = field(default_factory=dict)
     rulesets: dict[int, Json] = field(default_factory=dict)
     issues: list[Json] = field(default_factory=list)
+    """Issues and pull requests, which share their numbers."""
+    pulls: dict[int, Json] = field(default_factory=dict)
     pinned: list[int] = field(default_factory=list)
 
 
@@ -91,8 +115,9 @@ class Caller:
 
 
 class FakeGitHub(FakeServer):
-    def __init__(self) -> None:
+    def __init__(self, git_root: Path | None = None) -> None:
         super().__init__(API)
+        self.git_root = git_root
         self.accounts: dict[str, Account] = {}
         self.tokens: dict[str, tuple[str, list[str]]] = {}
         """User tokens: the login and the token's scopes."""
@@ -109,12 +134,17 @@ class FakeGitHub(FakeServer):
         r("GET", "/user", self._user)
         r("GET", "/users/(?P<login>[^/]+)", self._account)
         r("GET", "/user/memberships/orgs/(?P<org>[^/]+)", self._membership)
+        r("GET", "/orgs/(?P<org>[^/]+)", self._org)
         r("POST", "/orgs/(?P<org>[^/]+)/repos", self._create_repo)
         r("POST", "/user/repos", self._create_repo)
         repo = "/repos/(?P<owner>[^/]+)/(?P<name>[^/]+)"
         r("GET", repo, self._repo)
         r("PATCH", repo, self._update_repo)
         r("DELETE", repo, self._delete_repo)
+        r("GET", f"{repo}/branches/(?P<branch>.+)", self._branch)
+        r("GET", f"{repo}/contents/(?P<path>.+)", self._contents)
+        r("GET", f"{repo}/pulls", self._pulls)
+        r("POST", f"{repo}/pulls", self._create_pull)
         r("GET", f"{repo}/labels", self._labels)
         r("POST", f"{repo}/labels", self._create_label)
         r("PATCH", f"{repo}/labels/(?P<label>[^/]+)", self._update_label)
@@ -146,11 +176,12 @@ class FakeGitHub(FakeServer):
         *,
         scopes: tuple[str, ...] = ("gist", "read:org", "repo"),
         fine_grained: bool = False,
+        plan: str = "free",
     ) -> str:
         """A user, and a token for them: a classic one with `scopes`, or a
         fine-grained one, whose replies list no scopes."""
         if login.lower() not in self.accounts:
-            self.accounts[login.lower()] = Account(login, self.next_id(), "User")
+            self.accounts[login.lower()] = Account(login, self.next_id(), "User", plan=plan)
         token = "gho_" + secrets.token_hex(18)
         self.tokens[token] = (login, [] if fine_grained else list(scopes))
         if fine_grained:
@@ -158,14 +189,103 @@ class FakeGitHub(FakeServer):
         return token
 
     def add_org(
-        self, login: str, *, owners: tuple[str, ...] = (), members: tuple[str, ...] = ()
+        self,
+        login: str,
+        *,
+        owners: tuple[str, ...] = (),
+        members: tuple[str, ...] = (),
+        invited: tuple[str, ...] = (),
+        plan: str = "team",
     ) -> None:
         roles = {**{m.lower(): "member" for m in members}, **{o.lower(): "admin" for o in owners}}
-        self.accounts[login.lower()] = Account(login, self.next_id(), "Organization", roles)
+        self.accounts[login.lower()] = Account(
+            login, self.next_id(), "Organization", roles, {i.lower() for i in invited}, plan
+        )
 
-    def add_repo(self, full_name: str, *, private: bool = True) -> Json:
+    def add_repo(
+        self,
+        full_name: str,
+        *,
+        private: bool = True,
+        files: Mapping[str, str] | None = None,
+        branch: str = "main",
+        collaborators: Mapping[str, str] | None = None,
+    ) -> Json:
+        """A repo; with `files`, and a `git_root`, a first commit of them on `branch`."""
         owner, name = full_name.split("/")
-        return self._new_repo(self.accounts[owner.lower()], name, private, "")
+        data = self._new_repo(self.accounts[owner.lower()], name, private, "", "")
+        repo = self.repos[full_name.lower()]
+        repo.collaborators = {k.lower(): v for k, v in (collaborators or {}).items()}
+        if files is not None:
+            self.seed(full_name, files, branch)
+        return data
+
+    def seed(self, full_name: str, files: Mapping[str, str], branch: str = "main") -> str:
+        """Push a commit of `files`, on top of `branch` if it exists, and
+        return its sha."""
+        bare = self._bare(full_name)
+        assert bare is not None, "seeding a repo's files needs a git_root"
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            if self.git(full_name, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+                _git(work.parent, "clone", "--quiet", "--branch", branch, str(bare), str(work))
+            else:
+                _git(work, "init", "--quiet", "--initial-branch", branch)
+            for path, text in files.items():
+                (work / path).parent.mkdir(parents=True, exist_ok=True)
+                (work / path).write_text(text)
+            _git(work, "add", "--all")
+            _git(work, "commit", "--quiet", "--message", "Seed")
+            _git(work, "push", "--quiet", str(bare), f"HEAD:refs/heads/{branch}")
+            return _git(work, "rev-parse", "HEAD")
+
+    def add_issue(self, full_name: str, title: str, body: str = "", *, pinned: bool = False) -> int:
+        """An open issue, by someone else; returns its number."""
+        repo = self.repos[full_name.lower()]
+        number = len(repo.issues) + 1
+        node_id = f"I_{repo.data['id']}_{number}"
+        repo.issues.append(
+            {
+                "id": self.next_id(),
+                "node_id": node_id,
+                "number": number,
+                "title": title,
+                "body": body,
+                "state": "open",
+                "labels": [],
+                "user": {"login": "someone"},
+            }
+        )
+        self._nodes[node_id] = (repo.data["full_name"].lower(), number)
+        if pinned:
+            repo.pinned.append(number)
+        return number
+
+    def git(self, full_name: str, *args: str) -> str:
+        """git's output in a repo's bare repo; empty when it fails."""
+        bare = self._bare(full_name)
+        assert bare is not None, "a repo's git needs a git_root"
+        done = subprocess.run(
+            ["git", "--git-dir", str(bare), *args],
+            capture_output=True,
+            text=True,
+            env=git_env(),
+            check=False,
+        )
+        return done.stdout if done.returncode == 0 else ""
+
+    def files(self, full_name: str, ref: str = "main") -> list[str]:
+        """The paths of the files at `ref`."""
+        return self.git(full_name, "ls-tree", "-r", "--name-only", ref).splitlines()
+
+    def read(self, full_name: str, path: str, ref: str = "main") -> str:
+        return self.git(full_name, "show", f"{ref}:{path}")
+
+    def _bare(self, full_name: str) -> Path | None:
+        repo = self.repos.get(full_name.lower())
+        if self.git_root is None or repo is None:
+            return None
+        return self.git_root / f"{repo.data['full_name']}.git"
 
     def add_app(self, slug: str, owner: str) -> tuple[int, str]:
         """An App, with its id and private key."""
@@ -240,25 +360,43 @@ class FakeGitHub(FakeServer):
         token = _token(request)
         if token in self.fine_grained:
             return reply(200, account.brief())
-        return reply(200, account.brief(), {"X-OAuth-Scopes": ", ".join(self.tokens[token][1])})
+        scopes = self.tokens[token][1]
+        # GitHub shows your plan only to a token with the user scope.
+        data = {**account.brief(), **({"plan": {"name": account.plan}} if "user" in scopes else {})}
+        return reply(200, data, {"X-OAuth-Scopes": ", ".join(scopes)})
 
     def _account(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         account = self.accounts.get(m["login"].lower())
         return reply(200, account.brief()) if account else reply(404, {"message": "Not Found"})
+
+    def _org(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        caller = self._caller(request)
+        org = self.accounts.get(m["org"].lower())
+        if org is None or org.type != "Organization":
+            return reply(404, {"message": "Not Found"})
+        data = org.brief()
+        if caller is not None and org.members.get(caller.login.lower()) == "admin":
+            data["plan"] = {"name": org.plan}
+        return reply(200, data)
 
     def _membership(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         caller = self._need(request, "user")
         if isinstance(caller, httpx.Response):
             return caller
         org = self.accounts.get(m["org"].lower())
-        if org is None or caller.login.lower() not in org.members:
+        login = caller.login.lower()
+        if org is not None and login in org.invited:
+            return reply(200, {"state": "pending", "role": "member", "organization": org.brief()})
+        if org is None or login not in org.members:
             return reply(404, {"message": "Not Found"})
-        role = org.members[caller.login.lower()]
+        role = org.members[login]
         return reply(200, {"state": "active", "role": role, "organization": org.brief()})
 
     # repos
 
-    def _new_repo(self, owner: Account, name: str, private: bool, description: str) -> Json:
+    def _new_repo(
+        self, owner: Account, name: str, private: bool, description: str, creator: str
+    ) -> Json:
         full = f"{owner.login}/{name}"
         repo_id = self.next_id()
         data: Json = {
@@ -277,28 +415,69 @@ class FakeGitHub(FakeServer):
             "allow_rebase_merge": True,
             "delete_branch_on_merge": False,
             "html_url": f"https://github.com/{full}",
+            "clone_url": f"https://github.com/{full}.git",
+            "ssh_url": f"git@github.com:{full}.git",
         }
-        self.repos[full.lower()] = Repo(data)
+        self.repos[full.lower()] = Repo(data, creator.lower())
+        bare = self._bare(full)
+        if bare is not None:
+            bare.parent.mkdir(parents=True, exist_ok=True)
+            _git(bare.parent, "init", "--quiet", "--bare", "--initial-branch", "main", bare.name)
         return data
 
     def _found(self, m: dict[str, str]) -> Repo | None:
         return self.repos.get(f"{m['owner']}/{m['name']}".lower())
 
-    def _writable(self, request: httpx.Request, m: dict[str, str]) -> Repo | httpx.Response:
-        """The repo, if the caller may change it."""
+    def role(self, repo: Repo, login: str) -> str | None:
+        """A user's role on a repo, one of `RIGHTS`; None if they can't see it."""
+        login = login.lower()
+        owner = self.accounts[repo.data["owner"]["login"].lower()]
+        roles = [repo.collaborators.get(login)]
+        if login == owner.login.lower() or login == repo.creator:
+            roles.append("admin")
+        if owner.type == "Organization" and login in owner.members:
+            roles.append("admin" if owner.members[login] == "admin" else "pull")
+        if not repo.data["private"]:
+            roles.append("pull")
+        found = [RIGHTS.index(r) for r in roles if r is not None]
+        return RIGHTS[max(found)] if found else None
+
+    def _repo_json(self, repo: Repo, caller: Caller | None) -> Json:
+        """The repo as the caller sees it: with their `permissions`, and the
+        merge settings only to its admins."""
+        data = dict(repo.data)
+        if caller is None or caller.kind != "user":
+            return data
+        role = self.role(repo, caller.login)
+        rank = RIGHTS.index(role) if role else -1
+        data["permissions"] = {right: rank >= i for i, right in enumerate(RIGHTS)}
+        if role != "admin":
+            for key in [k for k in data if k.startswith("allow_") or k.startswith("delete_")]:
+                del data[key]
+        return data
+
+    def _writable(
+        self, request: httpx.Request, m: dict[str, str], right: str = "push"
+    ) -> Repo | httpx.Response:
+        """The repo, if the caller has `right` on it."""
         caller = self._caller(request)
         if caller is None:
             return reply(401, {"message": "Bad credentials"})
         repo = self._found(m)
         if repo is None:
             return reply(404, {"message": "Not Found"})
-        owner = self.accounts[repo.data["owner"]["login"].lower()]
-        if caller.kind == "user" and caller.login.lower() not in (
-            owner.login.lower(),
-            *owner.members,
-        ):
+        if caller.kind != "user":
+            return repo
+        role = self.role(repo, caller.login)
+        if role is None:
             return reply(404, {"message": "Not Found"})
+        if RIGHTS.index(role) < RIGHTS.index(right):
+            return reply(403, {"message": f"Must have {right} rights to Repository."})
         return repo
+
+    def _free_private(self, repo: Repo) -> bool:
+        owner = self.accounts[repo.data["owner"]["login"].lower()]
+        return bool(repo.data["private"]) and owner.plan == "free"
 
     def _create_repo(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         caller = self._need(request, "user")
@@ -311,29 +490,166 @@ class FakeGitHub(FakeServer):
         if f"{owner.login}/{body['name']}".lower() in self.repos:
             return _invalid("Repository", "custom", "name already exists on this account")
         private = body.get("visibility", "private" if body.get("private") else "public") != "public"
-        return reply(201, self._new_repo(owner, body["name"], private, body.get("description", "")))
+        description = body.get("description", "")
+        data = self._new_repo(owner, body["name"], private, description, caller.login)
+        return reply(201, self._repo_json(self.repos[data["full_name"].lower()], caller))
 
     def _repo(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        if self._caller(request) is None:
+        caller = self._caller(request)
+        if caller is None:
             return reply(401, {"message": "Bad credentials"})
         repo = self._found(m)
-        return reply(200, repo.data) if repo else reply(404, {"message": "Not Found"})
+        if repo is None or (caller.kind == "user" and self.role(repo, caller.login) is None):
+            return reply(404, {"message": "Not Found"})
+        return reply(200, self._repo_json(repo, caller))
 
     def _update_repo(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._writable(request, m)
+        repo = self._writable(request, m, "admin")
         if isinstance(repo, httpx.Response):
             return repo
-        repo.data.update(body_of(request))
-        return reply(200, repo.data)
+        body = body_of(request)
+        branch = body.get("default_branch")
+        if branch is not None and self._bare(repo.data["full_name"]) is not None:
+            if self._sha(repo, f"refs/heads/{branch}") is None:
+                return _invalid("Repository", "invalid", "default_branch doesn't exist")
+            self.git(repo.data["full_name"], "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+        repo.data.update(body)
+        return reply(200, self._repo_json(repo, self._caller(request)))
 
     def _delete_repo(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._writable(request, m)
+        repo = self._writable(request, m, "admin")
         if isinstance(repo, httpx.Response):
             return repo
         if "delete_repo" not in self.tokens.get(_token(request), ("", []))[1]:
             return reply(403, {"message": "Must have admin rights to Repository."})
         del self.repos[repo.data["full_name"].lower()]
         return reply(204)
+
+    def _visible(self, request: httpx.Request, m: dict[str, str]) -> Repo | httpx.Response:
+        """The repo, if the caller can see it."""
+        return self._writable(request, m, "pull")
+
+    def _branch(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        branch = unquote(m["branch"])
+        sha = self._sha(repo, f"refs/heads/{branch}")
+        if sha is None:
+            return reply(404, {"message": "Branch not found"})
+        return reply(200, {"name": branch, "commit": {"sha": sha}, "protected": False})
+
+    def _sha(self, repo: Repo, ref: str) -> str | None:
+        if self._bare(repo.data["full_name"]) is None:
+            return None
+        found = self.git(repo.data["full_name"], "rev-parse", "--verify", "--quiet", ref)
+        return found.strip() or None
+
+    def _contents(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        path = unquote(m["path"]).strip("/")
+        ref = request.url.params.get("ref") or repo.data["default_branch"]
+        full = repo.data["full_name"]
+        if self._bare(full) is None or self._sha(repo, f"{ref}^{{commit}}") is None:
+            return reply(404, {"message": "No commit found for the ref"})
+        kind = self.git(full, "cat-file", "-t", f"{ref}:{path}").strip()
+        if kind == "tree":
+            names = self.git(full, "ls-tree", "--name-only", f"{ref}:{path}").splitlines()
+            return reply(200, [{"type": "file", "name": n, "path": f"{path}/{n}"} for n in names])
+        if kind != "blob":
+            return reply(404, {"message": "Not Found"})
+        text = self.git(full, "show", f"{ref}:{path}")
+        sha = self.git(full, "rev-parse", f"{ref}:{path}").strip()
+        content = base64.b64encode(text.encode()).decode()
+        return reply(
+            200,
+            {
+                "type": "file",
+                "name": path.rpartition("/")[2],
+                "path": path,
+                "sha": sha,
+                "size": len(text.encode()),
+                "encoding": "base64",
+                "content": content,
+            },
+        )
+
+    # pull requests
+
+    def _pulls(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        params = request.url.params
+        state = params.get("state", "open")
+        head = params.get("head")
+        found = [
+            pull
+            for pull in reversed(repo.pulls.values())
+            if (state == "all" or pull["state"] == state)
+            and (head is None or pull["head"]["label"].lower() == head.lower())
+        ]
+        items, headers = link_pages(request, found)
+        return reply(200, items, headers)
+
+    def _create_pull(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._writable(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        caller = self._caller(request)
+        body = body_of(request)
+        owner = repo.data["owner"]["login"]
+        branch = str(body["head"]).rpartition(":")[2]
+        for key, ref in (("head", branch), ("base", body["base"])):
+            if self._sha(repo, f"refs/heads/{ref}") is None:
+                return _invalid("PullRequest", "invalid", "", field=key)
+        label = f"{owner}:{branch}"
+        if any(p["state"] == "open" and p["head"]["label"] == label for p in repo.pulls.values()):
+            return reply(
+                422,
+                {
+                    "message": "Validation Failed",
+                    "errors": [
+                        {
+                            "resource": "PullRequest",
+                            "code": "custom",
+                            "message": f"A pull request already exists for {label}.",
+                        }
+                    ],
+                },
+            )
+        number = len(repo.issues) + 1
+        full = repo.data["full_name"]
+        login = caller.login if caller and caller.kind == "user" else "app[bot]"
+        pull = {
+            "id": self.next_id(),
+            "number": number,
+            "state": "open",
+            "title": body["title"],
+            "body": body.get("body", ""),
+            "head": {"ref": branch, "label": label},
+            "base": {"ref": body["base"]},
+            "user": {"login": login},
+            "merged_at": None,
+            "html_url": f"https://github.com/{full}/pull/{number}",
+        }
+        repo.pulls[number] = pull
+        repo.issues.append(
+            {
+                "id": self.next_id(),
+                "node_id": f"PR_{repo.data['id']}_{number}",
+                "number": number,
+                "title": pull["title"],
+                "body": pull["body"],
+                "state": "open",
+                "labels": [],
+                "user": {"login": login},
+                "pull_request": {"url": f"{API}/repos/{full}/pulls/{number}"},
+            }
+        )
+        return reply(201, pull)
 
     # labels
 
@@ -386,10 +702,19 @@ class FakeGitHub(FakeServer):
 
     # rulesets
 
+    def _ruleset_repo(
+        self, request: httpx.Request, m: dict[str, str], right: str
+    ) -> Repo | httpx.Response:
+        """The repo, if the caller has `right` on it, and its plan has rulesets."""
+        repo = self._writable(request, m, right)
+        if isinstance(repo, Repo) and self._free_private(repo):
+            return reply(403, {"message": UPGRADE})
+        return repo
+
     def _rulesets(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._found(m)
-        if repo is None:
-            return reply(404, {"message": "Not Found"})
+        repo = self._ruleset_repo(request, m, "pull")
+        if isinstance(repo, httpx.Response):
+            return repo
         brief = [
             {k: r[k] for k in ("id", "name", "target", "enforcement", "source_type", "source")}
             for r in repo.rulesets.values()
@@ -398,7 +723,7 @@ class FakeGitHub(FakeServer):
         return reply(200, items, headers)
 
     def _create_ruleset(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._writable(request, m)
+        repo = self._ruleset_repo(request, m, "admin")
         if isinstance(repo, httpx.Response):
             return repo
         body = body_of(request)
@@ -419,12 +744,14 @@ class FakeGitHub(FakeServer):
         return reply(201, ruleset)
 
     def _ruleset(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._found(m)
-        ruleset = repo.rulesets.get(int(m["id"])) if repo else None
+        repo = self._ruleset_repo(request, m, "pull")
+        if isinstance(repo, httpx.Response):
+            return repo
+        ruleset = repo.rulesets.get(int(m["id"]))
         return reply(200, ruleset) if ruleset else reply(404, {"message": "Not Found"})
 
     def _update_ruleset(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._writable(request, m)
+        repo = self._ruleset_repo(request, m, "admin")
         if isinstance(repo, httpx.Response):
             return repo
         ruleset = repo.rulesets.get(int(m["id"]))
@@ -434,7 +761,7 @@ class FakeGitHub(FakeServer):
         return reply(200, ruleset)
 
     def _delete_ruleset(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        repo = self._writable(request, m)
+        repo = self._writable(request, m, "admin")
         if isinstance(repo, httpx.Response):
             return repo
         if repo.rulesets.pop(int(m["id"]), None) is None:
@@ -665,8 +992,31 @@ def _token(request: httpx.Request) -> str:
     return str(request.headers.get("authorization", "")).partition(" ")[2]
 
 
-def _invalid(resource: str, code: str, message: str) -> httpx.Response:
-    error = {"resource": resource, "code": code, "field": "name"}
+def git_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """An environment for git with none of your config, and a test identity."""
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_AUTHOR_NAME": "aif test",
+        "GIT_AUTHOR_EMAIL": "aif-test@example.com",
+        "GIT_COMMITTER_NAME": "aif test",
+        "GIT_COMMITTER_EMAIL": "aif-test@example.com",
+        "GIT_TERMINAL_PROMPT": "0",
+        **(extra or {}),
+    }
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, env=git_env(), check=False
+    )
+    assert done.returncode == 0, f"git {args[0]} failed: {done.stderr}"
+    return done.stdout.strip()
+
+
+def _invalid(resource: str, code: str, message: str, *, field: str = "name") -> httpx.Response:
+    error = {"resource": resource, "code": code, "field": field}
     if message:
         error["message"] = message
     return reply(422, {"message": "Validation Failed", "errors": [error]})

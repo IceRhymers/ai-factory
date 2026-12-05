@@ -55,6 +55,12 @@ CLAUDE_SETTINGS = Path("etc/claude-code/managed-settings.json")
 """Claude Code's managed settings on Linux, under the system's root."""
 SECRET_VALUES = ("/opt/org/key-helper", "https://gateway.example.com", "org-only-value")
 """The managed config's values, which doctor never prints."""
+FACTORY = "example-org/mini-factory"
+MONOREPO = "example-org/mini-monorepo"
+"""The monorepo the minimal spec adopts."""
+MONOREPO_FILES = {"README.md": "# mini\n"}
+MONOREPO_CREATE = f"    name: {MONOREPO}\n    mode: create\n"
+PUBLIC_FACTORY = f"    name: {FACTORY}\n    visibility: public\n"
 
 
 @dataclass
@@ -179,12 +185,14 @@ def world(tmp_path: Path) -> World:
     system = tmp_path / "system"
     system.mkdir()
     shutil.copy(VALID / "minimal.yaml", root / "factory.yaml")
-    github = FakeGitHub()
+    github = FakeGitHub(git_root=tmp_path / "git")
     databricks = FakeDatabricks()
     w = World(root, home, system, github, databricks, FakeOmnigent())
     for args, stdout in VERSIONS.items():
         w.say(args, stdout + "\n")
     w.say(("gh", "auth", "token"), github.add_user("alice", scopes=SCOPES) + "\n")
+    github.add_org("example-org", owners=("alice",))
+    github.add_repo(MONOREPO, files=MONOREPO_FILES)
     w.profiles(f"[mini]\nhost = {WORKSPACE}\ntoken = {databricks.add_user('alice')}\n")
     return w
 
@@ -216,6 +224,9 @@ def test_a_ready_machine_passes(world: World) -> None:
             "  pass  nothing on the Omnigent server but mini's own uses its agent, "
             "automation, project or host names",
             "",
+            "GitHub",
+            f"  pass  the factory's repos: {FACTORY} to create; {MONOREPO} to adopt",
+            "",
             "Managed config",
             "  pass  no org-managed Claude Code config",
             "",
@@ -235,7 +246,7 @@ def test_a_ready_machine_passes(world: World) -> None:
             "  pass  mini: 13 sessions at once (max_concurrent, and the automations) and 20 "
             "worktrees (max_worktrees), needing about 7.0 GB of memory, of this machine's 64.0 GB",
             "",
-            "mini: 14 passed.",
+            "mini: 15 passed.",
             "",
         ]
     )
@@ -255,6 +266,7 @@ def test_json(world: World) -> None:
         "omnigent",
         "logins",
         "names",
+        "github",
         "managed",
         "models",
         "tools",
@@ -278,7 +290,7 @@ def test_the_summary_counts_each_result(world: World) -> None:
     result = world.aif()
     assert result.exit_code == 1
     assert result.stdout.splitlines()[-1] == (
-        "mini: 1 failed, 1 warning, 11 passed, 1 not checked."
+        "mini: 1 failed, 1 warning, 12 passed, 1 not checked."
     )
     assert "        fix: use an Omnigent server with login off" in result.stdout
 
@@ -630,6 +642,156 @@ def test_an_offline_host_with_the_name(world: World) -> None:
     )
 
 
+# GitHub
+
+
+def test_github_skips_without_a_gh_login(world: World) -> None:
+    del world.commands[("gh", "auth", "token")]
+    assert world.found("github") == [
+        ("skip", "the factory's repos: not checked, since your gh login failed")
+    ]
+
+
+def test_github_outside_the_org(world: World) -> None:
+    world.github.accounts["example-org"].members.clear()
+    assert world.found("github") == [
+        ("fail", "you (alice) aren't a member of example-org, so you can't create its repos"),
+        ("fail", f"{MONOREPO} doesn't exist, so the factory can't adopt it"),
+    ]
+    assert world.fix("github") == [
+        "ask an owner of example-org to add you",
+        "create it with a main branch, or set repos.monorepo.mode: create",
+    ]
+    assert world.aif().exit_code == 1
+
+
+def test_github_with_a_pending_invitation(world: World) -> None:
+    org = world.github.accounts["example-org"]
+    org.members.clear()
+    org.invited.add("alice")
+    world.github.add_repo(MONOREPO.replace("mini-", "public-"), private=False)
+    world.edit(MONOREPO, MONOREPO.replace("mini-", "public-"))
+    assert world.found("github") == [
+        ("fail", "you (alice) are invited to example-org, but aren't a member yet"),
+        ("fail", "example-org/public-monorepo has no main branch, so the factory can't adopt it"),
+    ]
+    assert world.fix("github")[0] == (
+        "accept the invitation at https://github.com/orgs/example-org/invitation"
+    )
+
+
+def test_github_owner_that_cant_own_the_repos(world: World) -> None:
+    world.edit("example-org/mini-factory", "bob/mini-factory")
+    world.edit("example-org/mini-monorepo", "bob/mini-monorepo")
+    assert world.found("github")[0] == (
+        "fail",
+        "there is no GitHub account bob to own the factory's repos",
+    )
+    world.github.add_user("bob")
+    assert world.found("github")[0] == (
+        "fail",
+        "bob is another user's account, where you can't create repos",
+    )
+
+
+def test_github_a_factory_repo_that_isnt_the_factorys(world: World) -> None:
+    world.github.add_repo(FACTORY)
+    assert world.found("github") == [
+        ("fail", f"{FACTORY} already exists, and isn't this factory's repo")
+    ]
+    assert world.fix("github") == [
+        "name a new repo in repos.factory.name; or, if this checkout is that repo's, run "
+        f"git remote add origin https://github.com/{FACTORY}.git"
+    ]
+    _origin(world, f"git@github.com:{FACTORY}.git")
+    assert world.found("github") == [
+        ("pass", f"the factory's repos: {FACTORY} the factory's own; {MONOREPO} to adopt")
+    ]
+
+
+def test_github_the_factorys_own_repos(world: World) -> None:
+    factory = world.github.add_repo(FACTORY)
+    state = State.load(world.root, "mini")
+    state.put("github", "repo", FACTORY, {"id": factory["id"]})
+    state.put("github", "repo", MONOREPO, {"id": world.github.repos[MONOREPO].data["id"]})
+    state.save()
+    assert world.found("github") == [
+        ("pass", f"the factory's repos: {FACTORY} the factory's own; {MONOREPO} the factory's own")
+    ]
+
+
+def test_github_an_origin_that_isnt_the_factory_repo(world: World) -> None:
+    _origin(world, "https://someone:secret-value@github.com/example-org/other.git")
+    assert world.found("github") == [
+        (
+            "fail",
+            "this factory repo's origin is https://github.com/example-org/other.git, "
+            f"not {FACTORY}",
+        )
+    ]
+    assert "secret-value" not in world.aif().output
+
+
+def test_github_a_monorepo_to_create_that_exists(world: World) -> None:
+    world.edit(f"    name: {MONOREPO}\n", MONOREPO_CREATE)
+    assert world.found("github") == [
+        ("fail", f"{MONOREPO} already exists, and isn't this factory's repo")
+    ]
+
+
+def test_github_a_monorepo_without_its_base_branch(world: World) -> None:
+    world.github.seed(MONOREPO, MONOREPO_FILES, branch="trunk")
+    world.github.git(MONOREPO, "symbolic-ref", "HEAD", "refs/heads/trunk")
+    world.github.git(MONOREPO, "update-ref", "-d", "refs/heads/main")
+    world.github.repos[MONOREPO].data["default_branch"] = "trunk"
+    assert world.found("github") == [
+        ("fail", f"{MONOREPO} has no main branch, so the factory can't adopt it")
+    ]
+    assert world.fix("github") == [
+        "push a main branch, or set pipeline.base_branch to its default branch, trunk"
+    ]
+
+
+def test_github_free_has_no_rulesets_for_private_repos(world: World) -> None:
+    world.github.accounts["example-org"].plan = "free"
+    assert world.found("github") == [
+        (
+            "warn",
+            f"{name} is private, and GitHub Free has no rulesets for private repos, so nothing "
+            "protects its main branch",
+        )
+        for name in (FACTORY, MONOREPO)
+    ]
+    assert world.fix("github")[0] == (
+        f"upgrade example-org to GitHub Team, or make {FACTORY} public; then run aif apply again"
+    )
+    world.edit(f"    name: {FACTORY}\n", PUBLIC_FACTORY)
+    assert _results(world.found("github")) == ["warn"]
+    assert world.aif().exit_code == 0
+
+
+def test_github_a_monorepo_you_cant_administer(world: World) -> None:
+    world.github.accounts["example-org"].members["alice"] = "member"
+    world.github.repos[MONOREPO].collaborators["alice"] = "push"
+    assert world.found("github") == [
+        (
+            "warn",
+            f"you aren't an admin of {MONOREPO}, so aif apply waits for one to set its "
+            "rulesets or settings",
+        )
+    ]
+    assert world.fix("github") == [
+        f"ask an admin of {MONOREPO} to make you an admin of it: "
+        f"https://github.com/{MONOREPO}/settings/access"
+    ]
+
+
+def _origin(world: World, url: str) -> None:
+    """Make the factory repo a checkout whose origin is `url`."""
+    world.say(("git", "rev-parse", "--show-toplevel"), f"{world.root}\n")
+    world.say(("git", "config", "--get", "remote.origin.url"), url + "\n")
+
+
 # managed config
 
 
@@ -681,6 +843,7 @@ def test_managed_config_in_principal_mode(world: World) -> None:
 def test_managed_config_in_owner_mode(world: World) -> None:
     world.use("owner")
     world.say(("gh", "auth", "token"), world.github.add_user("dana", scopes=SCOPES))
+    world.github.add_repo("dana/solo-app", files=MONOREPO_FILES)
     world.file(CLAUDE_SETTINGS, _claude_settings())
     world.file(
         "etc/codex/managed_config.toml",

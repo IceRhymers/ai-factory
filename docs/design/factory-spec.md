@@ -198,7 +198,7 @@ brain:
 | Section | Notes |
 |---|---|
 | `factory` | `name` is a lowercase slug of at most 20 characters, unique among the factories on the Omnigent server ([operations.md](operations.md#several-factories-on-one-omnigent)). |
-| `repos` | `adopt` requires an existing repo with a default branch; `stacks` apply only to `create`, and are the catalog's: `dab-python` and `databricks-app-fastapi`. Both repos have the same owner (rule 19). |
+| `repos` | `adopt` requires an existing repo with a `pipeline.base_branch` branch, which `aif doctor` and `aif apply` check; `create` requires that no repo has the name yet, unless it is the factory's own. `stacks` apply only to `create`, and are the catalog's: `dab-python` and `databricks-app-fastapi`. Both repos have the same owner (rule 19). |
 | `workspace` | `clone` must be outside every human checkout. Worker worktrees aren't configured: Omnigent creates them in `<clone>-worktrees/` ([protocol.md](protocol.md#claims-and-worktrees)). |
 | `omnigent` | `host` names the factory's own host, which `aif apply` sets up and runs as a service next to the Brain ([operations.md](operations.md#several-factories-on-one-omnigent)). It defaults to `factory.name` and must be unique on the server; a host that runs another factory's or your own sessions is refused. `project_prefix` names the factory's four projects ([protocol.md](protocol.md#omnigent-projects)) and must be unique on the server. |
 | `tracker` | `close_on: merge` means the release train also tracks closed items in `integrated` and `staged`. Jira adds `site`, `project` and a `status_map` from lifecycle states to Jira statuses; `kind: jira` parses, but fails as not supported yet until M5. |

@@ -95,6 +95,10 @@ class GitHub:
         """Your membership of an organisation: `role` is `admin` for an owner."""
         return self._get(f"/user/memberships/orgs/{org}")
 
+    def org(self, login: str) -> Json | None:
+        """An organisation. Its `plan` is shown only to its owners."""
+        return self._get(f"/orgs/{login}")
+
     # repos
 
     def repo(self, full_name: str) -> Json | None:
@@ -120,6 +124,31 @@ class GitHub:
 
     def delete_repo(self, full_name: str) -> None:
         self.http.request("DELETE", f"/repos/{full_name}")
+
+    def branch(self, repo: str, name: str) -> Json | None:
+        """A branch, with its head `commit`; None if there is none, as in an empty repo."""
+        return self._get(f"/repos/{repo}/branches/{quote(name, safe='/')}")
+
+    def contents(self, repo: str, path: str, ref: str) -> Json | None:
+        """A file at `ref`: its `sha`, `size` and base64 `content`. None if
+        there is none, or `path` is a directory."""
+        response = self.http.request(
+            "GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": ref}, allow={404}
+        )
+        if response.status_code == 404:
+            return None
+        data = response.json()
+        return data if isinstance(data, dict) else None
+
+    # pull requests
+
+    def pulls(self, repo: str, *, head: str | None = None, state: str = "open") -> list[Json]:
+        """Pull requests; `head` is `owner:branch`."""
+        return list(self._pages(f"/repos/{repo}/pulls", {"head": head, "state": state}))
+
+    def create_pull(self, repo: str, *, title: str, head: str, base: str, body: str) -> Json:
+        fields = {"title": title, "head": head, "base": base, "body": body}
+        return self._send("POST", f"/repos/{repo}/pulls", fields)
 
     # labels
 
