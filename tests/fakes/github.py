@@ -25,6 +25,8 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from ai_factory.provision.app import PERMISSIONS
+
 from fakes.server import FakeServer, body_of, link_pages, reply
 
 API = "https://api.github.com"
@@ -91,9 +93,20 @@ class App:
     key: str
     public_key: str
     client_id: str
+    permissions: dict[str, str] = field(default_factory=lambda: dict(PERMISSIONS))
+    public: bool = False
+    setup_url: str | None = None
+    """The manifest's, where the install page sends the browser next."""
 
     def brief(self) -> Json:
-        return {"id": self.id, "slug": self.slug, "name": self.slug, "client_id": self.client_id}
+        return {
+            "id": self.id,
+            "slug": self.slug,
+            "name": self.slug,
+            "client_id": self.client_id,
+            "permissions": dict(self.permissions),
+            "html_url": f"https://github.com/apps/{self.slug}",
+        }
 
 
 @dataclass
@@ -102,7 +115,12 @@ class Installation:
     app_id: int
     account: str
     repos: list[str]
-    """Full names, lowercase."""
+    """Full names, lowercase; for the selection `selected`."""
+    selection: str = "selected"
+    """`selected`, or `all` of the account's repos."""
+    suspended: bool = False
+    permissions: dict[str, str] = field(default_factory=dict)
+    """What the installation accepted: the App's, when it was installed."""
 
 
 @dataclass(frozen=True)
@@ -129,6 +147,8 @@ class FakeGitHub(FakeServer):
         self.installation_tokens: dict[str, tuple[int, list[str], datetime]] = {}
         self.manifests: dict[str, tuple[str, str]] = {}
         """Codes the manifest flow would return: the owner and the App's name."""
+        self.posted: dict[str, Json] = {}
+        """The manifest each code's flow posted, if a test's browser posted one."""
         self._nodes: dict[str, tuple[str, int]] = {}
         r = self.route
         r("GET", "/user", self._user)
@@ -166,6 +186,7 @@ class FakeGitHub(FakeServer):
         r("DELETE", "/app/installations/(?P<id>[0-9]+)", self._delete_installation)
         r("POST", "/app/installations/(?P<id>[0-9]+)/access_tokens", self._create_token)
         r("GET", "/installation/repositories", self._installation_repos)
+        r("GET", "/apps/(?P<slug>[^/]+)", self._app_by_slug)
         r("POST", "/app-manifests/(?P<code>[^/]+)/conversions", self._convert)
 
     # seeding
@@ -294,10 +315,30 @@ class FakeGitHub(FakeServer):
         self.apps[app.id] = app
         return app.id, key
 
-    def install(self, app_id: int, account: str, repos: list[str]) -> int:
-        installation = Installation(self.next_id(), app_id, account, [r.lower() for r in repos])
+    def install(
+        self, app_id: int, account: str, repos: list[str], *, selection: str = "selected"
+    ) -> int:
+        """Install an App, accepting its permissions."""
+        installation = Installation(
+            self.next_id(),
+            app_id,
+            account,
+            [r.lower() for r in repos] if selection == "selected" else [],
+            selection,
+            permissions=dict(self.apps[app_id].permissions),
+        )
         self.installations[installation.id] = installation
         return installation.id
+
+    def app_named(self, slug: str) -> App | None:
+        return next((a for a in self.apps.values() if a.slug == slug.lower()), None)
+
+    def reach(self, installation: Installation) -> list[str]:
+        """The repos an installation reaches, full names lowercase."""
+        if installation.selection == "selected":
+            return list(installation.repos)
+        owner = installation.account.lower()
+        return [name for name, repo in self.repos.items() if name.split("/")[0] == owner]
 
     def repo_data(self, full_name: str) -> Json | None:
         repo = self.repos.get(full_name.lower())
@@ -875,7 +916,9 @@ class FakeGitHub(FakeServer):
             "app_slug": self.apps[installation.app_id].slug,
             "account": account.brief(),
             "target_type": account.type,
-            "repository_selection": "selected",
+            "repository_selection": installation.selection,
+            "suspended_at": "2026-01-01T00:00:00Z" if installation.suspended else None,
+            "permissions": dict(installation.permissions),
         }
 
     def _own_installation(
@@ -893,9 +936,31 @@ class FakeGitHub(FakeServer):
         caller = self._need(request, "app")
         if isinstance(caller, httpx.Response):
             return caller
-        app = self.apps[caller.app_id]
+        return reply(200, self._app_json(self.apps[caller.app_id]))
+
+    def _app_json(self, app: App) -> Json:
+        return {**app.brief(), "owner": self.accounts[app.owner.lower()].brief()}
+
+    def _app_by_slug(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        """A public App to anyone; a private one to its own account, the
+        owners of its organisation, and itself. GitHub showed a private App to
+        an owner, and gave 404 without a token; what a member sees is unknown,
+        so here a member gets 404 too."""
+        app = self.app_named(m["slug"])
+        caller = self._caller(request)
+        if app is None or caller is None:
+            return reply(404, {"message": "Not Found"})
         owner = self.accounts[app.owner.lower()]
-        return reply(200, {**app.brief(), "owner": owner.brief()})
+        login = caller.login.lower()
+        visible = (
+            app.public
+            or (caller.kind == "app" and caller.app_id == app.id)
+            or (
+                caller.kind == "user"
+                and (login == owner.login.lower() or owner.members.get(login) == "admin")
+            )
+        )
+        return reply(200, self._app_json(app)) if visible else reply(404, {"message": "Not Found"})
 
     def _installations(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
         caller = self._need(request, "app")
@@ -928,7 +993,7 @@ class FakeGitHub(FakeServer):
             return caller
         full = f"{m['owner']}/{m['name']}".lower()
         for installation in self.installations.values():
-            if installation.app_id == caller.app_id and full in installation.repos:
+            if installation.app_id == caller.app_id and full in self.reach(installation):
                 return reply(200, self._installation_json(installation))
         return reply(404, {"message": "Not Found"})
 
@@ -936,11 +1001,12 @@ class FakeGitHub(FakeServer):
         installation = self._own_installation(request, m)
         if isinstance(installation, httpx.Response):
             return installation
-        names = body_of(request).get("repositories") or [
-            r.split("/")[1] for r in installation.repos
-        ]
+        if installation.suspended:
+            return reply(403, {"message": "This installation has been suspended"})
+        reach = self.reach(installation)
+        names = (body_of(request) or {}).get("repositories") or [r.split("/")[1] for r in reach]
         repos = [f"{installation.account}/{name}".lower() for name in names]
-        if any(repo not in installation.repos for repo in repos):
+        if any(repo not in reach for repo in repos):
             return reply(
                 422,
                 {
@@ -956,7 +1022,7 @@ class FakeGitHub(FakeServer):
             {
                 "token": token,
                 "expires_at": expires.isoformat().replace("+00:00", "Z"),
-                "repository_selection": "selected",
+                "repository_selection": installation.selection,
                 "repositories": [self.repos[r].data for r in repos if r in self.repos],
             },
         )
@@ -974,8 +1040,12 @@ class FakeGitHub(FakeServer):
         if m["code"] not in self.manifests:
             return reply(404, {"message": "Not Found"})
         owner, name = self.manifests.pop(m["code"])
-        app_id, key = self.add_app(name, owner)
+        posted = self.posted.pop(m["code"], {})
+        app_id, key = self.add_app(name.lower(), owner)
         app = self.apps[app_id]
+        app.permissions = dict(posted.get("default_permissions", app.permissions))
+        app.public = bool(posted.get("public", False))
+        app.setup_url = posted.get("setup_url")
         return reply(
             201,
             {

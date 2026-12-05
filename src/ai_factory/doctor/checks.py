@@ -3,7 +3,8 @@
 The setup checks run before `aif apply`: the Omnigent server, your logins,
 the names the factory will use, its GitHub repos, org-managed harness config,
 the models, the tools and the machine. Each provider task adds the checks of what it
-creates (docs/design/m1-plan.md, `aif doctor`).
+creates (docs/design/m1-plan.md, `aif doctor`), which run once `apply` has
+made it: the App's.
 
 Each check gives findings: a pass, a warning or a failure, with a fix for
 what isn't a pass; or a skip, when what it needs failed first. A check that
@@ -26,8 +27,10 @@ from ai_factory.clients.http import HttpError
 from ai_factory.doctor import managed
 from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
+from ai_factory.identity import credential
+from ai_factory.provision import app as gh_app
+from ai_factory.provision import envfile, registration
 from ai_factory.provision import github as gh
-from ai_factory.provision import registration
 from ai_factory.provision.context import Clients
 from ai_factory.provision.git import Git
 from ai_factory.provision.paths import Paths
@@ -464,6 +467,71 @@ def github(d: Doctor) -> Iterator[Finding]:
         yield passed(f"the factory's repos: {'; '.join(repos)}")
 
 
+def github_app(d: Doctor) -> Iterator[Finding]:
+    """Whether the App mints a token for the two repos by name, and is
+    installed on them only. It acts with the App's own key, not your login,
+    and checks nothing until `apply` has recorded the App on this machine."""
+    env = envfile.read(d.paths.env)
+    raw = env.get(credential.APP_ID)
+    if not raw:
+        return
+    name = d.spec.identity.github.app
+    slug = name.lower()
+    repos = gh_app.repo_names(d.spec)
+    both = _and(list(repos))
+    owner = repos[0].split("/", 1)[0]
+    if not raw.isdigit():
+        yield failed(
+            f"{d.paths.env} has an App id that isn't a number",
+            f"delete {credential.APP_ID} from it, and run aif apply",
+        )
+        return
+    path = Path(env.get(credential.APP_KEY) or d.paths.app_key)
+    key = gh_app.read_key(path)
+    if key is None:
+        yield failed(
+            f"{slug}'s private key isn't on this machine, at {path}",
+            f"generate a private key in {slug}'s settings on GitHub, and save it as {path}",
+        )
+        return
+    client = d.clients.app(int(raw), key)
+    found = gh_app.read_app(client)
+    if found is None or str(found.get("slug", "")).lower() != slug:
+        what = (
+            f"GitHub refused {slug}'s private key at {path}, or the App is gone"
+            if found is None
+            else f"this machine's App is {found.get('slug')}, not {slug}"
+        )
+        yield failed(what, "run aif plan, which says what to do")
+        return
+    recorded = gh_app.recorded(env, d.state, name)
+    installation = gh_app.find_installation(client, owner, recorded)
+    if installation is None:
+        yield failed(f"{slug} isn't installed on {owner}", "run aif apply")
+        return
+    problem = gh_app.installation_problem(client, d.clients, installation, repos)
+    if problem is not None:
+        yield failed(problem.message, problem.fix())
+        return
+    installation_id = int(installation["id"])
+    lines = (env.get(credential.INSTALLATION_ID), env.get(credential.REPOS))
+    if lines != (str(installation_id), ",".join(repos)):
+        yield failed(
+            f"this machine doesn't record {slug}'s installation on {both}", "run aif apply"
+        )
+        return
+    names = [repo.rsplit("/", 1)[-1] for repo in repos]
+    try:
+        client.create_installation_token(installation_id, names)
+    except HttpError as error:
+        yield failed(
+            f"{slug} can't mint a token for {both}: {_said(error)}",
+            "run aif plan, which says what to do",
+        )
+        return
+    yield passed(f"{slug} is installed on {both} only, and mints their tokens")
+
+
 # managed config
 
 SOURCE_NAMES: dict[Harness, str] = {"claude-native": "Claude Code", "codex-native": "Codex"}
@@ -756,6 +824,7 @@ SETUP: tuple[tuple[str, str, CheckFunction], ...] = (
     ("logins", "Your logins", logins),
     ("names", "Names", names),
     ("github", "GitHub", github),
+    ("app", "The App", github_app),
     ("managed", "Managed config", managed_config),
     ("models", "Models", models),
     ("tools", "Tools", tools),

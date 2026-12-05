@@ -1,3 +1,4 @@
+import webbrowser
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -84,3 +85,14 @@ def no_commands(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"a test tried to run {args[0]}")
 
     monkeypatch.setattr(command, "run", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test opens your browser: the App's flow runs where a test passes a
+    browser of its own."""
+
+    def refuse(url: str, new: int = 0, autoraise: bool = True) -> bool:
+        raise AssertionError(f"a test tried to open {url} in a browser")
+
+    monkeypatch.setattr(webbrowser, "open", refuse)

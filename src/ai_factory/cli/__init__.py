@@ -5,10 +5,11 @@ commands' issues, and warnings and errors, go to stderr.
 """
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Literal, NoReturn
 
 import typer
 
@@ -16,6 +17,7 @@ from ai_factory import __version__
 from ai_factory.clients.http import HttpError
 from ai_factory.doctor import checks
 from ai_factory.errors import AifError
+from ai_factory.identity import credential
 from ai_factory.provision import run
 from ai_factory.provision.context import Context
 from ai_factory.provision.model import ProviderName
@@ -28,6 +30,7 @@ from ai_factory.render.pipeline import graphviz
 from ai_factory.render.tree import changes, write
 from ai_factory.spec.issues import Issue
 from ai_factory.spec.load import LoadedSpec, SpecReadError, load
+from ai_factory.spec.model import SLUG_PATTERN
 from ai_factory.spec.schema import schema_text
 
 app = typer.Typer(
@@ -281,6 +284,42 @@ def apply_command(
         code = run.apply(context, machine.providers, only, confirm=_yes if yes else _ask)
     if code:
         raise typer.Exit(code)
+
+
+@app.command("credential")
+def credential_command(
+    ctx: typer.Context,
+    kind: Annotated[
+        Literal["github", "git"],
+        typer.Argument(help="github prints a token; git answers git's credential protocol."),
+    ],
+    factory: Annotated[
+        str, typer.Option("--factory", help="The factory, by name.", metavar="NAME")
+    ],
+    operation: Annotated[
+        str | None, typer.Argument(help="For git: git's operation, get, store or erase.")
+    ] = None,
+) -> None:
+    """Not for people: a fresh installation token of the factory's App, for its
+    two repos. The gh shim and git's credential helper call it. Exits 1 on an
+    error."""
+    machine = _machine(ctx)
+    transport = machine.transports.get("github")
+    try:
+        if not re.match(SLUG_PATTERN, factory):
+            raise AifError(f"{factory!r} isn't a factory's name", "pass its factory.name")
+        paths = Paths(factory, machine.home, machine.platform)
+        if kind == "github":
+            if operation is not None:
+                raise AifError("aif credential github takes no operation", "pass none")
+            typer.echo(credential.token(paths, transport=transport).value)
+            return
+        if operation is None:
+            raise AifError("aif credential git needs git's operation", "pass get, store or erase")
+        request = typer.get_text_stream("stdin").read()
+        typer.echo(credential.git(operation, request, paths, transport=transport), nl=False)
+    except (AifError, HttpError) as error:
+        _fail(error, run.FAILED)
 
 
 def _machine(ctx: typer.Context) -> Machine:

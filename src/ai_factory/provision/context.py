@@ -26,6 +26,7 @@ from ai_factory.clients.databricks import (
 from ai_factory.clients.github import GitHub, gh_token
 from ai_factory.clients.http import TokenSource, once
 from ai_factory.clients.omnigent import Omnigent
+from ai_factory.clients.tokens import app_jwt
 from ai_factory.provision.model import Change
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.state import State
@@ -35,9 +36,9 @@ from ai_factory.spec.model import FactorySpec
 
 @dataclass
 class Clients:
-    """Your clients for the factory's services. `transports` replaces a
-    service's (`github`, `databricks`, `omnigent`), as the tests' fakes do; the
-    tokens replace yours, and `run` the commands that give them."""
+    """Your clients for the factory's services, and the App's own. `transports`
+    replaces a service's (`github`, `databricks`, `omnigent`), as the tests'
+    fakes do; the tokens replace yours, and `run` the commands that give them."""
 
     workspace: str
     server: str
@@ -48,6 +49,8 @@ class Clients:
     run: Runner | None = None
     databricks_config: Path | None = None
     sleep: Callable[[float], None] = time.sleep
+    _factory: list[GitHub] = field(default_factory=list, repr=False)
+    """The clients made with the factory's own GitHub tokens, to close."""
 
     @classmethod
     def of(cls, spec: FactorySpec, databricks_profile: str | None = None) -> "Clients":
@@ -61,6 +64,19 @@ class Clients:
     def github(self) -> GitHub:
         token = self.github_token or once(lambda: gh_token(self.run))
         return GitHub(token, transport=self.transports.get("github"), sleep=self.sleep)
+
+    def app(self, app_id: int, key: str) -> GitHub:
+        """The App's own client, with a JWT signed with its private key."""
+        return self._made(lambda: app_jwt(app_id, key))
+
+    def installation(self, token: str) -> GitHub:
+        """A client with one of the App's installation tokens."""
+        return self._made(lambda: token)
+
+    def _made(self, token: TokenSource) -> GitHub:
+        client = GitHub(token, transport=self.transports.get("github"), sleep=self.sleep)
+        self._factory.append(client)
+        return client
 
     @cached_property
     def databricks(self) -> Databricks:
@@ -84,6 +100,9 @@ class Clients:
             client = self.__dict__.get(made)
             if client is not None:
                 client.http.close()
+        for github in self._factory:
+            github.http.close()
+        self._factory.clear()
 
     def _databricks_token(self) -> str:
         return profile_token(self.profile, self.run)
