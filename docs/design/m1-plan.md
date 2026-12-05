@@ -87,6 +87,7 @@ src/ai_factory/
     paths.py            the machine paths, per factory
     registration.py     factory.json: which repo a factory name means
     pin.py              the ai-factory pin: its source, pyproject.toml and uv.lock (D7)
+    git.py              git for the first commits and the adopt PR's branch, with your gh login
     github.py           repos and their files, labels, rulesets, settings, the control issue
     app.py              the manifest flow and the installation
     databricks.py       the principal, its entitlement and its secret
@@ -97,11 +98,17 @@ src/ai_factory/
   identity/
     credential.py       aif credential github|git, and the token cache
     shim.py             the gh shim
+  render/
+    monorepo.py         the monorepo's files: each stack's project, AGENTS.md, the issue
+                        forms, the PR template, ci.yml and .gitignore
   catalog/
     stacks/<stack>/     monorepo templates, one directory per stack
-    monorepo/           AGENTS.md, issue forms, PR template, ci.yml
+    monorepo/           AGENTS.md, the PR template, ci.yml and .gitignore
 tests/
-  fakes/                in-memory GitHub, Databricks and Omnigent, as httpx transports
+  fakes/                in-memory GitHub, Databricks and Omnigent, as httpx transports; the
+                        commands aif runs, with real git against the fake GitHub's bare repos
+  golden/monorepo/      the monorepo's files for acme, which creates one, and for a spec
+                        that adopts one
   live/                 opt-in: `pytest -m live` against real systems
 ```
 
@@ -144,10 +151,11 @@ generated file names the workspace. They change for `check.yml` (D7).
 so. Every command takes `--spec <path>` and `--factory <name>`, which finds the
 factory repo through its registration. `doctor`, `plan` and `apply` take
 `--databricks-profile` when more than one of your profiles points at the
-workspace. The providers for `--only` (D9) are `github`, `app`,
-`databricks`, `host` and `omnigent`, in the order `apply` runs them. With
-`--only`, a provider whose dependency isn't applied yet shows its changes as
-waiting on it.
+workspace. `apply` takes `--ai-factory-source <git url>@<commit>`, with the
+commit's full id, for the `ai-factory` a new factory repo pins (D7). The
+providers for `--only` (D9) are `github`, `app`, `databricks`, `host` and
+`omnigent`, in the order `apply` runs them. With `--only`, a provider whose
+dependency isn't applied yet shows its changes as waiting on it.
 
 `aif plan` for the acme example, from nothing, as a workspace user who isn't
 an admin:
@@ -158,11 +166,11 @@ acme: 68 to create, 1 waiting on someone else, 12 later (M4)
 github
   + repo          acme/acme-factory        private; factory.yaml and the rendered tree
   + repo          acme/acme-monorepo       from dab-python, databricks-app-fastapi
-  + labels        acme/acme-monorepo       36 labels
-  + ruleset       acme/acme-factory        ai-factory (main)
+  + labels        acme/acme-monorepo       35 labels
+  + issue         acme/acme-monorepo       the control issue, pinned
+  + rulesets      acme/acme-factory        ai-factory (main)
   + rulesets      acme/acme-monorepo       ai-factory (main), ai-factory-tags (v*)
   + settings      acme/acme-monorepo       squash only; delete branches on merge
-  + issue         acme/acme-monorepo       the control issue, pinned
   · environments  staging, prod            later (M4)
   · workflow      deploy.yml               later (M4)
 app
@@ -209,14 +217,14 @@ the retire column names the step of the
 
 | # | Resource | `apply` in M1 | `retire` in M1 | Task |
 |---|---|---|---|---|
-| 1 | Factory repo | create; push `factory.yaml`, the rendered tree, `pyproject.toml` with its `uv.lock` (D7) and a `.gitignore` with `.aif/` as its first commit. After that it changes by PR; `apply` warns when the checkout is dirty or not at `origin/main` (D6) | 9: keep, archive or delete | T3 |
-| 2 | Monorepo | `create`: from the stacks, with `AGENTS.md`, the issue forms, the PR template and `ci.yml` in its first commit. `adopt`: one PR with the same files but `ci.yml`, since the repo has its own CI. After that the files are the monorepo's (D6) | 9; an adopted one is only kept or archived | T3 |
+| 1 | Factory repo | create; commit `factory.yaml`, the rendered tree, `pyproject.toml` with its `uv.lock` (D7) and a `.gitignore` with `.aif/` and `.venv/` in your checkout, and push that as its first commit. What you have already is kept: your commits, your `pyproject.toml`, and your `.gitignore`, which gains the two lines. A repo of that name is the factory's when the state records it or the checkout's origin names it. After that it changes by PR, and `apply` warns when the checkout has changes not committed, isn't at the repo's `main`, has no origin or another one, or isn't a git checkout (D6) | 9: keep, archive or delete | T3 |
+| 2 | Monorepo | `create`: a private repo, from the stacks, with `AGENTS.md`, the issue forms, the PR template, `ci.yml` and a `.gitignore` in its first commit. `adopt`: one PR, from the branch `ai-factory/files`, with the files its base branch lacks, but not `ci.yml` or `.gitignore`, since the repo has its own. The PR is opened once: closed or merged, it isn't opened again. After that the files are the monorepo's (D6). The issue forms go to the tracker repo, whichever of the two it is | 9; an adopted one is only kept or archived | T3 |
 | 3 | GitHub App | the manifest flow, with a `setup_url` back to the same callback; the install page with the two repos preselected; the installation, checked as `selected` with exactly those two (T0) | 2: uninstall it with its own key (T0); 10: by hand | T4 |
-| 4 | Labels | on the tracker repo: a label per state and modifier, named with `tracker.label_prefix` (`<label_prefix><state>`), then `source:*`, `role:*` for each enabled role, and `epic`. Create, update the colour and description | 8 | T3 |
-| 5 | Rulesets | `ai-factory` on `main` of both repos: a PR, the required checks, no force-push. `ai-factory-tags` on `v*` of the monorepo: immutable. Created after each repo's first commit, since with no bypass list they bind owners too (T0) | 8 | T3 |
-| 6 | Repo settings | `pipeline.pr.merge_method` only, and delete branches on merge | none: left as set | T3 |
+| 4 | Labels | on the tracker repo: a label per state and modifier, named with `tracker.label_prefix` (`<label_prefix><state>`), then `source:*`, `role:*` for each enabled role, and `epic`; 35 for acme. Create, and update the name's case, the colour and the description. `--prune` deletes the labels the factory no longer wants: those the state records, and those with the prefix | 8: the factory's, and no others | T3 |
+| 5 | Rulesets | `ai-factory` on the base branch of both repos (the factory repo's is `main`): a PR, the required checks, no force-push or deletion. `ai-factory-tags` on `v*` of the monorepo: no change or deletion. Created after each repo's first commit, since with no bypass list they bind owners too (T0). They need an admin of the repo. GitHub Free has none for private repos: `apply` warns and goes on without them | 8 | T3 |
+| 6 | Repo settings | on the monorepo: `pipeline.pr.merge_method` only, and delete branches on merge. They need an admin of the repo, and GitHub shows them only to those who can change them | none: left as set | T3 |
 | 7 | Deploy environments | later (M4) | none | |
-| 8 | Control issue | with `brain.control_issue`: create it on the tracker repo and pin it; update its body | 8: close and unpin it | T3 |
+| 8 | Control issue | with `brain.control_issue`: create it on the tracker repo and pin it. It is the issue the state records, or else an open one with its title or its marker comment. Reopen it, set its title and body, and pin it again. GitHub pins at most 3 issues a repo, so with 3 pinned already `apply` fails and says to unpin one. With `brain.control_issue: false`, `--prune` unpins and closes it | 8: close and unpin it | T3 |
 | 9 | Databricks principals | the factory's principal, in both inference modes: create it, or wait for an admin to (D10); the `workspace-consume` entitlement; an OAuth secret, written to its profile in the factory's Databricks file. Later (M4): the staging and prod principals, the grants, the usage view and the rate limit | 3: delete the secret, then remove the principal from the workspace; an account admin deletes it from the account (T0) | T5 |
 | 10 | Connections | later (M4) | none | |
 | 11 | Host clone and factory host | everything in step 11: the clone and its git config, the shim, the factory `HOME` and `host.env`, the host's Omnigent config with its `gateway` provider, the owner login in `owner` mode, and the service unit. Restarts the host when its environment changes | 7 | T6 |
@@ -236,6 +244,15 @@ it rather than adopt it. The state keeps each resource by provider, kind and
 name, with the id the server gave it: agents, automations and projects under
 `omnigent`, and the factory host as `host`/`host`. Doctor's names check reads
 those ids, so T6 and T7 keep to them.
+
+GitHub's rows run in this order: the two repos, the adopt PR, the labels and
+the control issue, then the rulesets and the settings. `apply` stops at the
+first change that waits on someone else, so what needs write access to a repo
+comes before what needs an admin of it. Whoever creates a repo is its admin;
+an adopted monorepo may need its admin (D10), and one you can only read waits
+for write access. An existing repo by the monorepo's name that the state
+doesn't record is a clash when the spec creates it: `repos.monorepo.mode:
+adopt` works in it instead, as after losing `.aif/state.json`.
 
 ## Machine paths
 
@@ -315,6 +332,7 @@ the connections'. The setup checks run first; the factory's own run once
 | Omnigent | the server can't be reached, is older than 0.23, or lacks `automations_enabled`, `inbox_items_available`, `session_orchestration` or `archive_worktree_cleanup` in `/v1/info`, at its top level or under `features`. Also when `accounts_enabled` is true: M1 supports login off only (T0), and the names on the server go unchecked | T2 |
 | Your logins | `gh` has no login, or lacks a scope `apply` needs: `repo`, `read:org` and `workflow`. Warns when GitHub lists no scopes for the token, as for a fine-grained one. No Databricks profile of yours points at the workspace, or its token is refused | T2 |
 | Names | the `factory.name` is registered to another repo; another factory on this machine, on the same server, uses the `project_prefix` or `omnigent.host`; any uses the Brain's port, or something listens on it. On the server: agents with the bundles' names, automations named `<factory>:…`, the four projects' names, or a connected host with the `omnigent.host`, that `.aif/state.json` doesn't record as the factory's own, by id. An offline host warns: a retired factory's stays listed | T2 |
+| GitHub | you can't create the repos where the spec names them: you aren't a member of the org, or are invited but haven't accepted, or the owner is another user's account or no account at all. A repo by either name that isn't the factory's; a checkout whose origin is another repo; a monorepo to adopt that doesn't exist, or has no base branch. Warns when GitHub Free gives a private repo no rulesets, and when you aren't an admin of a repo, so `apply` will wait for one | T3 |
 | Managed config | in `principal` mode, Claude Code's or Codex's org-managed config pins inference's route or login, turns bypass mode off, or can't be read. Bypass mode is off when Claude Code's `permissions.disableBypassPermissionsMode` is `disable`, or Codex's approval policy or sandbox allows less than `never` and `danger-full-access`. In `owner` mode these warn, and say what applies instead. Other managed keys warn, by name: values are never shown. The sources are Claude Code's managed settings, their drop-ins and `managed-mcp.json`; Codex's `managed_config.toml` and `requirements.toml`; and on macOS, both harnesses' managed preferences | T2 |
 | Models | a model the spec names, in `inference.models` or as a role's or automation's `model`, isn't in the AI Gateway's list, `GET /ai-gateway/v1/models`. Warns when a model's `api_types` lacks the harness's route; the list isn't strict, so that doesn't fail (T0) | T2 |
 | Tools | a tool is missing or too old: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux` 3.3 or newer, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
@@ -327,7 +345,8 @@ the connections'. The setup checks run first; the factory's own run once
 
 Each finding passes, warns or fails, with a fix for each failure and most
 warnings. One that needs what failed is skipped: the models without your
-Databricks login, and the names on the server when it can't be read. `--json`
+Databricks login, the factory's repos without your `gh` login, and the names
+on the server when it can't be read. `--json`
 prints each finding with its check, its result (`pass`, `warn`, `fail` or
 `skip`), its message and its fix. Doctor names the keys of managed config,
 never their values, and writes nothing.
@@ -339,6 +358,7 @@ never their values, and writes nothing.
 | Clients | each call against its fake; errors and logs carry no token; retries on `5xx`, on GitHub's secondary rate limit, and on a new principal's refused token requests (S10) |
 | Plan | golden plans for each sample spec against empty fakes and fully applied ones; `--only`; the later rows; `--json` |
 | Apply | the order; a second apply is a no-op; exit 3 at each admin step, and the re-run continues; `--prune` deletes only what the spec dropped; nothing is deleted without it |
+| GitHub | the first commits and the adopt PR, with real git against the fake GitHub's bare repos; the monorepo's files for acme and for a spec that adopts one (golden files); the D6 warnings, the clashes, GitHub Free, and the waits for write access and for an admin |
 | Isolation | two factories, and agents, projects, automations and sessions of your own, on one fake Omnigent server and one fake GitHub. Neither factory's `apply`, `--prune` or `retire` touches the other's or yours |
 | Retire | the steps' order; what each `keep` leaves; a re-run after a stop; `--confirm`; the refusals |
 | Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim passes `gh auth token` through |
@@ -402,8 +422,8 @@ their rows say how. ADR decisions 1–24 and M0's decisions 1–8 stand.
 | D4b | Is the Brain in M1? | No, step 15 stays in M2. M1 writes what others need from it: the `mcp` and `control` tokens, and `factory.json` | the Brain's service in M1 without its MCP tools (a service with nothing to serve) |
 | D4c | What does M1 do with M4's resources: deploy environments, connections, the staging and prod principals, the usage view, the gateway rate limit, the dev catalog grants and `deploy.yml`? | `plan` shows them as "later (M4)", and `apply` skips them. It doesn't refuse the spec | refuse specs that set them (then acme's example can't be applied); build the rate limit in M1 too, as a backstop before M2's canary |
 | D5 | Should the factory repo's `check.yml` run `aif plan --detailed-exitcode`, as the docs say? | No. Actions can't reach a local Omnigent server or use your logins, so the plan can't run there | a plan of `--only github` with the App's token (puts the App's key in Actions) |
-| D6 | How do the repos change after they are created? | `apply` pushes the factory repo only when it creates it; after that, you change it by PR, and `apply` warns when the checkout is dirty or not at `origin/main`. The monorepo's files are written once, on create or in the adopt PR, and are the monorepo's after that | `apply` opens a PR whenever a rendered file differs (on the monorepo, it would fight the factory's own agents' edits) |
-| D7 | How does the factory repo get `ai-factory`? It isn't on PyPI | Its `pyproject.toml` depends on `ai-factory==<version>`, with a `[tool.uv.sources]` git entry for the same commit. `aif` reads that entry from its install metadata; from an editable checkout, from its `origin` and pushed `HEAD`; otherwise from `--ai-factory-source`. `check.yml` runs `uv run aif …`. **Changed by T0**: the factory repo commits a `uv.lock`, and `check.yml` and the host's venv sync from it with `--locked`. A fresh resolution of Omnigent 0.23 can pick a release that breaks its server, so each factory pins what it was tested with | publish `ai-factory` to PyPI first; `uvx --from git+https://…@<sha>` in `check.yml` (then nothing in the repo pins the version) |
+| D6 | How do the repos change after they are created? | `apply` pushes only the factory repo's first commit; after that, you change it by PR, and `apply` warns when the checkout has changes not committed, isn't at the repo's `main`, or has no origin or another one. The monorepo's files are written once, on create or in the adopt PR, and are the monorepo's after that | `apply` opens a PR whenever a rendered file differs (on the monorepo, it would fight the factory's own agents' edits) |
+| D7 | How does the factory repo get `ai-factory`? It isn't on PyPI | Its `pyproject.toml` depends on `ai-factory==<version>`, with a `[tool.uv.sources]` git entry for the same commit. `aif` reads that entry from its install metadata, or, when it was installed from a checkout, from the checkout's `origin` and pushed `HEAD`. `--ai-factory-source` overrides both, and is needed when neither works. `check.yml` runs `uv run aif …`. **Changed by T0**: the factory repo commits a `uv.lock`, and `check.yml` and the host's venv sync from it with `--locked`. A fresh resolution of Omnigent 0.23 can pick a release that breaks its server, so each factory pins what it was tested with | publish `ai-factory` to PyPI first; `uvx --from git+https://…@<sha>` in `check.yml` (then nothing in the repo pins the version) |
 | D8 | How careful is `apply`? | It shows the plan and asks once; `--yes` skips the question. Deletes happen only with `--prune`. Exit 3 means it stopped waiting on someone else. `retire --apply` has no `--yes`: you type the name, or pass `--confirm <name>` | no question, as `terraform apply -auto-approve`; a question per delete |
 | D9 | How is each provider tested for real before the whole `apply` works? | `--only <provider>` on `plan` and `apply` | the live suite only (then the real systems are first met in T8) |
 | D10 | What happens without the rights for a step? | A non-owner is made an App manager by an org owner, then runs the flow. A workspace admin creates the principal with its entitlement and makes you its manager, then `apply` creates the secret (T0 confirms a manager can). Either way `apply` prints the request and exits 3. **Changed by T0**: an App manager can create the App, but installing it needs an owner or an admin of both repos. `apply` creates the repos as you, which makes you their admin, so you can install it too, unless the org limits installs to owners. An adopted monorepo may need its admin. As proposed, a manager can create the secret | the admin runs `aif apply --only app` or `--only databricks` (then the key or secret is made on their machine) |
@@ -426,8 +446,15 @@ its [factory repo layout](initializer.md#org-factory). Q3 is decided in
   the factory host's own config, so done-when item 8 needs a Linux host with `systemd --user` and
   no managed config. S10d's container had no service manager. Without such a
   host, item 8 runs in a container with the factory host started by hand.
-- **Rulesets on private repos need a paid plan.** On a free account, `apply`
-  warns and skips them, and `doctor` says so.
+- **Rulesets on private repos need a paid plan.** On GitHub Free, `apply`
+  warns and skips them, and `doctor` says so. GitHub shows an org's plan only
+  to its owners, so for anyone else `apply` learns it when the rulesets API
+  refuses.
+- **A lock from a mirror.** `uv lock` resolves from your default index, which
+  may be a mirror of PyPI that Actions can't reach. `apply` rewrites such a
+  lock to name PyPI and its files, whose hashes stay the same. A lock from any
+  other index, or from a mirror that doesn't keep PyPI's file paths, fails,
+  and `apply` removes it.
 - **Each new host stays listed offline.** Omnigent 0.23 can't delete one.
   Keeping the host's config folder across retires, and reusing the same
   test factories, keep the count down.
