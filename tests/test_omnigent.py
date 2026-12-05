@@ -503,6 +503,22 @@ def test_an_automation_changed_on_the_server_is_set_again(applied: World) -> Non
     assert applied.rows() == []
 
 
+def test_a_saved_workflow_attached_on_the_server_is_taken_off(applied: World) -> None:
+    tick = applied.tasks()["acme:tick"]
+    triage = applied.fake.save_workflow("Triage")
+    applied.client().update_scheduled_task(tick["id"], {"workflow_id": triage})
+    assert applied.tasks()["acme:tick"]["prompt"] != "Run one tick.\n"
+    assert applied.rows() == ["  ~ automation  acme:tick  prompt, workflow"]
+    applied.applied()
+    tick = applied.tasks()["acme:tick"]
+    assert (tick["prompt"], tick["workflow_id"], tick["workflow_details"]) == (
+        "Run one tick.\n",
+        None,
+        None,
+    )
+    assert applied.rows() == []
+
+
 def test_an_automation_left_paused_or_switched_on_stays_so(applied: World) -> None:
     tick = applied.tasks()["acme:tick"]
     tick["state"] = "active"

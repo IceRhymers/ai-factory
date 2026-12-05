@@ -336,7 +336,7 @@ def rrule_problem(text: str) -> str | None:
     from omnigent.server.scheduled.rrule import RRuleValidationError, validate_rrule
 
     try:
-        validate_rrule(text, execution_target="connected_host")
+        validate_rrule(text)
     except RRuleValidationError as exc:
         reason = str(exc)
         gap = _OMNIGENT_GAP.search(reason)

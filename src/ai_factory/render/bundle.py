@@ -110,6 +110,9 @@ class BundleConfig(_Closed):
     instructions: Literal["instructions.md"] = "instructions.md"
     skills: Literal["none"] = "none"
     tool_groups: ToolGroups
+    timers: Literal[False] = False
+    """Omnigent 0.24 gives agents `sys_timer_set` unless this is off, and saves a
+    timer of two minutes or more on the server as a scheduled task."""
     os_env: OsEnv | None = None
     """Only with `agents.sandbox: none`."""
     guardrails: Guardrails | None = None

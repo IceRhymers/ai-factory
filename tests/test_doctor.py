@@ -211,7 +211,7 @@ def test_a_ready_machine_passes(world: World) -> None:
     assert result.stdout == "\n".join(
         [
             "Omnigent",
-            "  pass  Omnigent 0.23.0 at http://127.0.0.1:6767, with login off and the "
+            "  pass  Omnigent 0.24.0 at http://127.0.0.1:6767, with login off and the "
             "features aif needs",
             "",
             "Your logins",
@@ -363,16 +363,16 @@ def test_omnigent_answers_with_something_else(world: World) -> None:
 
 
 def test_omnigent_too_old(world: World) -> None:
-    world.omnigent.info["server_version"] = "0.22.4"
+    world.omnigent.info["server_version"] = "0.23.0"
     assert world.found("omnigent") == [
         (
             "fail",
-            "the Omnigent server at http://127.0.0.1:6767 is 0.22.4; aif needs 0.23 or newer",
+            "the Omnigent server at http://127.0.0.1:6767 is 0.23.0; aif needs 0.24 or newer",
         )
     ]
     del world.omnigent.info["server_version"]
     assert world.found("omnigent")[0][1].endswith(
-        "doesn't say its version; aif needs 0.23 or newer"
+        "doesn't say its version; aif needs 0.24 or newer"
     )
 
 
@@ -421,7 +421,7 @@ def test_omnigent_and_names_against_a_real_server(world: World, omnigent_server:
     world.real_omnigent = True
     (omnigent,) = world.found("omnigent")
     assert omnigent[0] == "pass", omnigent
-    assert omnigent[1].startswith("Omnigent 0.23.")
+    assert omnigent[1].startswith("Omnigent 0.24.")
     assert _results(world.found("names")) == ["pass", "pass"]
 
 

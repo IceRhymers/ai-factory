@@ -1,4 +1,4 @@
-"""An in-memory Omnigent 0.23 server, with login off: /v1/info, hosts, agents,
+"""An in-memory Omnigent 0.24 server, with login off: /v1/info, hosts, agents,
 projects, scheduled tasks and sessions, answering as the real one does.
 
 A host's files are this machine's: a workspace is checked, and a session's
@@ -23,7 +23,7 @@ from ruamel.yaml import YAML
 from fakes.server import FakeServer, body_of, list_page, reply
 
 SERVER = "http://127.0.0.1:16767"
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 INFO = {
     "server_version": VERSION,
     "accounts_enabled": False,
@@ -38,7 +38,7 @@ INFO = {
     "session_message_max_chars": 32000,
     "features": {"session_orchestration": True, "automations_v2": True},
 }
-"""The keys of a real 0.23 server's /v1/info that aif reads, out of many more."""
+"""The keys of a real 0.24 server's /v1/info that aif reads, out of many more."""
 TASK_DEFAULTS: dict[str, Any] = {
     "timezone": "UTC",
     "model_override": None,
@@ -55,6 +55,8 @@ TASK_DEFAULTS: dict[str, Any] = {
     "host_id": None,
     "execution_target": "connected_host",
     "project_id": None,
+    "workflow_id": None,
+    "workflow_details": None,
 }
 """A task's fields as the server gives them, but for those it must be sent."""
 TASK_FIELDS = ("name", "prompt", "rrule", "agent_id", *TASK_DEFAULTS, "first_run_at")
@@ -80,6 +82,21 @@ WORKTREE = "random worktree requires a connected host and repository workspace"
 PROJECT_FIELDS = ("name", "config")
 SESSION_FIELDS = ("agent_id", "host_id", "workspace", "title")
 """The fields of a session's create that aif sends, of many more."""
+PROMPT_OR_WORKFLOW = "prompt is required unless workflow_id names a saved workflow to run"
+DETAILS_WITHOUT_WORKFLOW = "workflow_details needs a saved workflow; send workflow_id"
+PROMPT_WITH_WORKFLOW = (
+    "with workflow_id or workflow_details, leave out prompt, or on an update resend it "
+    "unchanged: the server writes the message that runs the workflow, and "
+    "workflow_details carries this run's specifics"
+)
+WORKFLOW_PROMPT_OWNED = (
+    "this automation runs a saved workflow, so the server writes its prompt: change the "
+    "run's specifics with workflow_details, or send workflow_id null with a new prompt to "
+    "stop running the workflow"
+)
+STOP_WORKFLOW_NEEDS_PROMPT = (
+    "workflow_id null stops running the saved workflow, so it needs a new prompt that runs none"
+)
 
 Json = dict[str, Any]
 Shell = Callable[[Json, str, int], Json]
@@ -157,6 +174,8 @@ class State:
     projects: dict[str, Json] = field(default_factory=dict)
     tasks: dict[str, Json] = field(default_factory=dict)
     sessions: dict[str, Json] = field(default_factory=dict)
+    workflows: dict[str, str] = field(default_factory=dict)
+    """Saved workflows' names, by id."""
 
 
 class FakeOmnigent(FakeServer):
@@ -391,11 +410,18 @@ class FakeOmnigent(FakeServer):
         extra = _extra(body, TASK_FIELDS)
         if extra is not None:
             return extra
-        missing = [k for k in ("name", "prompt", "rrule", "agent_id") if k not in body]
+        missing = [k for k in ("name", "rrule", "agent_id") if k not in body]
         if missing:
             return reply(
                 422, {"detail": [{"type": "missing", "loc": ["body", k]} for k in missing]}
             )
+        if body.get("workflow_id") is None:
+            if body.get("prompt") is None:
+                raise _value_error(PROMPT_OR_WORKFLOW)
+            if body.get("workflow_details") is not None:
+                raise _value_error(DETAILS_WITHOUT_WORKFLOW)
+        elif body.get("prompt") is not None:
+            raise _value_error(PROMPT_WITH_WORKFLOW)
         fields = {**TASK_DEFAULTS, **{k: v for k, v in body.items() if k != "first_run_at"}}
         if fields["base_branch"] is not None and (
             fields["host_id"] is None or fields["workspace"] is None
@@ -406,6 +432,8 @@ class FakeOmnigent(FakeServer):
         )
         if fields["project_id"] is not None:
             self._project_or_404(fields["project_id"])
+        if fields["workflow_id"] is not None:
+            fields.update(self._run(fields["agent_id"], fields["workflow_id"], fields))
         task: Json = {
             "id": _new_id("task"),
             "object": "scheduled_task",
@@ -437,6 +465,7 @@ class FakeOmnigent(FakeServer):
                 raise _value_error(f"{key} cannot be null")
         unset = ("session_mode", "mcp_services")
         fields = {k: v for k, v in body.items() if v is not None or k not in unset}
+        fields.update(self._workflow(task, fields))
         agent = fields.get("agent_id") or task["agent_id"]
         if agent != task["agent_id"]:
             for stale in ("model_override", "reasoning_effort", "permission_mode"):
@@ -465,6 +494,55 @@ class FakeOmnigent(FakeServer):
             task["next_run_at"] = _now() + 3600
         task["updated_at"] = _now()
         return reply(200, task)
+
+    def save_workflow(self, name: str) -> str:
+        """A saved workflow an automation can run, as the web app makes one: its id."""
+        workflow_id = secrets.token_hex(16)
+        self.state.workflows[workflow_id] = name
+        return workflow_id
+
+    def _workflow(self, task: Json, fields: Json) -> Json:
+        """What an update's prompt, `workflow_id` and `workflow_details` save: while
+        a task runs a saved workflow the server writes its prompt, and only
+        `workflow_id` null stops running it."""
+        if fields.get("prompt") == task["prompt"]:
+            fields.pop("prompt")
+        current = task["workflow_id"]
+        details_given = "workflow_details" in fields
+        prompt_changed = fields.get("prompt") is not None
+        if "workflow_id" in fields and fields["workflow_id"] is None:
+            if details_given:
+                raise _invalid(DETAILS_WITHOUT_WORKFLOW)
+            if current is not None and not prompt_changed:
+                raise _invalid(STOP_WORKFLOW_NEEDS_PROMPT)
+            return {"workflow_details": None}
+        if "workflow_id" in fields or details_given:
+            target = fields.get("workflow_id") or current
+            if target is None:
+                raise _invalid(DETAILS_WITHOUT_WORKFLOW)
+            if prompt_changed:
+                raise _invalid(PROMPT_WITH_WORKFLOW)
+            agent = fields.get("agent_id") or task["agent_id"]
+            details = fields if details_given else task
+            return self._run(agent, target, details)
+        if prompt_changed and current is not None:
+            raise _invalid(WORKFLOW_PROMPT_OWNED)
+        return {}
+
+    def _run(self, agent_id: str, workflow_id: str, fields: Json) -> Json:
+        """The prompt that runs a saved workflow, as the server writes it."""
+        name = self.state.workflows.get(workflow_id)
+        if name is None:
+            raise Refused(_error(404, "not_found", f"Workflow {workflow_id} not found"))
+        agent = self.state.agents.get(agent_id)
+        prefix = "$" if agent and agent.data.get("harness") == "codex-native" else "/"
+        details = (fields.get("workflow_details") or "").strip()
+        prompt = f'{prefix}workflow Run the saved workflow "{name}" (ID {workflow_id}).'
+        return {
+            "prompt": f"{prompt}\n\n{details}" if details else prompt,
+            "workflow_id": workflow_id,
+            "workflow_details": details,
+        }
 
     def _delete_task(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         if self.state.tasks.pop(m["id"], None) is None:

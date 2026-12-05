@@ -16,7 +16,7 @@ tools it has. In three parts, each run only when the one before passed:
    tool of one of its source servers, or its harness's ask tool if it asks.
 
 Parts 2 and 3 use Omnigent internals, not a public API, which is why
-ai-factory pins Omnigent to 0.23 and the tests run this on every sample spec.
+ai-factory pins Omnigent to 0.24 and the tests run this on every sample spec.
 """
 
 import json

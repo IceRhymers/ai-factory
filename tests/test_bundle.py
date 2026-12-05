@@ -25,7 +25,7 @@ from ai_factory.render.bundle import (
 )
 from ai_factory.render.context import Role, roles
 from ai_factory.render.jinja import RenderError, full_name
-from ai_factory.render.omnigent_check import check_bundle, load_bundle, pack
+from ai_factory.render.omnigent_check import check_bundle, load_bundle, pack, registered_tools
 from ai_factory.render.protocol import role_protocol
 from ai_factory.render.tree import normalise
 from ai_factory.spec import FactorySpec, Issue, load
@@ -256,6 +256,13 @@ def test_pack_uses_paths_in_the_bundle() -> None:
     assert [s.name for s in agent.mcp_servers] == ["factory", "glean", "jira", "slack"]
 
 
+def test_no_agent_sets_its_own_timers() -> None:
+    for name, b in _bundles().items():
+        agent = load_bundle(b.files)
+        assert agent.timers is False, name
+        assert not [t for t in registered_tools(agent) if t.startswith("sys_timer_")], name
+
+
 # Rule 13 on broken bundles: part 1, aif's own checks
 
 
@@ -269,6 +276,8 @@ def test_part_1_reads_config_back() -> None:
     ]
     skills = _edit(builder, CONFIG, "skills: none", "skills: all")
     assert "skills" in _messages(check_bundle(spec, skills))[0]
+    timers = _edit(builder, CONFIG, "timers: false", "timers: true")
+    assert "timers" in _messages(check_bundle(spec, timers))[0]
 
 
 def test_part_1_checks_the_values() -> None:
