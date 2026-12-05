@@ -24,6 +24,7 @@ from ai_factory.errors import AifError
 from ai_factory.provision import registration
 from ai_factory.provision.app import AppProvider
 from ai_factory.provision.context import Clients, Context, Provider, Waiting
+from ai_factory.provision.databricks import DatabricksProvider
 from ai_factory.provision.github import GitHubProvider
 from ai_factory.provision.model import PROVIDERS, SYMBOLS, Change, Plan
 from ai_factory.provision.registration import Registration
@@ -40,7 +41,7 @@ WAITING = 3
 
 def providers() -> list[Provider]:
     """The providers this aif has. Each M1 task adds its own."""
-    return [GitHubProvider(), AppProvider()]
+    return [GitHubProvider(), AppProvider(), DatabricksProvider()]
 
 
 @dataclass

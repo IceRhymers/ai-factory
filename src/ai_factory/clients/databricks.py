@@ -65,21 +65,40 @@ def config_file(env: Mapping[str, str] | None = None, home: Path | None = None) 
     return (home or Path.home()) / ".databrickscfg"
 
 
+def new_config() -> configparser.ConfigParser:
+    """An empty Databricks config file. It has no section of defaults, so a
+    `[DEFAULT]` profile is a profile like any other."""
+    return configparser.ConfigParser(default_section="\x00", interpolation=None)
+
+
+def read_config(path: Path) -> configparser.ConfigParser | None:
+    """A Databricks config file's profiles; None when there is no file. One
+    that can't be read is an AifError that shows none of its lines, since
+    they may hold secrets."""
+    parser = new_config()
+    try:
+        parser.read_string(path.read_text(encoding="utf-8"), source=str(path))
+    except FileNotFoundError:
+        return None
+    except configparser.Error as error:
+        first = str(error).splitlines()[0] if str(error) else type(error).__name__
+        raise AifError(f"can't read {path}: {redact(first)}", f"fix or remove {path}") from None
+    except UnicodeDecodeError:
+        raise AifError(f"can't read {path}: it isn't UTF-8", f"fix or remove {path}") from None
+    return parser
+
+
 def find_profile(workspace: str, *, name: str | None = None, path: Path) -> Profile:
     """Your profile for the workspace. With `name`, that profile, which must point
     at the workspace. Without it, the one profile that does; profiles with a
     `client_secret` are a principal's, not yours, and are skipped."""
     want = workspace_host(workspace)
-    parser = configparser.ConfigParser(default_section="\x00", interpolation=None)
-    try:
-        parser.read_string(path.read_text(), source=str(path))
-    except FileNotFoundError:
+    parser = read_config(path)
+    if parser is None:
         raise AifError(
             f"there is no Databricks config file at {path}",
             f"run databricks auth login --host {want}",
-        ) from None
-    except configparser.Error as error:
-        raise AifError(f"can't read {path}: {error}") from None
+        )
     profiles = [
         Profile(section, workspace_host(parser[section]["host"]), parser[section].get("token"))
         for section in parser.sections()
@@ -161,7 +180,8 @@ class Databricks:
     # identities
 
     def me(self) -> Json:
-        """Who the token is: a user, or a principal (with its `applicationId`)."""
+        """Who the token is: a user, or a principal, whose `userName` is its
+        application id."""
         return self._send("GET", f"{SCIM}/Me")
 
     def service_principals(

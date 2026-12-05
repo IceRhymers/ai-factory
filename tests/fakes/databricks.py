@@ -19,6 +19,8 @@ RULE_SETS = "/api/2.0/preview/accounts/access-control/rule-sets"
 SECRETS = "/api/2.0/accounts/servicePrincipals/(?P<id>[0-9]+)/credentials/secrets"
 MANAGER = "roles/servicePrincipal.manager"
 MAX_LIFETIME = 63072000
+ENTITLED = {"workspace-consume", "workspace-access"}
+"""Either lets a principal use the workspace's APIs."""
 MODELS = [
     {"query_name": "system.ai.claude-opus-4-8", "api_types": ["anthropic/v1/messages"]},
     {"query_name": "system.ai.claude-sonnet-4-6", "api_types": ["anthropic/v1/messages"]},
@@ -60,6 +62,18 @@ class Principal:
             "displayName": self.display_name,
             "active": True,
             "entitlements": [{"value": value} for value in self.entitlements],
+        }
+
+    def me(self) -> Json:
+        """SCIM `Me` for the principal: its application id is its `userName`,
+        and there is no `applicationId` (T5)."""
+        return {
+            "id": self.id,
+            "userName": self.application_id,
+            "displayName": self.display_name,
+            "active": True,
+            "entitlements": [{"value": value} for value in self.entitlements],
+            "groups": [{"display": "users"}],
         }
 
 
@@ -140,6 +154,8 @@ class FakeDatabricks(FakeServer):
         return next((p for p in self.principals.values() if p.application_id == name), None)
 
     def _user(self, request: httpx.Request) -> User | Principal | httpx.Response:
+        """Who calls, or the refusal: a principal with no entitlement to the
+        workspace gets a token, but every API refuses it (T0)."""
         who = self._who(request)
         if who is None:
             return reply(
@@ -147,6 +163,14 @@ class FakeDatabricks(FakeServer):
                 {
                     "error_code": "401",
                     "message": "Credential was not sent or was of an unsupported type",
+                },
+            )
+        if isinstance(who, Principal) and not set(who.entitlements) & ENTITLED:
+            return reply(
+                403,
+                {
+                    "error_code": "PERMISSION_DENIED",
+                    "message": f"{who.application_id} is not entitled to use this workspace",
                 },
             )
         return who
@@ -177,7 +201,7 @@ class FakeDatabricks(FakeServer):
         who = self._user(request)
         if isinstance(who, httpx.Response):
             return who
-        return reply(200, who.json())
+        return reply(200, who.me() if isinstance(who, Principal) else who.json())
 
     def _principals(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
         who = self._user(request)

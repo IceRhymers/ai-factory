@@ -18,7 +18,7 @@ from ai_factory.clients.databricks import (
     workspace_host,
 )
 from ai_factory.clients.http import REDACTED, HttpError, redact
-from ai_factory.clients.tokens import m2m_token
+from ai_factory.clients.tokens import FLAKY, m2m_token
 from ai_factory.errors import AifError
 
 from fakes.databricks import WORKSPACE, FakeDatabricks, rule_set_name
@@ -231,7 +231,7 @@ def test_m2m_tokens_wait_for_a_new_principal(fake: FakeDatabricks) -> None:
     assert sleeps == [1.0, 2.0]
     assert token.fresh()
     assert redact(token.value) == REDACTED
-    assert _client(fake, token.value).me()["applicationId"] == principal.application_id
+    assert _client(fake, token.value).me()["userName"] == principal.application_id
     with pytest.raises(HttpError) as raised:
         m2m_token(
             WORKSPACE,
@@ -242,6 +242,37 @@ def test_m2m_tokens_wait_for_a_new_principal(fake: FakeDatabricks) -> None:
         )
     assert raised.value.status == 401
     assert "wrong" not in str(raised.value)
+
+
+def test_a_check_of_a_secret_retries_only_what_a_new_principal_gets(
+    fake: FakeDatabricks,
+) -> None:
+    admin = _client(fake, fake.add_user("admin", admin=True))
+    principal = fake.add_principal("acme-factory")
+    secret = admin.create_secret(principal.id)["secret"]
+    fake.refuse_tokens = 1
+    sleeps: list[float] = []
+    token = m2m_token(
+        WORKSPACE,
+        principal.application_id,
+        secret,
+        transport=fake.transport,
+        sleep=sleeps.append,
+        retry_on=FLAKY,
+    )
+    assert token.fresh()
+    assert sleeps == [1.0]
+    with pytest.raises(HttpError) as raised:
+        m2m_token(
+            WORKSPACE,
+            principal.application_id,
+            "wrong",
+            transport=fake.transport,
+            sleep=sleeps.append,
+            retry_on=FLAKY,
+        )
+    assert raised.value.status == 401
+    assert sleeps == [1.0]
 
 
 def test_models(fake: FakeDatabricks) -> None:
