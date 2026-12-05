@@ -1,0 +1,770 @@
+$ aif plan
+solo: 26 to create, 1 to update
+
+github
+  + repo          dana/solo-factory  public; factory.yaml and the rendered tree
+  + pull request  dana/solo-app      4 files on ai-factory/files
+  + labels        dana/solo-app      29 labels
+  + issue         dana/solo-app      the control issue, pinned
+  + rulesets      dana/solo-factory  ai-factory (main)
+  + rulesets      dana/solo-app      ai-factory (main), ai-factory-tags (v*)
+  ~ settings      dana/solo-app      squash only; delete branches on merge
+app
+  + github app    solo-factory       in the browser, as an owner of dana or an App manager
+  + installation  solo-factory       on solo-factory and solo-app only
+databricks
+  + principal     solo-factory       with workspace-consume
+  + secret        solo-factory       for 730 days, in the profile solo-factory
+host
+  + host          solo               clone, HOME, host.env, Omnigent config, your login, launchd unit
+omnigent
+  + agents        solo-foreman       and 6 more
+  + projects      solo · Plan        and 3 more
+  + automations   solo:tick          and 3 more; paused
+
+$ aif plan --only github
+solo: 6 to create, 1 to update
+
+github
+  + repo          dana/solo-factory  public; factory.yaml and the rendered tree
+  + pull request  dana/solo-app      4 files on ai-factory/files
+  + labels        dana/solo-app      29 labels
+  + issue         dana/solo-app      the control issue, pinned
+  + rulesets      dana/solo-factory  ai-factory (main)
+  + rulesets      dana/solo-app      ai-factory (main), ai-factory-tags (v*)
+  ~ settings      dana/solo-app      squash only; delete branches on merge
+
+$ aif plan --only app
+solo: 2 waiting on github
+
+app
+  ! github app    solo-factory  in the browser, as an owner of dana or an App manager; waiting on github
+  ! installation  solo-factory  on solo-factory and solo-app only; waiting on github
+
+$ aif plan --only databricks
+solo: 2 to create
+
+databricks
+  + principal  solo-factory  with workspace-consume
+  + secret     solo-factory  for 730 days, in the profile solo-factory
+
+$ aif plan --only host
+solo: 1 waiting on github
+
+host
+  ! host  solo  clone, HOME, host.env, Omnigent config, your login, launchd unit; waiting on github
+
+$ aif plan --only omnigent
+solo: 15 waiting on github
+
+omnigent
+  ! agents       solo-foreman  and 6 more; waiting on github
+  ! projects     solo · Plan   and 3 more; waiting on github
+  ! automations  solo:tick     and 3 more; paused; waiting on github
+
+$ aif plan --json
+{
+  "factory": "solo",
+  "summary": "solo: 26 to create, 1 to update",
+  "has_changes": true,
+  "changes": [
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "dana/solo-factory",
+      "action": "create",
+      "detail": "public; factory.yaml and the rendered tree",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "pull request",
+      "name": "dana/solo-app",
+      "action": "create",
+      "detail": "4 files on ai-factory/files",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "labels",
+      "name": "dana/solo-app",
+      "action": "create",
+      "detail": "29 labels",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "issue",
+      "name": "dana/solo-app",
+      "action": "create",
+      "detail": "the control issue, pinned",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "dana/solo-factory",
+      "action": "create",
+      "detail": "ai-factory (main)",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "dana/solo-app",
+      "action": "create",
+      "detail": "ai-factory (main), ai-factory-tags (v*)",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "settings",
+      "name": "dana/solo-app",
+      "action": "update",
+      "detail": "squash only; delete branches on merge",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "app",
+      "kind": "github app",
+      "name": "solo-factory",
+      "action": "create",
+      "detail": "in the browser, as an owner of dana or an App manager",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "app",
+      "kind": "installation",
+      "name": "solo-factory",
+      "action": "create",
+      "detail": "on solo-factory and solo-app only",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "principal",
+      "name": "solo-factory",
+      "action": "create",
+      "detail": "with workspace-consume",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "secret",
+      "name": "solo-factory",
+      "action": "create",
+      "detail": "for 730 days, in the profile solo-factory",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "host",
+      "kind": "host",
+      "name": "solo",
+      "action": "create",
+      "detail": "clone, HOME, host.env, Omnigent config, your login, launchd unit",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-foreman",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-builder",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-reviewer",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-ci_medic",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-release",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-clarifier",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-janitor",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Plan",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Build",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Review",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Operations",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:tick",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:clarify",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:release",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:janitor",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    }
+  ]
+}
+
+$ aif apply --yes
+solo: 26 to create, 1 to update
+
+github
+  + repo          dana/solo-factory  public; factory.yaml and the rendered tree
+  + pull request  dana/solo-app      4 files on ai-factory/files
+  + labels        dana/solo-app      29 labels
+  + issue         dana/solo-app      the control issue, pinned
+  + rulesets      dana/solo-factory  ai-factory (main)
+  + rulesets      dana/solo-app      ai-factory (main), ai-factory-tags (v*)
+  ~ settings      dana/solo-app      squash only; delete branches on merge
+app
+  + github app    solo-factory       in the browser, as an owner of dana or an App manager
+  + installation  solo-factory       on solo-factory and solo-app only
+databricks
+  + principal     solo-factory       with workspace-consume
+  + secret        solo-factory       for 730 days, in the profile solo-factory
+host
+  + host          solo               clone, HOME, host.env, Omnigent config, your login, launchd unit
+omnigent
+  + agents        solo-foreman       and 6 more
+  + projects      solo · Plan        and 3 more
+  + automations   solo:tick          and 3 more; paused
+github: + repo dana/solo-factory
+github: + pull request dana/solo-app
+github: + labels dana/solo-app
+github: + issue dana/solo-app
+github: + rulesets dana/solo-factory
+github: + rulesets dana/solo-app
+github: ~ settings dana/solo-app
+app: + github app solo-factory
+Opening http://127.0.0.1:<port> in your browser, to create solo-factory on GitHub. If it doesn't open, open it yourself.
+app: + installation solo-factory
+Waiting for solo-factory's installation on dana/solo-factory and dana/solo-app.
+databricks: + principal solo-factory
+databricks: + secret solo-factory
+host: + host solo
+Sign in to https://example.cloud.databricks.com in your browser, for the factory host to mint with.
+omnigent: + agent solo-foreman
+omnigent: + agent solo-builder
+omnigent: + agent solo-reviewer
+omnigent: + agent solo-ci_medic
+omnigent: + agent solo-release
+omnigent: + agent solo-clarifier
+omnigent: + agent solo-janitor
+omnigent: + project solo · Plan
+omnigent: + project solo · Build
+omnigent: + project solo · Review
+omnigent: + project solo · Operations
+omnigent: + automation solo:tick
+omnigent: + automation solo:clarify
+omnigent: + automation solo:release
+omnigent: + automation solo:janitor
+Applied 27 changes to solo.
+
+$ aif plan
+solo: no changes
+
+$ aif plan --only github
+solo: no changes
+
+$ aif plan --only app
+solo: no changes
+
+$ aif plan --only databricks
+solo: no changes
+
+$ aif plan --only host
+solo: no changes
+
+$ aif plan --only omnigent
+solo: no changes
+
+$ aif plan --json
+{
+  "factory": "solo",
+  "summary": "solo: no changes",
+  "has_changes": false,
+  "changes": [
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "dana/solo-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "pull request",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "labels",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "issue",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "dana/solo-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "settings",
+      "name": "dana/solo-app",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "app",
+      "kind": "github app",
+      "name": "solo-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "app",
+      "kind": "installation",
+      "name": "solo-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "principal",
+      "name": "solo-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "secret",
+      "name": "solo-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "host",
+      "kind": "host",
+      "name": "solo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-foreman",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-builder",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-reviewer",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-ci_medic",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-release",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-clarifier",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "solo-janitor",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Plan",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Build",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Review",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "solo · Operations",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:tick",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:clarify",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:release",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "solo:janitor",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    }
+  ]
+}

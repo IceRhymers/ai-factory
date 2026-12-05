@@ -1,0 +1,1078 @@
+$ aif plan
+acme: 34 to create, 6 later (M4)
+
+github
+  + repo          acme/acme-factory        private; factory.yaml and the rendered tree
+  + repo          acme/acme-monorepo       from dab-python, databricks-app-fastapi
+  + labels        acme/acme-monorepo       35 labels
+  + issue         acme/acme-monorepo       the control issue, pinned
+  + rulesets      acme/acme-factory        ai-factory (main)
+  + rulesets      acme/acme-monorepo       ai-factory (main), ai-factory-tags (v*)
+  + settings      acme/acme-monorepo       squash only; delete branches on merge
+  · environments  staging, prod            later (M4)
+  · workflow      deploy.yml               later (M4)
+app
+  + github app    acme-factory             in the browser, as an owner of acme or an App manager
+  + installation  acme-factory             on acme-factory and acme-monorepo only
+databricks
+  + principal     acme-factory             with workspace-consume
+  + secret        acme-factory             for 730 days, in the profile acme-factory
+  · principals    acme-staging, acme-prod  later (M4)
+  · grants        dev catalog, usage view  later (M4)
+  · rate limits   strong, fast             later (M4)
+  · connections   slack, jira, glean       later (M4)
+host
+  + host          acme                     clone, HOME, host.env, Omnigent config, launchd unit
+omnigent
+  + agents        acme-foreman             and 12 more
+  + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
+  + automations   acme:tick                and 4 more; paused
+
+$ aif plan --only github
+acme: 7 to create, 2 later (M4)
+
+github
+  + repo          acme/acme-factory   private; factory.yaml and the rendered tree
+  + repo          acme/acme-monorepo  from dab-python, databricks-app-fastapi
+  + labels        acme/acme-monorepo  35 labels
+  + issue         acme/acme-monorepo  the control issue, pinned
+  + rulesets      acme/acme-factory   ai-factory (main)
+  + rulesets      acme/acme-monorepo  ai-factory (main), ai-factory-tags (v*)
+  + settings      acme/acme-monorepo  squash only; delete branches on merge
+  · environments  staging, prod       later (M4)
+  · workflow      deploy.yml          later (M4)
+
+$ aif plan --only app
+acme: 2 waiting on github
+
+app
+  ! github app    acme-factory  in the browser, as an owner of acme or an App manager; waiting on github
+  ! installation  acme-factory  on acme-factory and acme-monorepo only; waiting on github
+
+$ aif plan --only databricks
+acme: 2 to create, 4 later (M4)
+
+databricks
+  + principal    acme-factory             with workspace-consume
+  + secret       acme-factory             for 730 days, in the profile acme-factory
+  · principals   acme-staging, acme-prod  later (M4)
+  · grants       dev catalog, usage view  later (M4)
+  · rate limits  strong, fast             later (M4)
+  · connections  slack, jira, glean       later (M4)
+
+$ aif plan --only host
+acme: 1 waiting on github
+
+host
+  ! host  acme  clone, HOME, host.env, Omnigent config, launchd unit; waiting on github
+
+$ aif plan --only omnigent
+acme: 22 waiting on github
+
+omnigent
+  ! agents       acme-foreman  and 12 more; waiting on github
+  ! project      Acme · Plan   "+" in Plan starts acme-intake in the clone; waiting on github
+  ! projects     Acme · Build  and 2 more; waiting on github
+  ! automations  acme:tick     and 4 more; paused; waiting on github
+
+$ aif plan --json
+{
+  "factory": "acme",
+  "summary": "acme: 34 to create, 6 later (M4)",
+  "has_changes": true,
+  "changes": [
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "acme/acme-factory",
+      "action": "create",
+      "detail": "private; factory.yaml and the rendered tree",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "acme/acme-monorepo",
+      "action": "create",
+      "detail": "from dab-python, databricks-app-fastapi",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "labels",
+      "name": "acme/acme-monorepo",
+      "action": "create",
+      "detail": "35 labels",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "issue",
+      "name": "acme/acme-monorepo",
+      "action": "create",
+      "detail": "the control issue, pinned",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "acme/acme-factory",
+      "action": "create",
+      "detail": "ai-factory (main)",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "acme/acme-monorepo",
+      "action": "create",
+      "detail": "ai-factory (main), ai-factory-tags (v*)",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "settings",
+      "name": "acme/acme-monorepo",
+      "action": "create",
+      "detail": "squash only; delete branches on merge",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "environments",
+      "name": "staging, prod",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "github",
+      "kind": "workflow",
+      "name": "deploy.yml",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "app",
+      "kind": "github app",
+      "name": "acme-factory",
+      "action": "create",
+      "detail": "in the browser, as an owner of acme or an App manager",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "app",
+      "kind": "installation",
+      "name": "acme-factory",
+      "action": "create",
+      "detail": "on acme-factory and acme-monorepo only",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "principal",
+      "name": "acme-factory",
+      "action": "create",
+      "detail": "with workspace-consume",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "secret",
+      "name": "acme-factory",
+      "action": "create",
+      "detail": "for 730 days, in the profile acme-factory",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "principals",
+      "name": "acme-staging, acme-prod",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "databricks",
+      "kind": "grants",
+      "name": "dev catalog, usage view",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "databricks",
+      "kind": "rate limits",
+      "name": "strong, fast",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "databricks",
+      "kind": "connections",
+      "name": "slack, jira, glean",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "host",
+      "kind": "host",
+      "name": "acme",
+      "action": "create",
+      "detail": "clone, HOME, host.env, Omnigent config, launchd unit",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-foreman",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-builder",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-reviewer",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-tester",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-ci_medic",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-release",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-clarifier",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-intake",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-scout",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-product",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-janitor",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-docs",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-security_reviewer",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Plan",
+      "action": "create",
+      "detail": "\"+\" in Plan starts acme-intake in the clone",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Build",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Review",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Operations",
+      "action": "create",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:tick",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:intake",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:clarify",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:release",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:janitor",
+      "action": "create",
+      "detail": "paused",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    }
+  ]
+}
+
+$ aif apply --yes
+acme: 34 to create, 6 later (M4)
+
+github
+  + repo          acme/acme-factory        private; factory.yaml and the rendered tree
+  + repo          acme/acme-monorepo       from dab-python, databricks-app-fastapi
+  + labels        acme/acme-monorepo       35 labels
+  + issue         acme/acme-monorepo       the control issue, pinned
+  + rulesets      acme/acme-factory        ai-factory (main)
+  + rulesets      acme/acme-monorepo       ai-factory (main), ai-factory-tags (v*)
+  + settings      acme/acme-monorepo       squash only; delete branches on merge
+  · environments  staging, prod            later (M4)
+  · workflow      deploy.yml               later (M4)
+app
+  + github app    acme-factory             in the browser, as an owner of acme or an App manager
+  + installation  acme-factory             on acme-factory and acme-monorepo only
+databricks
+  + principal     acme-factory             with workspace-consume
+  + secret        acme-factory             for 730 days, in the profile acme-factory
+  · principals    acme-staging, acme-prod  later (M4)
+  · grants        dev catalog, usage view  later (M4)
+  · rate limits   strong, fast             later (M4)
+  · connections   slack, jira, glean       later (M4)
+host
+  + host          acme                     clone, HOME, host.env, Omnigent config, launchd unit
+omnigent
+  + agents        acme-foreman             and 12 more
+  + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
+  + automations   acme:tick                and 4 more; paused
+github: + repo acme/acme-factory
+github: + repo acme/acme-monorepo
+github: + labels acme/acme-monorepo
+github: + issue acme/acme-monorepo
+github: + rulesets acme/acme-factory
+github: + rulesets acme/acme-monorepo
+github: + settings acme/acme-monorepo
+app: + github app acme-factory
+Opening http://127.0.0.1:<port> in your browser, to create acme-factory on GitHub. If it doesn't open, open it yourself.
+app: + installation acme-factory
+Waiting for acme-factory's installation on acme/acme-factory and acme/acme-monorepo.
+databricks: + principal acme-factory
+databricks: + secret acme-factory
+host: + host acme
+omnigent: + agent acme-foreman
+omnigent: + agent acme-builder
+omnigent: + agent acme-reviewer
+omnigent: + agent acme-tester
+omnigent: + agent acme-ci_medic
+omnigent: + agent acme-release
+omnigent: + agent acme-clarifier
+omnigent: + agent acme-intake
+omnigent: + agent acme-scout
+omnigent: + agent acme-product
+omnigent: + agent acme-janitor
+omnigent: + agent acme-docs
+omnigent: + agent acme-security_reviewer
+omnigent: + project Acme · Plan
+omnigent: + project Acme · Build
+omnigent: + project Acme · Review
+omnigent: + project Acme · Operations
+omnigent: + automation acme:tick
+omnigent: + automation acme:intake
+omnigent: + automation acme:clarify
+omnigent: + automation acme:release
+omnigent: + automation acme:janitor
+Applied 34 changes to acme.
+
+$ aif plan
+acme: 6 later (M4)
+
+github
+  · environments  staging, prod            later (M4)
+  · workflow      deploy.yml               later (M4)
+databricks
+  · principals    acme-staging, acme-prod  later (M4)
+  · grants        dev catalog, usage view  later (M4)
+  · rate limits   strong, fast             later (M4)
+  · connections   slack, jira, glean       later (M4)
+
+$ aif plan --only github
+acme: 2 later (M4)
+
+github
+  · environments  staging, prod  later (M4)
+  · workflow      deploy.yml     later (M4)
+
+$ aif plan --only app
+acme: no changes
+
+$ aif plan --only databricks
+acme: 4 later (M4)
+
+databricks
+  · principals   acme-staging, acme-prod  later (M4)
+  · grants       dev catalog, usage view  later (M4)
+  · rate limits  strong, fast             later (M4)
+  · connections  slack, jira, glean       later (M4)
+
+$ aif plan --only host
+acme: no changes
+
+$ aif plan --only omnigent
+acme: no changes
+
+$ aif plan --json
+{
+  "factory": "acme",
+  "summary": "acme: 6 later (M4)",
+  "has_changes": false,
+  "changes": [
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "acme/acme-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "repo",
+      "name": "acme/acme-monorepo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "labels",
+      "name": "acme/acme-monorepo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "issue",
+      "name": "acme/acme-monorepo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "acme/acme-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "rulesets",
+      "name": "acme/acme-monorepo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "settings",
+      "name": "acme/acme-monorepo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "github",
+      "kind": "environments",
+      "name": "staging, prod",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "github",
+      "kind": "workflow",
+      "name": "deploy.yml",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "app",
+      "kind": "github app",
+      "name": "acme-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "app",
+      "kind": "installation",
+      "name": "acme-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "principal",
+      "name": "acme-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "secret",
+      "name": "acme-factory",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "databricks",
+      "kind": "principals",
+      "name": "acme-staging, acme-prod",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "databricks",
+      "kind": "grants",
+      "name": "dev catalog, usage view",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "databricks",
+      "kind": "rate limits",
+      "name": "strong, fast",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "databricks",
+      "kind": "connections",
+      "name": "slack, jira, glean",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
+    },
+    {
+      "provider": "host",
+      "kind": "host",
+      "name": "acme",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-foreman",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-builder",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-reviewer",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-tester",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-ci_medic",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-release",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-clarifier",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-intake",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-scout",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-product",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-janitor",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-docs",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "agent",
+      "name": "acme-security_reviewer",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Plan",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Build",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Review",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "project",
+      "name": "Acme · Operations",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:tick",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:intake",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:clarify",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:release",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "omnigent",
+      "kind": "automation",
+      "name": "acme:janitor",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    }
+  ]
+}
