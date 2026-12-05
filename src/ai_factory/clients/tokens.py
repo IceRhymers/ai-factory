@@ -3,7 +3,7 @@ installation tokens, and the principal's M2M tokens."""
 
 import base64
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -20,6 +20,12 @@ JWT_BACKDATE = 60
 """Seconds; covers a clock a little ahead of GitHub's."""
 FRESH_FOR = timedelta(minutes=5)
 """A token this close to its expiry is not used again."""
+REFUSED = frozenset({400, 401})
+"""How the token endpoint refuses a principal's secret: `401` when it is
+wrong, and `400` at first for a new principal (S10). A secret just made may
+be refused either way for a moment."""
+FLAKY = frozenset({400})
+"""What S10's new principal got at first, and then never again."""
 
 
 @dataclass(frozen=True)
@@ -72,10 +78,11 @@ def m2m_token(
     transport: httpx.BaseTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
+    retry_on: Collection[int] = REFUSED,
 ) -> Token:
-    """A token for the principal, by the client-credentials grant. A new
-    principal's first requests can be refused with 400 or 401, so those are
-    tried again."""
+    """A token for the principal, by the client-credentials grant. A refusal
+    with a status in `retry_on` is tried again. A check of a secret made
+    earlier passes `FLAKY`, so that a wrong one fails at once."""
     SECRETS.add(client_secret)
     basic = SECRETS.add(base64.b64encode(f"{client_id}:{client_secret}".encode()).decode())
     client = Client(
@@ -83,7 +90,7 @@ def m2m_token(
         workspace_host(workspace),
         transport=transport,
         sleep=sleep,
-        retry_if=lambda response: response.status_code in (400, 401),
+        retry_if=lambda response: response.status_code in retry_on,
     )
     try:
         response = client.request(

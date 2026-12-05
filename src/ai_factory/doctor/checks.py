@@ -4,7 +4,7 @@ The setup checks run before `aif apply`: the Omnigent server, your logins,
 the names the factory will use, its GitHub repos, org-managed harness config,
 the models, the tools and the machine. Each provider task adds the checks of what it
 creates (docs/design/m1-plan.md, `aif doctor`), which run once `apply` has
-made it: the App's.
+made it: the App's and the principal's.
 
 Each check gives findings: a pass, a warning or a failure, with a fix for
 what isn't a pass; or a skip, when what it needs failed first. A check that
@@ -16,19 +16,22 @@ import difflib
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
 
 from ai_factory.catalog.load import PROJECT_NAMES
 from ai_factory.clients.command import MISSING
-from ai_factory.clients.databricks import workspace_host
+from ai_factory.clients.databricks import CONSUME, workspace_host
 from ai_factory.clients.http import HttpError
+from ai_factory.clients.tokens import FLAKY, REFUSED
 from ai_factory.doctor import managed
 from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
 from ai_factory.identity import credential
 from ai_factory.provision import app as gh_app
+from ai_factory.provision import databricks as dbx
 from ai_factory.provision import envfile, registration
 from ai_factory.provision import github as gh
 from ai_factory.provision.context import Clients
@@ -40,7 +43,7 @@ from ai_factory.render.context import project_name, roles
 from ai_factory.render.files import Tree
 from ai_factory.spec.issues import format_loc
 from ai_factory.spec.load import SpecReadError, load
-from ai_factory.spec.model import SLUG_PATTERN, FactorySpec, Harness, is_alias
+from ai_factory.spec.model import SLUG_PATTERN, FactorySpec, Harness, duration, is_alias
 from ai_factory.spec.resolve import automations, model_refs, resolve_model
 
 Status = Literal["pass", "warn", "fail", "skip"]
@@ -532,6 +535,94 @@ def github_app(d: Doctor) -> Iterator[Finding]:
     yield passed(f"{slug} is installed on {both} only, and mints their tokens")
 
 
+# the principal
+
+
+def principal(d: Doctor) -> Iterator[Finding]:
+    """Whether the principal's profile mints a token, the token is the
+    principal's, and the principal has `workspace-consume`; and how long its
+    secret has left. It signs in with the profile, and checks nothing until
+    `apply` has written it."""
+    identity = d.spec.identity.databricks
+    path = d.paths.databricks_file
+    profile = dbx.read_profile(path, identity.profile)
+    if profile is None:
+        return
+    name = identity.service_principal
+    workspace = workspace_host(identity.workspace)
+    where = f"the profile {profile.name} in {path}"
+    renew = "run aif apply, which makes a new secret"
+    problem = profile.problem(workspace)
+    if problem is not None:
+        yield failed(f"{where} {problem}", renew)
+        return
+    client_id = profile.client_id or ""
+    try:
+        token = d.clients.m2m(client_id, profile.client_secret or "", retry_on=FLAKY)
+    except HttpError as error:
+        if error.status not in REFUSED:
+            raise
+        yield failed(f"{workspace} refuses the secret in {where}", renew)
+        return
+    try:
+        me = d.clients.as_principal(token.value).me()
+    except HttpError as error:
+        if error.status not in (401, 403):
+            raise
+        yield failed(
+            f"{workspace} refuses the tokens of {where}: {_said(error)}",
+            f"run aif apply, which adds {CONSUME} or says whom to ask",
+        )
+        return
+    if not dbx.is_principal(me, client_id, name):
+        yield failed(f"{where} is another principal's, not {name}'s", renew)
+        return
+    scim_id = str(me.get("id", ""))
+    if d.databricks_read:
+        found = d.clients.databricks.service_principal(scim_id)
+        if found is not None and CONSUME not in dbx.entitlements(found):
+            yield failed(
+                f"the service principal {name} lacks {CONSUME}",
+                "run aif apply, which adds it or says whom to ask",
+            )
+            return
+    else:
+        yield skipped(f"{name}'s {CONSUME}: not checked, since your Databricks login failed")
+    signs = f"{name} signs in through the profile {profile.name}"
+    if d.databricks_read:
+        signs += f", with {CONSUME}"
+    expires = _secret_expiry(d, name, scim_id)
+    if expires is None:
+        yield passed(signs)
+        return
+    date = expires.date().isoformat()
+    if expires - datetime.now(UTC) <= duration(d.spec.identity.warn_before):
+        yield warned(
+            f"{name}'s secret, in {where}, expires on {date}",
+            f"remove the profile {profile.name} from {path}, then run aif apply for a new secret",
+        )
+        return
+    yield passed(f"{signs}; its secret expires on {date}")
+
+
+def _secret_expiry(d: Doctor, name: str, scim_id: str) -> datetime | None:
+    """When the profile's secret expires: as the state records it, or else
+    the principal's only active secret, listed with your login."""
+    record = d.state.get(dbx.NAME, dbx.SECRET, name)
+    if record is not None and record.get("principal") == scim_id:
+        return dbx.expiry(record)
+    if not d.databricks_read:
+        return None
+    try:
+        listed = d.clients.databricks.secrets(scim_id)
+    except HttpError as error:
+        if error.status == 403:
+            return None
+        raise
+    active = [s for s in listed if s.get("status") == "ACTIVE"]
+    return dbx.expiry(active[0]) if len(active) == 1 else None
+
+
 # managed config
 
 SOURCE_NAMES: dict[Harness, str] = {"claude-native": "Claude Code", "codex-native": "Codex"}
@@ -825,6 +916,7 @@ SETUP: tuple[tuple[str, str, CheckFunction], ...] = (
     ("names", "Names", names),
     ("github", "GitHub", github),
     ("app", "The App", github_app),
+    ("principal", "The principal", principal),
     ("managed", "Managed config", managed_config),
     ("models", "Models", models),
     ("tools", "Tools", tools),

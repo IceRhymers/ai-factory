@@ -162,7 +162,7 @@ dependency isn't applied yet shows its changes as waiting on it.
 an admin:
 
 ```
-acme: 68 to create, 1 waiting on someone else, 12 later (M4)
+acme: 33 to create, 1 waiting on someone else, 6 later (M4)
 
 github
   + repo          acme/acme-factory        private; factory.yaml and the rendered tree
@@ -179,6 +179,7 @@ app
   + installation  acme-factory             on acme-factory and acme-monorepo only
 databricks
   ! principal     acme-factory             needs a workspace admin (below)
+  + secret        acme-factory             for 730 days, in the profile acme-factory
   · principals    acme-staging, acme-prod  later (M4)
   · grants        dev catalog, usage view  later (M4)
   · rate limits   strong, fast             later (M4)
@@ -192,9 +193,11 @@ omnigent
 ```
 
 `+` creates, `~` updates, `-` deletes (with `--prune` only), `!` waits on
-someone else and `·` is later. `--json` prints the same as data. Here `apply`
-creates the repos and the App, then stops at the principal; the re-run, once
-the admin is done, carries on from there.
+someone else and `·` is later. `--json` prints the same as data. The summary
+counts changes, not rows: a row such as `agents` holds several. Here `apply`
+creates the repos and the App, then stops at the principal. Once an admin has
+created it and made you its manager, the re-run makes its secret and carries
+on from there.
 
 **When `apply` needs someone else** (D10). It stops with exit 3 and prints
 exactly what to ask for, with the link they need. Re-run it once they are
@@ -204,11 +207,11 @@ done.
 |---|---|---|
 | Create the App | an owner of the org, or an App manager. On a user account, you | runs the manifest flow in your browser. Without the right, GitHub's page refuses you, and once the wait runs out `apply` says to ask an owner to make you an App manager: the flow's callback is on your machine, so an owner elsewhere can't finish it for you |
 | Install the App on the two repos | an owner of the org, or an admin of both repos, unless the org limits installs to owners. Not an App manager as such, but whoever creates a repo is its admin (T0) | opens the install page with the two repos preselected, and waits for the installation. It finds it with the App's own key, whoever installs it, and checks it. Without the right, stops with the page's link for someone who has it; the re-run finds their installation. When the org limits installs to owners, GitHub sends yours to them as a request, and `apply` stops until an owner approves it. An installation on other repos, or suspended, or with new permissions to accept, waits for a person in the browser: a `gh` login can't change one |
-| Create the principal, with `workspace-consume` | a workspace admin | asks an admin to create it and make you its manager. An admin who runs `apply` creates it, and is its manager already |
-| Create the principal's OAuth secret | its manager (T0) | creates it, for 730 days, the most Databricks allows |
+| Create the principal, with `workspace-consume` | a workspace admin | asks an admin to create it and make you its manager. An admin who runs `apply` creates it, and is its manager already. A principal without the entitlement waits for an admin to add it; an admin's `apply` adds it. `apply` knows an admin by the `admins` group in SCIM `Me` |
+| Create the principal's OAuth secret | its manager, or a workspace admin (T0) | creates it, for 730 days, the most Databricks allows, and writes it to the profile. Without the right, asks an admin or a manager of the principal to make you its manager |
 | Delete the repos (retire) | the `delete_repo` scope on your `gh` login | prints `gh auth refresh -s delete_repo` |
 | Delete the App (retire) | an owner of the org, or an App manager | prints the App's settings link; GitHub has no API for it |
-| Delete the principal (retire) | a workspace admin, to remove it from the workspace. Then, where the workspace shares its identities with the account, an account admin, to delete it there (T0) | deletes its secret, as its manager; removes it from the workspace, or asks an admin to; then prints its id for an account admin |
+| Delete the principal (retire) | a workspace admin, to remove it from the workspace. Then, where the workspace shares its identities with the account, an account admin, to delete it there (T0) | deletes its secrets, as its manager, or asks to be made its manager; deletes its profile on this machine; removes it from the workspace, or asks an admin to; then prints its id for an account admin |
 
 ## Resources
 
@@ -226,7 +229,7 @@ the retire column names the step of the
 | 6 | Repo settings | on the monorepo: `pipeline.pr.merge_method` only, and delete branches on merge. They need an admin of the repo, and GitHub shows them only to those who can change them | none: left as set | T3 |
 | 7 | Deploy environments | later (M4) | none | |
 | 8 | Control issue | with `brain.control_issue`: create it on the tracker repo and pin it. It is the issue the state records, or else an open one with its title or its marker comment. Reopen it, set its title and body, and pin it again. GitHub pins at most 3 issues a repo, so with 3 pinned already `apply` fails and says to unpin one. With `brain.control_issue: false`, `--prune` unpins and closes it | 8: close and unpin it | T3 |
-| 9 | Databricks principals | the factory's principal, in both inference modes: create it, or wait for an admin to (D10); the `workspace-consume` entitlement; an OAuth secret, written to its profile in the factory's Databricks file. Later (M4): the staging and prod principals, the grants, the usage view and the rate limit | 3: delete the secret, then remove the principal from the workspace; an account admin deletes it from the account (T0) | T5 |
+| 9 | Databricks principals | the factory's principal, in both inference modes: create it, or wait for an admin to (D10); the `workspace-consume` entitlement; an OAuth secret, written to its profile in the factory's Databricks file with `auth_type = oauth-m2m`. The principal is found by its name; several by that name stop the plan, unless the state records one of them. A secret's value comes only when it is made, so a profile that is missing, lacks a key, points at another workspace, is another principal's or is refused gets a new secret, and the one the state recorded is deleted. The new one must mint a token before `apply` goes on. The state records the principal's two ids, and the secret's id and expiry, never its value. Later (M4): the staging and prod principals, the grants (the test environments' catalogs, and the usage view in `principal` mode), the rate limits in `principal` mode, and the connections | 3: delete its secrets and its profile, then remove the principal from the workspace; an account admin deletes it from the account (T0) | T5 |
 | 10 | Connections | later (M4) | none | |
 | 11 | Host clone and factory host | everything in step 11: the clone and its git config, the shim, the factory `HOME` and `host.env`, the host's Omnigent config with its `gateway` provider, the owner login in `owner` mode, and the service unit. Restarts the host when its environment changes | 7 | T6 |
 | 12 | Omnigent agents | upload each bundle as a `.tar.gz`, with the `mcp` token filled in. Uploaded agents are listed only with `?scope=user` (T0) | 6, after the sessions are archived, with `force=true` | T7 |
@@ -264,7 +267,7 @@ Every path is per factory, under the factory host's Unix user. Directories are
 |---|---|---|---|
 | `~/.config/ai-factory/<factory>/env` | `AIF_MCP_TOKEN`, `AIF_CONTROL_TOKEN`, and the App's lines: `AIF_GITHUB_APP_ID`, `AIF_GITHUB_APP_KEY` (its key's path), `AIF_GITHUB_INSTALLATION_ID`, and `AIF_GITHUB_REPOS`, the two repos its tokens are minted for. Each writer keeps the others' lines | T4, T7 | the App's lines |
 | `~/.config/ai-factory/<factory>/github-app.pem` | the App's private key. The docs put it in `env`; a key is several lines, so it gets a file of its own | T4 | yes |
-| `~/.config/ai-factory/<factory>/databrickscfg` | the principal's M2M profile; in `owner` mode, your login's profile too | T5, T6 | yes |
+| `~/.config/ai-factory/<factory>/databrickscfg` | the principal's M2M profile, named by `identity.databricks.profile`: `host`, `client_id`, `client_secret` and `auth_type`. In `owner` mode, your login's profile too. Each writer keeps the others' profiles | T5, T6 | yes |
 | `~/.config/ai-factory/<factory>/host.env` | the factory host's environment ([operations.md](operations.md#several-factories-on-one-omnigent)), with a short `TMPDIR`: tmux's socket path must stay under 104 bytes (T0) | T6 | no: rewritten |
 | `~/.config/ai-factory/<factory>/omnigent/` | the host's `OMNIGENT_CONFIG_HOME`: its `config.yaml`, with its name, its host id and the `gateway` provider | T6 | yes, so the host reconnects as itself |
 | `~/.config/ai-factory/<factory>/factory.json` | the registration: the factory repo's path, the Brain's URL | T1 | no |
@@ -339,15 +342,15 @@ the connections'. The setup checks run first; the factory's own run once
 | Tools | a tool is missing or too old: a harness the spec uses (Codex 0.146 or newer for `codex-native`), `git`, `gh`, the Databricks CLI, `tmux` 3.3 or newer, or a service manager (launchd, or `systemd --user` with lingering on) | T2 |
 | The machine | never fails. Totals `max_concurrent` (with the automations) and `max_worktrees` across the machine's factories, and the memory they need: 0.5 GB a session and 0.5 GB a factory host ([operations.md](operations.md#where-to-run-it)). Warns when that's more than the machine's memory, or a container's limit, or when the memory can't be read. Recommends a Unix user per factory when two that share one have different owners | T2 |
 | The App | it can't mint a token for the two repos by name, or its installation isn't `selected` with exactly those two. Also when the installation is suspended or has new permissions to accept, or when its key is missing or GitHub refuses it. It acts with the App's own key, not your login, and checks nothing until `apply` has recorded the App on this machine | T4 |
-| The principal | its profile mints no token, SCIM `Me` isn't the principal, or the entitlement is missing. Warns `identity.warn_before` ahead of the secret's `expire_time` | T5 |
+| The principal | its profile lacks a key or points at another workspace; the workspace refuses its secret or its tokens; SCIM `Me` isn't the principal, whose `Me` gives its application id as `userName`; or the principal lacks `workspace-consume`, which is read with your login. Warns `identity.warn_before` ahead of the secret's `expire_time`, as the state records it, or else as the principal's one active secret lists it. It signs in with the profile, not your login, and checks nothing until `apply` has written it | T5 |
 | The factory host | it isn't connected, a `host.env` setting is missing, per-user gateway setup state for the workspace is under its `HOME`, or the provider's `auth_command` returns a token for anyone but `inference.identity`. Warns about plugins, hooks, MCP servers or skills under its `HOME` | T6 |
 | The sandbox | a command fails in a session of a `<factory>-doctor` agent on the factory host, or `agents.sandbox` doesn't match it (Q18). The agent has an `os_env` with the factory's sandbox, and the command runs through the session's shell route, with no model turn. Doctor deletes the session and the agent after (T0) | T6 |
 | The services | the factory host isn't under its unit | T6 |
 
 Each finding passes, warns or fails, with a fix for each failure and most
-warnings. One that needs what failed is skipped: the models without your
-Databricks login, the factory's repos without your `gh` login, and the names
-on the server when it can't be read. `--json`
+warnings. One that needs what failed is skipped: the models and the
+principal's entitlement without your Databricks login, the factory's repos
+without your `gh` login, and the names on the server when it can't be read. `--json`
 prints each finding with its check, its result (`pass`, `warn`, `fail` or
 `skip`), its message and its fix. Doctor names the keys of managed config,
 never their values, and writes nothing.
@@ -356,13 +359,14 @@ never their values, and writes nothing.
 
 | Test | Checks |
 |---|---|
-| Clients | each call against its fake; errors and logs carry no token; retries on `5xx`, on GitHub's secondary rate limit, and on a new principal's refused token requests (S10) |
+| Clients | each call against its fake; errors and logs carry no token; retries on `5xx`, on GitHub's secondary rate limit, and on a new principal's refused token requests (S10). A check of a secret made earlier retries only S10's `400`, so a wrong secret fails at once |
 | Plan | golden plans for each sample spec against empty fakes and fully applied ones; `--only`; the later rows; `--json` |
 | Apply | the order; a second apply is a no-op; exit 3 at each admin step, and the re-run continues; `--prune` deletes only what the spec dropped; nothing is deleted without it |
 | GitHub | the first commits and the adopt PR, with real git against the fake GitHub's bare repos; the monorepo's files for acme and for a spec that adopts one (golden files); the D6 warnings, the clashes, GitHub Free, and the waits for write access and for an admin |
 | Isolation | two factories, and agents, projects, automations and sessions of your own, on one fake Omnigent server and one fake GitHub. Neither factory's `apply`, `--prune` or `retire` touches the other's or yours |
 | Retire | the steps' order; what each `keep` leaves; a re-run after a stop; `--confirm`; the refusals |
 | App | the manifest flow and the install page, with a test browser against the fake GitHub; the App's lines and key on the machine; the waits for an owner, a request to install and a wrong installation; the stops: a name taken, a key missing or refused, the wait running out |
+| Databricks | the principal, its entitlement and its secret against the fake workspace, as an admin and as someone who isn't; the profile, `0600`, with the file's other profiles kept; the waits for an admin and for a manager; the profiles that get a new secret; a lost state; several principals by the name; retiring; doctor's check of the principal |
 | Credential | git's credential protocol; the token cache; tokens minted for the two repos by name; the shim, run as a real script: it passes `gh auth token` through, skips itself on `PATH`, and exits 127 without a real `gh` |
 | Host | `host.env`, the Omnigent config and the unit, for each mode and platform (golden files) |
 | Doctor | each check's pass, warning, failure and skip, against the fakes, managed config files under a test root, and a test machine's commands, memory and ports; the Omnigent and names checks against a real server too. No values from managed config in the output |
@@ -465,7 +469,7 @@ its [factory repo layout](initializer.md#org-factory). Q3 is decided in
   tests contain them, as for rule 13.
 - **A new principal's first minutes.** In S10 its token requests failed about
   half the time at first. M1's T0, in another workspace, didn't see it.
-  `apply` and `doctor` still retry before they fail.
+  `plan`, `apply` and `doctor` still retry before they fail.
 - **Fresh resolutions.** Omnigent 0.23's own requirements let a fresh install
   pick a release that breaks its server, as `opentelemetry-api` 1.46 did. The
   cap holds that one back, and the factory repo's `uv.lock` the rest. This

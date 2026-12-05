@@ -7,7 +7,7 @@ provider first uses one, so a plan that makes no calls needs no login.
 
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -26,7 +26,7 @@ from ai_factory.clients.databricks import (
 from ai_factory.clients.github import GitHub, gh_token
 from ai_factory.clients.http import TokenSource, once
 from ai_factory.clients.omnigent import Omnigent
-from ai_factory.clients.tokens import app_jwt
+from ai_factory.clients.tokens import REFUSED, Token, app_jwt, m2m_token
 from ai_factory.provision.model import Change
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.state import State
@@ -36,9 +36,10 @@ from ai_factory.spec.model import FactorySpec
 
 @dataclass
 class Clients:
-    """Your clients for the factory's services, and the App's own. `transports`
-    replaces a service's (`github`, `databricks`, `omnigent`), as the tests'
-    fakes do; the tokens replace yours, and `run` the commands that give them."""
+    """Your clients for the factory's services, and the App's and the
+    principal's own. `transports` replaces a service's (`github`,
+    `databricks`, `omnigent`), as the tests' fakes do; the tokens replace
+    yours, and `run` the commands that give them."""
 
     workspace: str
     server: str
@@ -49,8 +50,8 @@ class Clients:
     run: Runner | None = None
     databricks_config: Path | None = None
     sleep: Callable[[float], None] = time.sleep
-    _factory: list[GitHub] = field(default_factory=list, repr=False)
-    """The clients made with the factory's own GitHub tokens, to close."""
+    _factory: list[GitHub | Databricks] = field(default_factory=list, repr=False)
+    """The clients made with the factory's own tokens, to close."""
 
     @classmethod
     def of(cls, spec: FactorySpec, databricks_profile: str | None = None) -> "Clients":
@@ -85,6 +86,28 @@ class Clients:
             self.workspace, token, transport=self.transports.get("databricks"), sleep=self.sleep
         )
 
+    def m2m(self, client_id: str, secret: str, *, retry_on: Collection[int] = REFUSED) -> Token:
+        """A token for the factory's principal, from its OAuth secret."""
+        return m2m_token(
+            self.workspace,
+            client_id,
+            secret,
+            transport=self.transports.get("databricks"),
+            sleep=self.sleep,
+            retry_on=retry_on,
+        )
+
+    def as_principal(self, token: str) -> Databricks:
+        """A client with one of the principal's tokens."""
+        client = Databricks(
+            self.workspace,
+            lambda: token,
+            transport=self.transports.get("databricks"),
+            sleep=self.sleep,
+        )
+        self._factory.append(client)
+        return client
+
     @cached_property
     def omnigent(self) -> Omnigent:
         return Omnigent(self.server, transport=self.transports.get("omnigent"), sleep=self.sleep)
@@ -100,8 +123,8 @@ class Clients:
             client = self.__dict__.get(made)
             if client is not None:
                 client.http.close()
-        for github in self._factory:
-            github.http.close()
+        for ours in self._factory:
+            ours.http.close()
         self._factory.clear()
 
     def _databricks_token(self) -> str:
