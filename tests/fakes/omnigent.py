@@ -187,6 +187,11 @@ class FakeOmnigent(FakeServer):
         self.shell: Shell = run_shell
         self.commands: list[str] = []
         """The commands sessions' shells were given."""
+        self.interrupts: list[str] = []
+        """The sessions interrupted, in order."""
+        self.running: dict[str, int | None] = {}
+        """The sessions `run_session` runs: how many more session lists show
+        each running, or None until it is interrupted."""
         self.builtin = {
             "id": "agent_builtin",
             "object": "agent",
@@ -218,6 +223,7 @@ class FakeOmnigent(FakeServer):
             "/v1/sessions/(?P<id>[^/]+)/resources/environments/(?P<env>[^/]+)/shell",
             self._shell,
         )
+        r("POST", "/v1/sessions/(?P<id>[^/]+)/events", self._event)
         r("PATCH", "/v1/sessions/(?P<id>[^/]+)", self._update_session)
         r("DELETE", "/v1/sessions/(?P<id>[^/]+)", self._delete_session)
 
@@ -273,10 +279,18 @@ class FakeOmnigent(FakeServer):
             "project_id": project_id,
             "host_id": host_id,
             "workspace": workspace,
+            "status": "idle",
             "archived": False,
             "created_at": _now(),
         }
         return session_id
+
+    def run_session(self, session_id: str, polls: int | None = None) -> None:
+        """The session runs a turn: until it is interrupted, or for the next
+        `polls` session lists. The lists show it `running`, as the real
+        server's do for `waiting` too."""
+        self.state.sessions[session_id]["status"] = "running"
+        self.running[session_id] = polls
 
     # info and hosts
 
@@ -552,6 +566,13 @@ class FakeOmnigent(FakeServer):
     # sessions
 
     def _sessions(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
+        for session_id, polls in list(self.running.items()):
+            if polls is None:
+                continue
+            if polls > 0:
+                self.running[session_id] = polls - 1
+            else:
+                self._stop(session_id)
         params = request.url.params
         sessions = list(self.state.sessions.values())
         if params.get("include_archived") != "true":
@@ -589,6 +610,21 @@ class FakeOmnigent(FakeServer):
         result = self.shell(session, body["command"], int(body.get("timeout") or 30))
         return reply(200, {"object": "session.environment.shell_result", "cwd": None, **result})
 
+    def _event(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        """Only an interrupt, which bypasses the session's items."""
+        if m["id"] not in self.state.sessions:
+            return _error(404, "not_found", "Session not found")
+        body = body_of(request) or {}
+        if body.get("type") != "interrupt":
+            raise _invalid(f"Unknown event type: {body.get('type')!r}")
+        self.interrupts.append(m["id"])
+        self._stop(m["id"])
+        return reply(202, {"queued": False})
+
+    def _stop(self, session_id: str) -> None:
+        self.running.pop(session_id, None)
+        self.state.sessions[session_id]["status"] = "idle"
+
     def _update_session(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         session = self.state.sessions.get(m["id"])
         if session is None:
@@ -609,6 +645,7 @@ class FakeOmnigent(FakeServer):
     def _delete_session(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         if self.state.sessions.pop(m["id"], None) is None:
             return _error(404, "not_found", "Session not found")
+        self.running.pop(m["id"], None)
         return reply(200, {"id": m["id"], "deleted": True})
 
     # checks

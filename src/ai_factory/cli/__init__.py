@@ -6,7 +6,7 @@ commands' issues, and warnings and errors, go to stderr.
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
@@ -18,7 +18,7 @@ from ai_factory.clients.http import HttpError
 from ai_factory.doctor import checks
 from ai_factory.errors import AifError
 from ai_factory.identity import credential
-from ai_factory.provision import run
+from ai_factory.provision import retire, run
 from ai_factory.provision.context import Context
 from ai_factory.provision.model import ProviderName
 from ai_factory.provision.paths import Paths
@@ -285,6 +285,89 @@ def apply_command(
         code = run.apply(context, machine.providers, only, confirm=_yes if yes else _ask)
     if code:
         raise typer.Exit(code)
+
+
+@app.command("retire")
+def retire_command(
+    ctx: typer.Context,
+    list_: Annotated[
+        bool,
+        typer.Option("--list", help="List what the factory has at each step, and its open work."),
+    ] = False,
+    write_plan: Annotated[
+        bool,
+        typer.Option("--write", help="With --list: write the default plan, .aif/retire.yaml."),
+    ] = False,
+    keep: Annotated[
+        Literal["identities"] | None,
+        typer.Option(
+            "--keep",
+            help="With --write: a plan that keeps the App, the principal and the files that "
+            "let the host reconnect as itself, so aif apply brings the factory back.",
+        ),
+    ] = None,
+    apply_: Annotated[
+        bool, typer.Option("--apply", help="Stop the factory, then carry out .aif/retire.yaml.")
+    ] = False,
+    confirm: Annotated[
+        str | None,
+        typer.Option(
+            "--confirm",
+            help="With --apply: the factory's name, rather than typing it.",
+            metavar="NAME",
+        ),
+    ] = None,
+    databricks_profile: ProfileOption = None,
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
+) -> None:
+    """Take the factory down to what stays, by the checklist's steps. --list
+    writes .aif/retire/inventory.json, and with --write the plan; --apply
+    asks for the factory's name, then carries the plan out. Exits 0 done, 1
+    failed or cancelled, 3 stopped: waiting on someone else, whom it names."""
+    flags = _retire_flags(list_, write_plan, keep, apply_, confirm)
+    if flags is not None:
+        _fail(flags, run.FAILED)
+    with _provisioning(ctx, spec, factory, databricks_profile) as context:
+        if list_:
+            retire.list_(context, write=write_plan, identities=keep == "identities")
+            return
+        code = retire.apply(context, ask=_named(confirm))
+    if code:
+        raise typer.Exit(code)
+
+
+def _retire_flags(
+    list_: bool, write_plan: bool, keep: str | None, apply_: bool, confirm: str | None
+) -> AifError | None:
+    """What is wrong with `aif retire`'s flags, if anything."""
+    if list_ and apply_:
+        return AifError(
+            "--list and --apply are separate steps",
+            "run aif retire --list --write, then aif retire --apply",
+        )
+    if write_plan and not list_:
+        return AifError("--write goes with --list", "run aif retire --list --write")
+    if keep is not None and not write_plan:
+        return AifError(
+            "--keep goes with --write: it chooses the plan --write writes",
+            "run aif retire --list --write --keep identities",
+        )
+    if confirm is not None and not apply_:
+        return AifError("--confirm goes with --apply", "run aif retire --apply --confirm NAME")
+    if not list_ and not apply_:
+        return AifError(
+            "aif retire on its own starts the Architect, which comes in M3",
+            "run aif retire --list --write, check .aif/retire.yaml, then aif retire --apply",
+        )
+    return None
+
+
+def _named(confirm: str | None) -> Callable[[str], str]:
+    """How `retire --apply` asks for the factory's name: --confirm's, or typed."""
+    if confirm is not None:
+        return lambda _: confirm
+    return lambda question: str(typer.prompt(question, default="", show_default=False))
 
 
 @app.command("credential")

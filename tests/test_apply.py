@@ -1,8 +1,8 @@
-"""aif plan and aif apply end to end, every provider in order, against the
-fakes, with real git and a browser of the test's own: the golden plans, the
-first apply and a second that changes nothing, the waits on someone else and
-the re-run, --prune, and two factories beside your own things on the same
-services."""
+"""aif plan, aif apply and aif retire end to end, every provider in order,
+against the fakes, with real git and a browser of the test's own: the golden
+plans, the first apply and a second that changes nothing, the waits on
+someone else and the re-run, --prune, retire with its plans, its drain and
+its re-run, and two factories beside your own things on the same services."""
 
 import copy
 import dataclasses
@@ -20,6 +20,8 @@ from typer.testing import CliRunner, Result
 from ai_factory.cli import app as cli
 from ai_factory.clients.omnigent import Omnigent, bundle_archive
 from ai_factory.doctor.system import System
+from ai_factory.errors import AifError
+from ai_factory.provision import envfile, retire
 from ai_factory.provision import host as fh
 from ai_factory.provision.app import AppProvider
 from ai_factory.provision.context import Clients, Provider
@@ -31,6 +33,7 @@ from ai_factory.provision.omnigent import OmnigentProvider
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.run import Machine
 from ai_factory.provision.state import FILE
+from ai_factory.spec.load import load
 from ai_factory.spec.model import FactorySpec
 
 from fakes.browser import Browser
@@ -99,9 +102,10 @@ mints as you."""
 
 @dataclass
 class Login:
-    """`databricks auth login` on your terminal, as the CLI does it: it writes
-    the profile to the `DATABRICKS_CONFIG_FILE` it is given, and keeps the
-    tokens in the token cache under `HOME`."""
+    """`databricks auth login` on your terminal, as the CLI does it: it copies
+    the `DATABRICKS_CONFIG_FILE` it is given to `<file>.bak`, if it has
+    anything in it, then writes the profile to it, and keeps the tokens in the
+    token cache under `HOME`."""
 
     calls: list[list[str]] = field(default_factory=list)
 
@@ -115,6 +119,8 @@ class Login:
         parser[profile] = {"host": host, "auth_type": "databricks-cli"}
         path = Path(env["DATABRICKS_CONFIG_FILE"])
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size:
+            path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
         with path.open("w") as out:
             parser.write(out)
         if not plaintext(env, parser):
@@ -172,9 +178,12 @@ class World:
     platform: str = "darwin"
     timeout: float = 2.0
     poll: float = 0.05
+    sleeps: list[float] = field(default_factory=list)
+    """What aif slept, in seconds: the clients' sleeps, which return at once."""
 
     def __post_init__(self) -> None:
         self.commands.on_start = self._started
+        self.commands.on_stop = self._stopped
         self.tools.mkdir(exist_ok=True)
         for tool in TOOLS:
             (self.tools / tool).write_text("#!/bin/sh\nexit 0\n")
@@ -225,6 +234,14 @@ class World:
         if config is not None and host_id is not None:
             self.omnigent.connect(config["host"]["name"], host_id)
 
+    def _stopped(self, label: str) -> None:
+        """The host goes offline."""
+        (factory,) = [f for f in self.factories.values() if self.paths(f).unit_name == label]
+        config = fh.load_config(self.paths(factory))
+        host_id = fh.config_host_id(config)
+        if config is not None and host_id is not None:
+            self.omnigent.connect(config["host"]["name"], host_id, online=False)
+
     def which(self, name: str) -> str | None:
         return shutil.which(name, path=str(self.tools))
 
@@ -241,7 +258,7 @@ class World:
             github_token=lambda: self.github_token,
             databricks_token=lambda: self.databricks_token,
             run=self.commands,
-            sleep=lambda _: None,
+            sleep=self.sleeps.append,
         )
 
     def providers(self) -> list[Provider]:
@@ -387,6 +404,30 @@ def _applied_alone(world: World, factory: Factory, *args: str) -> Result:
     assert touched == []
     assert set(world.commands.starts[starts:]) <= {world.paths(factory).unit_name}
     return result
+
+
+def _retired_alone(world: World, factory: Factory) -> set[Thing]:
+    """`retire --list --write`, then `--apply` with the default plan, which
+    must succeed and touch nothing but the factory's own, but for your
+    sessions in its projects, which it unfiles. Returns those."""
+    before, starts = _things(world), len(world.commands.starts)
+    owned = _owned(world, factory, before)
+    _listed(world, factory)
+    _retired(world, factory)
+    after = _things(world)
+    owned |= _owned(world, factory, after)
+    touched = _changed(before, after) - owned
+    unfiled = {
+        thing
+        for thing in touched
+        if thing[0] == "session"
+        and thing in before.keys() & after.keys()
+        and before[thing]["project_id"] is not None
+        and after[thing] == {**before[thing], "project_id": None}
+    }
+    assert sorted(touched - unfiled) == []
+    assert world.commands.starts[starts:] == []
+    return unfiled
 
 
 def _transcript(world: World, factory: Factory) -> str:
@@ -681,6 +722,550 @@ def test_prune_deletes_only_what_the_spec_dropped(world: World) -> None:
     assert world.plan(acme, "--detailed-exitcode").exit_code == 0
 
 
+# retire
+
+STEP_HEADS = [f"{retire.NUMBERS[step]}. {step}" for step in retire.STEPS]
+
+
+def _retire(world: World, factory: Factory, *args: str, typed: str | None = None) -> Result:
+    return runner.invoke(
+        cli, ["retire", *args, "--spec", str(factory.spec)], obj=world.machine(), input=typed
+    )
+
+
+def _listed(world: World, factory: Factory, *args: str) -> Result:
+    """`retire --list --write`, which must succeed."""
+    result = _retire(world, factory, "--list", "--write", *args)
+    assert result.exit_code == 0, result.output
+    return result
+
+
+def _retired(world: World, factory: Factory) -> Result:
+    """`retire --apply`, which must succeed."""
+    result = _retire(world, factory, "--apply", "--confirm", factory.name)
+    assert result.exit_code == 0, result.output
+    return result
+
+
+def _carried_out(result: Result) -> list[str]:
+    """What `retire --apply` printed once it was asked: after the plan."""
+    return result.stdout.split("\n1. stop\n", 1)[1].splitlines()
+
+
+def _heads(lines: list[str]) -> list[str]:
+    return [line for line in lines if re.match(r"\d+\. ", line)]
+
+
+def _edit_plan(factory: Factory, old: str, new: str) -> None:
+    path = factory.root / retire.PLAN
+    text = path.read_text()
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, new))
+
+
+def _changed(before: dict[Thing, Any], after: dict[Thing, Any]) -> set[Thing]:
+    return {
+        thing for thing in before.keys() | after.keys() if before.get(thing) != after.get(thing)
+    }
+
+
+def _files(world: World, factory: Factory, *names: Path) -> set[Thing]:
+    return {("file", str(factory.root / name)) for name in names}
+
+
+def test_the_default_retire_plan_is_m1_plans() -> None:
+    section = M1_PLAN.read_text().split("## The retire plan\n", 1)[1]
+    block = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+    loaded = load(ACME / "factory.yaml").spec
+    assert loaded is not None
+    assert retire.default_plan(loaded, in_org=True) == block
+
+    # --keep identities: what the paragraph after it says
+    kept = retire.parse(retire.default_plan(loaded, in_org=True, identities=True), loaded)
+    assert {step: entry.text() for step, entry in kept.steps.items()} == {
+        "installation": "keep",
+        "principals": "keep",
+        "omnigent": "delete",
+        "machine": "delete, but keep app_key, databricks_file, host_config and owner_login",
+        "github": "delete",
+        "repos": "keep",
+        "app": "keep",
+    }
+    assert f"keep: [{', '.join(retire.MACHINE_KEEPS)}]}}" in section
+
+
+def test_retire_list_writes_only_the_inventory_and_the_plan(world: World) -> None:
+    solo = world.add("solo")
+    world.applied(solo)
+    tracker = world.github.repos["dana/solo-app"]
+    for title, labels in (
+        ("one", ["factory:building", "bug"]),
+        ("two", ["Factory:Building"]),
+        ("three", ["factory:in-review"]),
+        ("yours", ["bug"]),
+        ("unlabelled", []),
+    ):
+        number = world.github.add_issue("dana/solo-app", title)
+        tracker.issues[number - 1]["labels"] = [{"name": name} for name in labels]
+    state = solo.state()
+    (principal,) = world.databricks.principals.values()
+
+    before = _things(world)
+    listed = _retire(world, solo, "--list")
+    assert listed.exit_code == 0, listed.output
+    assert _changed(before, _things(world)) == _files(world, solo, retire.INVENTORY)
+    lines = listed.stdout.splitlines()
+    assert lines[0] == "solo: something to remove in 7 of 7 steps; open work: 3 issues and 1 PR"
+    assert _heads(lines) == STEP_HEADS
+    (agents,) = [line for line in lines if line.startswith("  agents ")]
+    assert agents.endswith(" more"), "no open sessions, so nothing to archive"
+    assert lines[-6:] == [
+        "Open work:",
+        "  issues        dana/solo-app                            2 factory:building, "
+        "1 factory:in-review",
+        "  pulls         dana/solo-app                            #1",
+        "  notices, questions and release gates: later (M2)",
+        "",
+        "Wrote .aif/retire/inventory.json.",
+    ]
+    inventory = json.loads((solo.root / retire.INVENTORY).read_text())
+    assert inventory["ids"] == {
+        "host": state["host"]["host"]["solo"]["id"],
+        "principal": principal.id,
+    }
+    assert [step["step"] for step in inventory["steps"]] == list(retire.STEPS)
+    assert all(step["rows"] for step in inventory["steps"])
+    work = inventory["open_work"]
+    assert [(i["title"], i["state"]) for i in work["issues"]] == [
+        ("three", "in-review"),
+        ("two", "building"),
+        ("one", "building"),
+    ]
+    assert [(p["repo"], p["number"]) for p in work["pulls"]] == [("dana/solo-app", 1)]
+    assert work["later"] == retire.LATER
+
+    # --write adds the default plan
+    before = _things(world)
+    listed = _listed(world, solo)
+    assert _changed(before, _things(world)) == _files(world, solo, retire.PLAN)
+    assert listed.stdout.splitlines()[-2:] == [
+        "Wrote .aif/retire/inventory.json, and .aif/retire.yaml, whose plan is the default.",
+        "Edit .aif/retire.yaml if need be, then run aif retire --apply.",
+    ]
+    loaded = load(solo.spec).spec
+    assert loaded is not None
+    assert (solo.root / retire.PLAN).read_text() == retire.default_plan(loaded, in_org=True)
+
+
+@pytest.mark.parametrize("name", SAMPLES)
+def test_retire_takes_the_factory_down_to_what_stays(world: World, name: str) -> None:
+    factory = world.add(name)
+    sample = factory.sample
+    world.applied(factory)
+    state = factory.state()
+    host_id = state["host"]["host"][name]["id"]
+    (principal,) = world.databricks.principals.values()
+    app = world.github.app_named(f"{name}-factory")
+    assert app is not None
+    _listed(world, factory)
+    owned = _owned(world, factory, _things(world))
+    starts = len(world.commands.starts)
+
+    result = _retired(world, factory)
+    shown = result.stdout.split("\n\n", 2)[1].splitlines()
+    assert _heads(shown) == [
+        "1. stop: pause the automations, then wait up to 10 minutes for the sessions",
+        "2. installation: delete",
+        "3. principals: delete",
+        "6. omnigent: delete",
+        "7. machine: delete",
+        "8. github: delete",
+        "9. repos: keep",
+        f"10. app: by hand (an owner of the {sample.org} organisation)",
+    ]
+    done = _carried_out(result)
+    assert _heads(done) == [*STEP_HEADS[:-2], "9. repos: kept", "10. app: by hand (below)"]
+    assert f"  AIF_MCP_TOKEN and AIF_CONTROL_TOKEN, from ~/.config/ai-factory/{name}/env" in done
+    # solo's login left the CLI's copy of its databrickscfg
+    backup = f"  ~/.config/ai-factory/{name}/databrickscfg.bak"
+    assert (backup in done) == sample.adopts
+    factory_repo, monorepo = sample.repos
+    assert done[done.index("By hand:") :] == [
+        "By hand:",
+        f"  10. app: delete the App {name}-factory (an owner of the {sample.org} organisation)",
+        f"     https://github.com/organizations/{sample.org}/settings/apps/{name}-factory/advanced",
+        "",
+        "What stays:",
+        f"  - the host {name} on the Omnigent server, offline, id {host_id}: Omnigent 0.24 can't "
+        "delete one",
+        f"  - the App {name}-factory, until step 10 is done by hand",
+        f"  - the principal {name}-factory in the account, where the workspace shares its "
+        "identities with it: an account admin deletes it with databricks account "
+        f"service-principals delete {principal.id}",
+        "  - the issues, PRs, comments and commits the App's bot made, in "
+        f"{factory_repo} and {monorepo}",
+        "  - the factory's spend record, in system.ai_gateway.usage",
+        "  - what the plan keeps: repos (step 9)",
+    ]
+
+    # what stays of the factory's: its repos, its App, and its host, offline
+    after = _things(world)
+    left = {(kind, thing_id) for kind, thing_id in owned & after.keys() if kind != "file"}
+    assert {kind for kind, _ in left} == {"repo", "app", "host", "unit"}
+    assert after["host", host_id]["status"] == "offline"
+    assert world.commands.unit(world.paths(factory).unit_name) == Unit(loaded=False, running=False)
+    assert world.commands.starts[starts:] == []
+    assert [path for path in world.home.rglob("*") if path.is_file()] == []
+    assert not any(i.app_id == app.id for i in world.github.installations.values())
+    for full_name in sample.repos:
+        repo = world.github.repos[full_name.lower()]
+        assert repo.rulesets == {} and repo.pinned == [] and not repo.data.get("archived")
+    tracker = world.github.repos[monorepo.lower()]
+    assert not any(label.startswith(("factory:", "role:")) for label in tracker.labels)
+    assert {issue["state"] for issue in tracker.issues if "control" in issue["title"]} == {"closed"}
+    kept = {("github", "repo"), ("app", "github app")}
+    if sample.adopts:
+        kept.add(("github", "pull request"))
+    assert {(p, k) for p, kinds in factory.state().items() for k in kinds} == kept
+
+    # a re-run finds nothing more to do
+    again = _carried_out(_retired(world, factory))
+    assert again[:2] == ["  nothing running", "2. installation"]
+    idle = ("  nothing running", "  nothing to remove")
+    assert all(line in idle for line in again[: again.index("9. repos: kept")] if line[0] == " ")
+
+
+KEEPS: dict[retire.Step, Callable[[World, Factory], bool]] = {
+    "installation": lambda world, factory: bool(world.github.installations),
+    "principals": lambda world, factory: any(
+        p.secrets for p in world.databricks.principals.values()
+    ),
+    "omnigent": lambda world, factory: bool(
+        world.omnigent.state.agents and world.omnigent.state.projects and world.omnigent.state.tasks
+    ),
+    "machine": lambda world, factory: (
+        world.commands.unit(world.paths(factory).unit_name).running
+        and world.paths(factory).registration.exists()
+    ),
+    "github": lambda world, factory: bool(
+        world.github.repos["acme/acme-monorepo"].labels
+        and world.github.repos["acme/acme-factory"].rulesets
+        and world.github.repos["acme/acme-monorepo"].pinned
+    ),
+}
+"""Whether what each step removes is still there."""
+
+
+@pytest.mark.parametrize("step", KEEPS)
+def test_retire_keeps_what_its_plan_keeps(world: World, step: retire.Step) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    _listed(world, acme)
+    _edit_plan(acme, f"  {step}: delete ", f"  {step}: keep   ")
+    done = _carried_out(_retired(world, acme))
+    assert f"{retire.NUMBERS[step]}. {step}: kept" in done
+    for other, there in KEEPS.items():
+        assert there(world, acme) == (other == step), other
+    assert any(line.startswith("  - what the plan keeps: ") and step in line for line in done)
+
+
+@pytest.mark.parametrize("name", SAMPLES)
+def test_retire_can_keep_the_identities_so_apply_brings_it_back(world: World, name: str) -> None:
+    factory = world.add(name)
+    world.applied(factory)
+    host_id = factory.state()["host"]["host"][name]["id"]
+    (principal,) = world.databricks.principals.values()
+    secrets = dict(principal.secrets)
+    listed = _listed(world, factory, "--keep", "identities")
+    assert listed.stdout.splitlines()[-2].endswith("whose plan keeps the identities.")
+    done = _carried_out(_retired(world, factory))
+    assert _heads(done) == [
+        "2. installation: kept",
+        "3. principals: kept",
+        "6. omnigent",
+        "7. machine",
+        "8. github",
+        "9. repos: kept",
+        "10. app: kept",
+    ]
+    assert done[-2:] == [
+        "  - what the plan keeps: installation (step 2), principals (step 3), repos (step 9) "
+        "and app (step 10)",
+        "  - on this machine, what the plan keeps: app_key, databricks_file, host_config and "
+        "owner_login",
+    ]
+    assert world.omnigent.state.hosts == [
+        {"host_id": host_id, "name": name, "owner": "local", "status": "offline"}
+    ]
+    paths = world.paths(factory)
+    kept = {
+        paths.app_key,
+        paths.env,
+        paths.databricks_file,
+        paths.omnigent_config / "config.yaml",
+    }
+    if factory.sample.adopts:
+        # your login's tokens, and the CLI's copy of the file from before it
+        kept |= {paths.factory_home / ".databricks" / "token-cache.json", paths.databricks_backup}
+    assert {path for path in world.home.rglob("*") if path.is_file()} == kept
+    assert set(envfile.read(paths.env)) <= set(retire.APP_LINES)
+
+    # apply brings it back with no admin, org owner or browser step, as the same host
+    world.databricks.users["alice"].admin = False
+    world.browser.create = world.browser.install = False
+    opened, logins = list(world.browser.opened), len(world.login.calls)
+    assert logins == (1 if factory.sample.adopts else 0)
+    world.applied(factory)
+    assert (world.browser.opened, len(world.login.calls)) == (opened, logins)
+    assert world.omnigent.state.hosts == [
+        {"host_id": host_id, "name": name, "owner": "local", "status": "online"}
+    ]
+    assert (len(world.github.apps), len(world.github.installations)) == (1, 1)
+    assert world.databricks.principals == {principal.id: principal}
+    assert principal.secrets == secrets
+    assert world.plan(factory, "--detailed-exitcode").exit_code == 0
+
+
+def test_retire_carries_on_after_a_stop(world: World) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    _listed(world, acme)
+    _edit_plan(
+        acme,
+        "    factory: keep\n    monorepo: keep\n",
+        "    factory: delete\n    monorepo: archive\n",
+    )
+
+    # your gh login can't delete repos
+    first = _retire(world, acme, "--apply", "--confirm", "acme")
+    assert first.exit_code == 3, first.output
+    assert first.stdout.splitlines()[-3:] == [
+        "",
+        "Stopped at step 9, repos: run gh auth refresh -s delete_repo, so your gh login can "
+        "delete repos",
+        "Run aif retire --apply again once that is done.",
+    ]
+    assert _heads(_carried_out(first)) == STEP_HEADS[:-1]
+    assert "acme/acme-factory" in world.github.repos
+    assert not world.github.repos["acme/acme-monorepo"].data.get("archived")
+
+    # once it can, the re-run carries on from there
+    world.github_token = world.github.add_user("alice", scopes=(*SCOPES, "delete_repo"))
+    again = _carried_out(_retired(world, acme))
+    assert again[: again.index("9. repos")] == [
+        "  nothing running",
+        *(line for head in STEP_HEADS[:5] for line in (head, "  nothing to remove")),
+    ]
+    assert again[again.index("9. repos") : again.index("10. app: by hand (below)")] == [
+        "9. repos",
+        "  acme/acme-factory, deleted",
+        "  acme/acme-monorepo, archived",
+    ]
+    assert sorted(world.github.repos) == ["acme/acme-monorepo"]
+    assert world.github.repos["acme/acme-monorepo"].data["archived"] is True
+    assert set(acme.state()["github"]["repo"]) == {"acme/acme-monorepo"}
+    assert (
+        "  - the issues, PRs, comments and commits the App's bot made, in acme/acme-monorepo"
+        in again
+    )
+
+
+@pytest.mark.parametrize("forever", [False, True], ids=["finish", "interrupted"])
+def test_retire_stops_the_factory_first(world: World, forever: bool) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    fake, records = world.omnigent, acme.state()["omnigent"]
+    (tick,) = [t for t in fake.state.tasks.values() if t["name"] == "acme:tick"]
+    tick["state"] = "active"
+    chat = fake.add_session("a chat", agent_id=records["agent"]["acme-intake"]["id"])
+    build = fake.add_session("a build", agent_id=records["agent"]["acme-builder"]["id"])
+    server = Omnigent(SERVER, transport=fake.transport)
+    helper = server.upload_agent(bundle_archive({"config.yaml": "name: helper\n"}))["id"]
+    yours = fake.add_session("yours", agent_id=helper)
+    for session in (chat, yours):
+        fake.run_session(session)
+    listed = _listed(world, acme)
+    assert listed.stdout.splitlines()[0].endswith("open work: 1 running session")
+    assert "  session       a chat" in listed.stdout
+    assert "acme-intake, running" in listed.stdout
+
+    # each list of sessions is a look: the inventory's, then the drain's. The
+    # build finishes after the drain's first wait, the chat after its second;
+    # or both run until they are interrupted
+    fake.run_session(chat, None if forever else 3)
+    fake.run_session(build, None if forever else 2)
+    sleeps = len(world.sleeps)
+    done = _carried_out(_retired(world, acme))
+    assert done[: done.index("2. installation")] == [
+        "  1 automation, paused",
+        "  waiting up to 10 minutes for 2 sessions to finish their turns:",
+        "    acme-intake: a chat",
+        "    acme-builder: a build",
+        "  2 sessions still running, interrupted" if forever else "  all finished",
+    ]
+    assert world.sleeps[sleeps:].count(retire.DRAIN_POLL) == (60 if forever else 2)
+    assert fake.interrupts == ([chat, build] if forever else [])
+    assert fake.state.sessions[yours]["status"] == "running"
+    assert tick["state"] == "paused" or tick["id"] not in fake.state.tasks
+
+
+def test_retire_asks_for_the_factorys_name(world: World) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    _listed(world, acme)
+    before = _things(world)
+    for args, typed, says in (
+        ((), "acne\n", "Cancelled: acne isn't acme, so nothing changed."),
+        ((), "\n", "Cancelled: nothing changed."),
+        (("--confirm", "acne"), None, "Cancelled: acne isn't acme, so nothing changed."),
+    ):
+        result = _retire(world, acme, "--apply", *args, typed=typed)
+        assert result.exit_code == 1, result.output
+        assert result.stdout.splitlines()[-1].endswith(says)
+    assert _changed(before, _things(world)) <= _files(world, acme, retire.INVENTORY)
+    asked = _retire(world, acme, "--apply", typed="acme\n")
+    assert asked.exit_code == 0, asked.output
+    assert "Type acme to retire it: " in asked.stdout
+    assert world.databricks.principals == {}
+
+
+REFUSALS = {
+    "another factory": (
+        ("factory: acme", "factory: solo"),
+        ".aif/retire.yaml is for 'solo', not acme",
+    ),
+    "an unknown key": (
+        ("  app:   ", "  brain: delete\n  app:   "),
+        ".aif/retire.yaml: steps.brain: is an unknown key: the keys here are installation, "
+        "principals, omnigent, machine, github, repos and app",
+    ),
+    "another version": (
+        ("retire_version: 1", "retire_version: 2"),
+        ".aif/retire.yaml: retire_version: is 2: this aif reads 1",
+    ),
+    "an unknown action": (
+        ("  github: delete", "  github: remove"),
+        ".aif/retire.yaml: steps.github: is 'remove': give delete, keep or by_hand",
+    ),
+    "deleting the App": (
+        ("  app:                      # 10\n    action: by_hand", "  app:\n    action: delete"),
+        ".aif/retire.yaml: steps.app.action: GitHub has no API to delete an App: make it "
+        "by_hand, with who and link",
+    ),
+    "a repo's unknown choice": (
+        ("    factory: keep", "    factory: remove"),
+        ".aif/retire.yaml: steps.repos.factory: is 'remove': give keep, archive or delete",
+    ),
+    "a by-hand step without its link": (
+        ("  installation: delete", "  installation: {action: by_hand, who: you}"),
+        ".aif/retire.yaml: steps.installation.link: is missing: by_hand takes who does it, "
+        "and the link",
+    ),
+    "keeping what the machine step can't": (
+        ("  machine: delete", "  machine: {action: delete, keep: [clone]}"),
+        ".aif/retire.yaml: steps.machine.keep: 'clone' isn't one of app_key, databricks_file, "
+        "host_config, owner_login",
+    ),
+    "keeping on another step": (
+        ("  github: delete", "  github: {action: delete, keep: [app_key]}"),
+        ".aif/retire.yaml: steps.github.keep: is an unknown key: the keys here are action",
+    ),
+    "not YAML": (("steps:", "steps: ["), None),
+}
+
+
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_the_retire_plans_refusals(refusal: str) -> None:
+    (old, new), message = REFUSALS[refusal]
+    loaded = load(ACME / "factory.yaml").spec
+    assert loaded is not None
+    text = retire.default_plan(loaded, in_org=True)
+    assert text.count(old) == 1, old
+    with pytest.raises(AifError) as raised:
+        retire.parse(text.replace(old, new), loaded)
+    if message is None:
+        assert raised.value.message.startswith(".aif/retire.yaml isn't valid YAML: ")
+    else:
+        assert raised.value.message == message
+    assert raised.value.fix == (
+        "run aif retire --list --write, which writes this factory's plan"
+        if refusal == "another factory"
+        else retire.FIX
+    )
+
+
+def test_retire_never_deletes_an_adopted_monorepo() -> None:
+    loaded = load(VALID / "owner.yaml").spec
+    assert loaded is not None
+    text = retire.default_plan(loaded, in_org=True).replace("monorepo: keep", "monorepo: delete")
+    with pytest.raises(AifError) as raised:
+        retire.parse(text, loaded)
+    assert raised.value.message == (
+        ".aif/retire.yaml: steps.repos.monorepo: was adopted, so aif never deletes it: keep or "
+        "archive it"
+    )
+    archived = retire.parse(text.replace("monorepo: delete", "monorepo: archive"), loaded)
+    assert archived.steps["repos"].text() == "keep the factory repo, archive the monorepo"
+
+
+def test_retire_apply_refuses_before_it_asks(world: World) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    plan = acme.root / retire.PLAN
+
+    def refused(*says: str) -> None:
+        before = _things(world)
+        result = _retire(world, acme, "--apply", "--confirm", "acme")
+        assert result.exit_code == 1, result.output
+        assert result.stderr.splitlines() == list(says)
+        assert _changed(before, _things(world)) <= _files(world, acme, retire.INVENTORY)
+
+    refused(
+        "error: there is no retire plan, .aif/retire.yaml",
+        "  fix: run aif retire --list --write",
+    )
+    _listed(world, acme)
+    text = plan.read_text()
+    plan.write_text(re.sub(r"  github: .*\n", "", text))
+    refused(
+        "error: .aif/retire.yaml: steps.github is missing, and step 8 has something to remove",
+        "  fix: add it: delete, keep, or by_hand with who and link",
+    )
+    plan.write_text(text.replace("    factory: keep", "    factory: archive"))
+    state = json.loads((acme.root / FILE).read_text())
+    del state["resources"]["github"]["repo"]["acme/acme-factory"]
+    (acme.root / FILE).write_text(json.dumps(state))
+    refused(
+        "error: the state doesn't record acme/acme-factory, so aif can't tell it is the factory's",
+        "  fix: run aif plan, which records it, then aif retire --apply again",
+    )
+
+
+FLAGS = {
+    "neither": ((), "aif retire on its own starts the Architect, which comes in M3"),
+    "both": (("--list", "--apply"), "--list and --apply are separate steps"),
+    "write alone": (("--write",), "--write goes with --list"),
+    "keep without write": (
+        ("--list", "--keep", "identities"),
+        "--keep goes with --write: it chooses the plan --write writes",
+    ),
+    "confirm without apply": (("--list", "--confirm", "acme"), "--confirm goes with --apply"),
+    "keep alone": (
+        ("--keep", "identities"),
+        "--keep goes with --write: it chooses the plan --write writes",
+    ),
+    "confirm alone": (("--confirm", "acme"), "--confirm goes with --apply"),
+}
+
+
+@pytest.mark.parametrize("flags", FLAGS.values(), ids=FLAGS)
+def test_retire_s_flags(flags: tuple[tuple[str, ...], str]) -> None:
+    args, says = flags
+    result = runner.invoke(cli, ["retire", *args])
+    assert result.exit_code == 1, result.output
+    assert result.stderr.splitlines()[0] == f"error: {says}"
+
+
 # two factories, and your own things
 
 
@@ -735,8 +1320,9 @@ def _yours(world: World) -> set[Thing]:
 
 
 def test_two_factories_and_your_own_things(world: World) -> None:
-    """Neither factory's apply, nor its --prune, touches the other's things,
-    or yours."""
+    """Neither factory's apply, its --prune nor its retire touches the
+    other's things, or yours: retire only unfiles your chat from the
+    factory's project."""
     acme, solo = world.add("acme"), world.add("solo")
     yours = _yours(world)
     _applied_alone(world, acme)
@@ -745,7 +1331,8 @@ def test_two_factories_and_your_own_things(world: World) -> None:
     state = world.omnigent.state
     (plan,) = [p["id"] for p in state.projects.values() if p["name"] == "Acme · Plan"]
     (helper,) = [i for i, a in state.agents.items() if a.data["name"] == "helper"]
-    yours.add(("session", world.omnigent.add_session("mine", agent_id=helper, project_id=plan)))
+    mine = ("session", world.omnigent.add_session("mine", agent_id=helper, project_id=plan))
+    yours.add(mine)
     kept = {thing: value for thing, value in _things(world).items() if thing in yours}
     assert kept.keys() == yours
 
@@ -755,5 +1342,11 @@ def test_two_factories_and_your_own_things(world: World) -> None:
         _applied_alone(world, factory, "--prune")
     for factory in (acme, solo):
         assert world.plan(factory, "--detailed-exitcode").exit_code == 0
+    last = _things(world)
+    assert {thing: last.get(thing) for thing in yours} == kept
+
+    assert _retired_alone(world, acme) == {mine}
+    assert _retired_alone(world, solo) == set()
+    kept[mine] = {**kept[mine], "project_id": None}
     last = _things(world)
     assert {thing: last.get(thing) for thing in yours} == kept

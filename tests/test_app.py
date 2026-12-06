@@ -733,3 +733,12 @@ def test_retire_uninstalls_the_app(installed: World) -> None:
     assert installed.app_lines()[1] == (
         f"  + installation  {NAME}   on acme-factory and acme-monorepo only"
     )
+
+
+def test_retire_finds_the_installation_gone_as_it_uninstalls(installed: World) -> None:
+    installed.github.fail("DELETE", r"/app/installations/\d+", status=404)
+    ctx = installed.context()
+    assert gh_app.retire(ctx) == []
+    ctx.state.save()
+    assert installed.recorded("installation") is None
+    assert INSTALLATION_ID not in installed.env()

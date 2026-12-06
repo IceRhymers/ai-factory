@@ -168,6 +168,11 @@ class Omnigent:
         """Such as `{"archived": true, "delete_worktree": true}`."""
         return self._send("PATCH", f"/v1/sessions/{session_id}", fields)
 
+    def interrupt(self, session_id: str) -> None:
+        """Cancel the session's turn, as its web UI's stop button does. An
+        unknown session gives 404."""
+        self._send("POST", f"/v1/sessions/{session_id}/events", {"type": "interrupt"})
+
     def delete_session(self, session_id: str) -> None:
         self.http.request("DELETE", f"/v1/sessions/{session_id}")
 

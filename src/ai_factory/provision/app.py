@@ -884,13 +884,18 @@ def _said(error: Exception) -> tuple[str, str | None]:
 def retire(ctx: Context) -> list[str]:
     """Uninstalls the App with its own key (retiring, step 2), and forgets the
     installation on this machine. The App and its lines in the env file stay:
-    it is deleted by hand, at `delete_link` (step 10). Returns what it removed."""
+    it is deleted by hand, at `delete_link` (step 10). An installation gone by
+    the time it is deleted is gone already. Returns what it removed."""
     live = AppLive(ctx)
     done = []
     found = live.find_installation()
     if found is not None:
-        live.require_client().delete_installation(int(found["id"]))
-        done.append(f"{live.slug}'s installation on {live.owner}")
+        try:
+            live.require_client().delete_installation(int(found["id"]))
+            done.append(f"{live.slug}'s installation on {live.owner}")
+        except HttpError as error:
+            if error.status != 404:
+                raise
     envfile.update(ctx.paths.env, {INSTALLATION_ID: None, REPOS: None})
     ctx.state.remove(NAME, INSTALLATION, live.name)
     (ctx.paths.cache / credential.CACHE).unlink(missing_ok=True)

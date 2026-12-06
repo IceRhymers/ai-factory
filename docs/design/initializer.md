@@ -264,7 +264,7 @@ for example when its Omnigent is broken:
 
 | Command | Does |
 |---|---|
-| `aif retire --list` | Step 1: prints what the factory has. `--write` also writes a default plan: everything deleted but the repos; `--keep identities` keeps the App and the principals as well |
+| `aif retire --list` | Step 1: prints what the factory has. `--write` also writes a default plan: everything deleted but the repos, and the App deleted by hand, since GitHub has no API for it. `--keep identities` keeps the App, its installation and the principals as well, with the files the host reconnects with |
 | `aif retire --apply` | Step 3, from `.aif/retire.yaml`. `--confirm <name>` stands in for typing the name, for scripts. There is no `--yes` |
 
 ## Generated repos

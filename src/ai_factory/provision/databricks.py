@@ -510,11 +510,7 @@ def retire(ctx: Context) -> list[str]:
             if error.status == 403:
                 raise Waiting(remove_ask(live.name), live.link) from None
             raise
-        done.append(
-            f"the service principal {live.name} from {live.workspace}. Where the workspace "
-            "shares its identities with the account, an account admin deletes it there: "
-            f"databricks account service-principals delete {scim_id}"
-        )
+        done.append(f"the service principal {live.name}, from the workspace")
     ctx.state.remove(NAME, PRINCIPAL, live.name)
     return done
 
