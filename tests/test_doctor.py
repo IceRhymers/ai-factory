@@ -46,6 +46,7 @@ VERSIONS = {
     ): "gh version 2.91.0 (2026-04-22)\nhttps://github.com/cli/cli/releases/tag/v2.91.0",
     ("databricks", "--version"): "Databricks CLI v1.21.0",
     ("tmux", "-V"): "tmux 3.6b",
+    ("bwrap", "--version"): "bubblewrap 0.8.0",
     ("launchctl", "version"): "Darwin Bootstrapper Version 7.0.0",
     ("systemctl", "--user", "show-environment"): "LANG=C.UTF-8",
     ("loginctl", "show-user", "alice", "--property=Linger"): "Linger=yes",
@@ -241,13 +242,14 @@ def test_a_ready_machine_passes(world: World) -> None:
             "  pass  gh 2.91.0",
             "  pass  the Databricks CLI 1.21.0",
             "  pass  tmux 3.6b",
+            "  pass  bubblewrap 0.8.0",
             "  pass  systemd --user, with lingering on, to run the factory's services",
             "",
             "The machine",
             "  pass  mini: 13 sessions at once (max_concurrent, and the automations) and 20 "
             "worktrees (max_worktrees), needing about 7.0 GB of memory, of this machine's 64.0 GB",
             "",
-            "mini: 15 passed.",
+            "mini: 16 passed.",
             "",
         ]
     )
@@ -291,7 +293,7 @@ def test_the_summary_counts_each_result(world: World) -> None:
     result = world.aif()
     assert result.exit_code == 1
     assert result.stdout.splitlines()[-1] == (
-        "mini: 1 failed, 1 warning, 12 passed, 1 not checked."
+        "mini: 1 failed, 1 warning, 13 passed, 1 not checked."
     )
     assert "        fix: use an Omnigent server with login off" in result.stdout
 
@@ -1012,6 +1014,37 @@ def test_tmux_versions(world: World) -> None:
     assert ("pass", "tmux 3.9") in world.found("tools")
     world.say(("tmux", "-V"), "tmux master\n")
     assert ("fail", "tmux is of an unknown version; aif needs 3.3 or newer") in world.found("tools")
+
+
+def test_bubblewrap_on_linux(world: World) -> None:
+    del world.commands[("bwrap", "--version")]
+    assert (
+        "fail",
+        "bubblewrap isn't installed, or isn't on PATH, so with agents.sandbox: default no "
+        "session on this host starts its terminal",
+    ) in world.found("tools")
+    assert (
+        "install bubblewrap, or set agents.sandbox: none where a container or VM is the boundary"
+        in world.fix("tools")
+    )
+    world.edit("trust:\n", "agents:\n  sandbox: none\n\ntrust:\n")
+    assert all("bubblewrap" not in message for _, message in world.found("tools"))
+    assert world.aif().exit_code == 0
+
+
+def test_bubblewrap_that_fails(world: World) -> None:
+    world.say(("bwrap", "--version"), code=1, stderr="bwrap: error while loading libcap.so.2\n")
+    assert (
+        "fail",
+        "bwrap --version failed: bwrap: error while loading libcap.so.2, so with "
+        "agents.sandbox: default no session on this host starts its terminal",
+    ) in world.found("tools")
+
+
+def test_no_bubblewrap_on_a_mac(world: World) -> None:
+    world.platform = "darwin"
+    del world.commands[("bwrap", "--version")]
+    assert all("bubblewrap" not in message for _, message in world.found("tools"))
 
 
 def test_systemd(world: World) -> None:

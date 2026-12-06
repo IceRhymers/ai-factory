@@ -1267,6 +1267,8 @@ class Tool:
     """The command that prints its version."""
     install: str
     minimum: tuple[int, int] | None = None
+    without: str = ""
+    """What fails without it, when its name doesn't say."""
 
 
 HARNESS_TOOLS: dict[Harness, Tool] = {
@@ -1287,6 +1289,15 @@ TOOLS = (
     Tool("tmux", ("tmux", "-V"), "install tmux 3.3 or newer", (3, 3)),
 )
 """The factory host's tools besides the harnesses (T0)."""
+BUBBLEWRAP = Tool(
+    "bubblewrap",
+    ("bwrap", "--version"),
+    "install bubblewrap, or set agents.sandbox: none where a container or VM is the boundary",
+    without="with agents.sandbox: default no session on this host starts its terminal",
+)
+"""Omnigent's default sandbox on Linux. With `agents.sandbox: default` a
+session there starts no terminal without `bwrap` on PATH, though the bundles
+declare no sandbox (spike S10d)."""
 
 
 def tools(d: Doctor) -> Iterator[Finding]:
@@ -1294,16 +1305,22 @@ def tools(d: Doctor) -> Iterator[Finding]:
         yield _tool(d, HARNESS_TOOLS[harness])
     for tool in TOOLS:
         yield _tool(d, tool)
+    if d.paths.platform != "darwin" and d.spec.agents.sandbox == "default":
+        yield _tool(d, BUBBLEWRAP)
     yield _service_manager(d)
 
 
 def _tool(d: Doctor, tool: Tool) -> Finding:
     result = d.system.command(tool.args)
+    without = f", so {tool.without}" if tool.without else ""
     if result.returncode == MISSING:
-        return failed(f"{tool.name} isn't installed, or isn't on PATH", tool.install)
+        return failed(f"{tool.name} isn't installed, or isn't on PATH{without}", tool.install)
     if not result.ok:
         said = _last_line(result.stderr)
-        return failed(f"{' '.join(tool.args)} failed" + (f": {said}" if said else ""), tool.install)
+        return failed(
+            f"{' '.join(tool.args)} failed" + (f": {said}" if said else "") + without,
+            tool.install,
+        )
     version = _version_text(result.stdout or result.stderr)
     if tool.minimum is not None:
         parsed = _version(version)

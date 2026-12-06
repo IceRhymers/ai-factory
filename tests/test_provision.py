@@ -217,7 +217,7 @@ def test_state_that_cant_be_used(tmp_path: Path, text: str, message: str) -> Non
     with pytest.raises(AifError, match=message) as caught:
         State.load(tmp_path, "mini")
     assert caught.value.fix is not None
-    assert "delete it: the next plan reads the live state again" in caught.value.fix
+    assert "delete it: the next plan finds what it can again" in caught.value.fix
 
 
 # the machine paths

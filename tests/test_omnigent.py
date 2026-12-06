@@ -261,7 +261,7 @@ def test_apply_makes_the_agents_projects_and_automations(acme: World) -> None:
         "timezone": "America/Chicago",
     }
     assert release["prompt"] == "Move the release train one step.\n"
-    assert (release["base_branch"], release["session_mode"]) == ("main", "new")
+    assert (release["base_branch"], release["session_mode"]) == ("origin/main", "new")
     assert release["permission_mode"] == "bypassPermissions"
     assert (release["model_override"], release["max_cost_usd"]) == (None, None)
     assert tasks["acme:tick"]["base_branch"] is None

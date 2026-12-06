@@ -1,8 +1,12 @@
 """`.aif/state.json`: what the providers found, cached.
 
-Resources are found by their deterministic names, so the state is only a
-cache: their ids, and the hash of each uploaded bundle. Losing it costs one
-slower plan. It is git-ignored, and written only when it changes.
+Resources are found by their deterministic names. The state records their ids,
+and the hash of each uploaded bundle, so that a name it doesn't know is a
+clash, not the factory's own. Without it the next plan finds the factory repo
+again through the checkout's origin, an adopted monorepo, the factory host,
+and the principal and its secret. But it stops on the agents, automations and projects on the
+Omnigent server, and on a monorepo the factory created, as it can't tell them
+from someone else's. It is git-ignored, and written only when it changes.
 """
 
 import json
@@ -17,7 +21,7 @@ from ai_factory.errors import AifError
 
 STATE_VERSION = 1
 FILE = Path(".aif") / "state.json"
-FIX = "delete it: the next plan reads the live state again"
+FIX = "delete it: the next plan finds what it can again, and stops on what it can't"
 
 Record = dict[str, Any]
 

@@ -5,6 +5,6 @@ project: solo · Operations
 rrule: FREQ=DAILY;BYHOUR=10;BYMINUTE=0
 timezone: America/New_York
 session_mode: new
-base_branch: main
+base_branch: origin/main
 prompt: |
   Move the release train one step.
