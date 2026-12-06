@@ -162,7 +162,9 @@ class Client:
     - a connection that couldn't be made, for any method, and other transport
       errors for idempotent methods only.
     It honours Retry-After, up to `MAX_WAIT`, and raises HttpError for any
-    status of 400 or more that isn't in `allow`.
+    status of 400 or more that isn't in `allow`. A DELETE that gets 404 when
+    tried again is done: the attempt before deleted it, though its answer
+    didn't come back.
     """
 
     def __init__(
@@ -251,6 +253,8 @@ class Client:
                 ) from None
             log.debug("%s: %s %s returned %d", self.service, method, shown, response.status_code)
             if response.status_code < 400 or response.status_code in allow:
+                return response
+            if response.status_code == 404 and method == "DELETE" and attempt > 0:
                 return response
             if attempt < self._retries and self._retryable(method, response, retry_if):
                 attempt += 1

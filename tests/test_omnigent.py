@@ -693,6 +693,7 @@ def test_retire_removes_what_the_state_records(applied: World) -> None:
         "4 automations",
         "13 agents, and 2 open sessions archived",
         "4 projects",
+        f"AIF_MCP_TOKEN and AIF_CONTROL_TOKEN, from {applied.paths.env}",
     ]
     ctx.state.save()
     assert (fake.state.agents, fake.state.projects, fake.state.tasks) == ({}, {}, {})
@@ -700,3 +701,31 @@ def test_retire_removes_what_the_state_records(applied: World) -> None:
     assert applied.tokens() == {"AIF_GITHUB_APP_ID": "123"}
     assert applied.state().resources == {"host": {"host": {"acme": {"id": HOST_ID}}}}
     assert fo.retire(applied.context()) == []
+
+
+def test_retire_unfiles_yours_from_its_projects(applied: World) -> None:
+    """A deleted project's sessions show nowhere (S13): yours in its projects
+    are unfiled first, archived ones too. Yours elsewhere stay as they are."""
+    fake, client = applied.fake, applied.client()
+    mine = client.upload_agent(bundle_archive({"config.yaml": "name: helper\n"}))["id"]
+    plan = applied.projects()["Acme · Plan"]["id"]
+    notes = client.create_project("Notes")["id"]
+    chat = fake.add_session("chat", agent_id=mine, project_id=plan)
+    old = fake.add_session("old", agent_id=mine, project_id=plan)
+    fake.state.sessions[old]["archived"] = True
+    elsewhere = fake.add_session("elsewhere", agent_id=mine, project_id=notes)
+    intake = fake.add_session("intake", agent_id=agent_id("acme-intake"), project_id=plan)
+    task = client.create_scheduled_task(
+        {"name": "tidy", "prompt": "Tidy.", "rrule": "FREQ=DAILY", "agent_id": mine}
+    )["id"]
+    client.update_scheduled_task(task, {"project_id": plan})
+
+    assert fo.retire(applied.context())[0] == (
+        "2 sessions and 1 automation of yours, unfiled from its projects"
+    )
+    sessions = fake.state.sessions
+    assert [sessions[s]["project_id"] for s in (chat, old, elsewhere)] == [None, None, notes]
+    assert (sessions[intake]["project_id"], sessions[intake]["archived"]) == (plan, True)
+    assert fake.state.tasks[task]["project_id"] is None
+    assert list(applied.projects()) == ["Notes"]
+    assert mine in fake.state.agents

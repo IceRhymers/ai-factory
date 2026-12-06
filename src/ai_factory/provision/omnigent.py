@@ -53,6 +53,8 @@ CONTROL_TOKEN_ENV = "AIF_CONTROL_TOKEN"
 TOKENS = (MCP_TOKEN_ENV, CONTROL_TOKEN_ENV)
 ARCHIVED = {"archived": True, "delete_worktree": True}
 PAUSED = {"state": "paused"}
+RUNNING = ("running", "waiting")
+"""A session's statuses while it runs a turn."""
 CONFIG = ("agent_id", "host_id", "workspace", "use_worktree")
 """The keys of Plan's config that aif sets, with `intake.conversation`."""
 SHOWN = {
@@ -563,8 +565,14 @@ def retire(ctx: Context) -> list[str]:
     """Deletes the factory's automations, archives its agents' open sessions
     and deletes its agents, then deletes its projects (retiring, step 6), and
     removes the tokens from the env file. Only what the state records is
-    touched. Returns what it removed."""
+    deleted. Your sessions and automations filed in its projects are unfiled
+    first: a deleted project's sessions show nowhere (S13). Returns what it
+    did."""
     client = ctx.clients.omnigent
+    done = []
+    unfiled = _unfile_yours(ctx)
+    if unfiled:
+        done.append(f"{_and(unfiled)} of yours, unfiled from its projects")
     tasks = 0
     for name, record in _records(ctx, AUTOMATION).items():
         if record.get("id") is not None:
@@ -581,8 +589,8 @@ def retire(ctx: Context) -> list[str]:
         if record.get("id") is not None:
             projects += _deleted(partial(client.delete_project, record["id"]))
         ctx.state.remove(NAME, PROJECT, name)
+    tokens = [key for key in TOKENS if key in envfile.read(ctx.paths.env)]
     envfile.update(ctx.paths.env, dict.fromkeys(TOKENS))
-    done = []
     if tasks:
         done.append(_count(tasks, "automation"))
     if agents:
@@ -590,7 +598,115 @@ def retire(ctx: Context) -> list[str]:
         done.append(_count(agents, "agent") + archived)
     if projects:
         done.append(_count(projects, "project"))
+    if tokens:
+        done.append(f"{_and(tokens)}, from {ctx.paths.env}")
     return done
+
+
+def _unfile_yours(ctx: Context) -> list[str]:
+    """Move the sessions and automations filed in the factory's projects that
+    aren't the factory's out of them, archived sessions too. Returns how many
+    of each it moved."""
+    client = ctx.clients.omnigent
+    if not _ids(ctx, PROJECT):
+        return []
+    sessions, tasks = _yours(ctx, client.sessions(include_archived=True), client.scheduled_tasks())
+    for session in sessions:
+        client.update_session(session["id"], {"project_id": ""})
+    for task in tasks:
+        client.update_scheduled_task(task["id"], {"project_id": None})
+    return _counts([(len(sessions), "session"), (len(tasks), "automation")])
+
+
+def _yours(ctx: Context, sessions: list[Json], tasks: list[Json]) -> tuple[list[Json], list[Json]]:
+    """Of these, the sessions and automations filed in the factory's projects
+    that aren't the factory's."""
+    projects = _ids(ctx, PROJECT)
+    agents, ours = _ids(ctx, AGENT), _ids(ctx, AUTOMATION)
+    filed = [s for s in sessions if s.get("project_id") in projects]
+    return (
+        [s for s in filed if s.get("agent_id") not in agents],
+        [t for t in tasks if t.get("project_id") in projects and t.get("id") not in ours],
+    )
+
+
+def _ids(ctx: Context, kind: str) -> set[str]:
+    return {r["id"] for r in _records(ctx, kind).values() if r.get("id") is not None}
+
+
+@dataclass(frozen=True)
+class Held:
+    """What the server holds of what the state records, by name, and what
+    `retire` does besides deleting it."""
+
+    automations: list[str]
+    agents: list[str]
+    projects: list[str]
+    sessions: int
+    """The factory's agents' open sessions, which are archived."""
+    yours: list[str]
+    """Yours filed in its projects, which are unfiled: `2 sessions`."""
+    tokens: list[str]
+    """The tokens in the env file."""
+    running: list[Json]
+    """The factory's agents' sessions running a turn."""
+
+
+def held(ctx: Context) -> Held:
+    """What `retire` would remove, as the server shows it."""
+    client = ctx.clients.omnigent
+    tasks, sessions = client.scheduled_tasks(), client.sessions(include_archived=True)
+    agents = _ids(ctx, AGENT)
+    theirs = [s for s in sessions if s.get("agent_id") in agents and not s.get("archived")]
+    yours = _yours(ctx, sessions, tasks)
+    return Held(
+        automations=_live(ctx, AUTOMATION, tasks),
+        agents=_live(ctx, AGENT, client.agents()),
+        projects=_live(ctx, PROJECT, client.projects()),
+        sessions=len(theirs),
+        yours=_counts([(len(yours[0]), "session"), (len(yours[1]), "automation")]),
+        tokens=[key for key in TOKENS if key in envfile.read(ctx.paths.env)],
+        running=[s for s in theirs if s.get("status") in RUNNING],
+    )
+
+
+def pause(ctx: Context) -> list[str]:
+    """Pause the factory's automations that aren't paused. Returns their names."""
+    client = ctx.clients.omnigent
+    names = {r["id"]: name for name, r in _records(ctx, AUTOMATION).items() if r.get("id")}
+    paused = []
+    for task in client.scheduled_tasks():
+        if task.get("id") in names and task.get("state") != PAUSED["state"]:
+            client.update_scheduled_task(task["id"], PAUSED)
+            paused.append(names[task["id"]])
+    return paused
+
+
+def running(ctx: Context) -> list[Json]:
+    """The factory's agents' sessions running a turn."""
+    agents = _ids(ctx, AGENT)
+    found = ctx.clients.omnigent.sessions()
+    return [s for s in found if s.get("agent_id") in agents and s.get("status") in RUNNING]
+
+
+def interrupt(ctx: Context, sessions: list[Json]) -> int:
+    """Cancel these sessions' turns. Returns how many were still there."""
+    client = ctx.clients.omnigent
+    return sum(_deleted(partial(client.interrupt, str(s["id"]))) for s in sessions)
+
+
+def agent_names(ctx: Context) -> dict[str, str]:
+    """The factory's agents' names, by id."""
+    return {r["id"]: name for name, r in _records(ctx, AGENT).items() if r.get("id")}
+
+
+def _live(ctx: Context, kind: str, found: list[Json]) -> list[str]:
+    ids = {item.get("id") for item in found}
+    return [name for name, r in _records(ctx, kind).items() if r.get("id") in ids]
+
+
+def _counts(counted: list[tuple[int, str]]) -> list[str]:
+    return [_count(n, noun) for n, noun in counted if n]
 
 
 # helpers
@@ -610,7 +726,7 @@ def _ours(record: Record | None, found: list[Json]) -> Json | None:
 
 
 def _deleted(delete: Callable[[], None]) -> bool:
-    """Delete something; False if it was gone already."""
+    """Delete something, or act on it; False if it was gone already."""
     try:
         delete()
     except HttpError as error:

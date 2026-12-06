@@ -228,6 +228,17 @@ def test_a_read_timeout_is_tried_again_for_get_only() -> None:
     assert sleeps == [1.0, 2.0, 4.0, 8.0]
 
 
+@pytest.mark.parametrize("status", [502, 504])
+def test_a_delete_tried_again_that_finds_nothing_is_done(status: int) -> None:
+    server, sleeps = _server(), _sleeps()
+    server.fail("DELETE", "/gone", status=status, times=1)
+    assert _client(server, sleeps).request("DELETE", "/gone").status_code == 404
+    assert server.calls() == ["DELETE /gone"] * 2
+    with pytest.raises(HttpError) as raised:
+        _client(server, sleeps).request("DELETE", "/gone")
+    assert raised.value.status == 404
+
+
 def test_retries_end() -> None:
     server, sleeps = _server(), _sleeps()
     server.fail("GET", "/thing", status=None, times=10)

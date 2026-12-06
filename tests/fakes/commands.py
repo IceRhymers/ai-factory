@@ -84,6 +84,8 @@ class Commands:
     """The service manager's units, by label."""
     on_start: Callable[[str], None] | None = None
     """Called with a unit's label each time it starts."""
+    on_stop: Callable[[str], None] | None = None
+    """Called with a unit's label when it is stopped and unloaded."""
     starts: list[str] = field(default_factory=list)
     """The labels of the units started, in order."""
     calls: list[Call] = field(default_factory=list)
@@ -154,6 +156,12 @@ class Commands:
         if self.on_start is not None:
             self.on_start(label)
 
+    def _stop(self, label: str) -> None:
+        unit = self.unit(label)
+        unit.loaded = unit.running = False
+        if self.on_stop is not None:
+            self.on_stop(label)
+
     def _sync(self, cwd: Path | None, env: Mapping[str, str] | None) -> Result:
         """A venv with the commands the factory repo's lock gives it."""
         assert cwd is not None and (cwd / "uv.lock").is_file(), "uv sync runs on a uv.lock"
@@ -198,7 +206,7 @@ class Commands:
             state = "running" if unit.running else "not running"
             return Result(0, f"{domain}/{target} = {{\n\tstate = {state}\n}}\n", "")
         if verb == "bootout":
-            unit.loaded = unit.running = False
+            self._stop(target)
             return Result(0, "", "")
         if verb == "kickstart" and rest[:1] == ["-k"]:
             self._start(target)
@@ -220,7 +228,7 @@ class Commands:
             case ["restart"]:
                 self._start(label)
             case ["disable", "--now"]:
-                unit.loaded = unit.running = False
+                self._stop(label)
             case _:
                 raise AssertionError(f"a systemctl command the test doesn't expect: {args}")
         return Result(0, "", "")

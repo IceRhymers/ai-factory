@@ -1047,37 +1047,37 @@ def retire(ctx: Context, keep: Collection[str] = ()) -> list[str]:
     if paths.host_env.exists():
         paths.host_env.unlink()
         done.append(str(paths.host_env))
-    if "host_config" not in keep and _remove(paths.omnigent_config):
+    if "host_config" not in keep and remove_path(paths.omnigent_config):
         done.append(str(paths.omnigent_config))
     kept_login = "owner_login" in keep or "databricks_file" in keep
     if not kept_login and remove_profile(paths.databricks_file, owner_profile(ctx.spec)):
         done.append(f"the profile {owner_profile(ctx.spec)} in {paths.databricks_file}")
     home = paths.factory_home
     if "owner_login" in keep and home.is_dir():
-        removed = [_remove(entry) for entry in home.iterdir() if entry.name != ".databricks"]
+        removed = [remove_path(entry) for entry in home.iterdir() if entry.name != ".databricks"]
         if any(removed):
             done.append(f"{home}, but for your login's token cache")
-    elif _remove(home):
+    elif remove_path(home):
         done.append(str(home))
     for path in (paths.shim, paths.venv, paths.omnigent_data):
-        if _remove(path):
+        if remove_path(path):
             done.append(str(path))
     try:
         ours = live.cloned
     except AifError:
         ours = False
     worktrees = paths.worktrees(ctx.spec.workspace.clone)
-    if ours and _remove(live.clone):
+    if ours and remove_path(live.clone):
         done.append(str(live.clone))
-    if ours and _remove(worktrees):
+    if ours and remove_path(worktrees):
         done.append(str(worktrees))
-    if _remove(paths.state):
+    if remove_path(paths.state):
         done.append(str(paths.state))
     ctx.state.remove(NAME, HOST, live.host)
     return done
 
 
-def _remove(path: Path) -> bool:
+def remove_path(path: Path) -> bool:
     """Remove a file or a directory tree. Returns whether there was one."""
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path)

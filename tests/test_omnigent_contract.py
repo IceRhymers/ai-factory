@@ -290,6 +290,12 @@ def test_unknown_ids_are_none(omnigent: Omnigent) -> None:
     assert omnigent.scheduled_task("task_missing") is None
 
 
+def test_interrupting_an_unknown_session(omnigent: Omnigent) -> None:
+    with pytest.raises(HttpError) as raised:
+        omnigent.interrupt("conv_missing")
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
+
+
 # what only the fake can show: a real server's sessions need a host
 
 
@@ -438,6 +444,26 @@ def test_a_sessions_project_on_the_fake() -> None:
         client.update_session(session, {"project_id": "proj_missing"})
     assert (raised.value.status, raised.value.code) == (404, "not_found")
     assert client.update_session(session, {"project_id": ""})["project_id"] is None
+
+
+def test_a_running_session_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    agent = client.upload_agent(bundle_archive(_bundle().files))
+    held = fake.add_session("held", agent_id=agent["id"])
+    brief = fake.add_session("brief", agent_id=agent["id"])
+    fake.run_session(held)
+    fake.run_session(brief, polls=2)
+
+    def statuses() -> dict[str, str]:
+        return {s["title"]: s["status"] for s in client.sessions()}
+
+    assert statuses() == {"held": "running", "brief": "running"}
+    assert statuses() == {"held": "running", "brief": "running"}
+    assert statuses() == {"held": "running", "brief": "idle"}
+    client.interrupt(held)
+    assert statuses() == {"held": "idle", "brief": "idle"}
+    assert fake.interrupts == [held]
 
 
 def test_lists_are_read_page_by_page() -> None:

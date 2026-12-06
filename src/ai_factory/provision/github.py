@@ -1263,11 +1263,11 @@ def _close_control(ctx: Context, live: Live) -> None:
     ctx.state.remove(NAME, "issue", tracker)
 
 
-def _close(live: Live, issue: Json) -> bool:
+def _close(live: Live, issue: Json, pinned: bool | None = None) -> bool:
     """Unpins and closes the control issue. Returns whether it changed it."""
     tracker = live.spec.tracker.repo
     changed = False
-    if _pinned(live, issue):
+    if _pinned(live, issue) if pinned is None else pinned:
         live.github.unpin_issue(str(issue["node_id"]))
         changed = True
     if issue.get("state") == "open":
@@ -1280,45 +1280,140 @@ def _close(live: Live, issue: Json) -> bool:
 # retire
 
 
+@dataclass(frozen=True)
+class Added:
+    """What the factory added to its repos that is still there: the control
+    issue, if it is open or pinned; the factory's labels on the tracker; and
+    the `ai-factory` rulesets, by repo."""
+
+    issue: Json | None
+    pinned: bool
+    labels: list[str]
+    rulesets: dict[Role, list[Json]]
+
+
+def added(ctx: Context, live: Live) -> Added:
+    """What the factory added to its repos, as GitHub shows it to you."""
+    spec = ctx.spec
+    issue, pinned, names = None, False, []
+    if live.repo(live.tracker_role) is not None:
+        found = find_control(live, ctx.state)
+        if found is not None:
+            pinned = _pinned(live, found)
+            issue = found if pinned or found.get("state") == "open" else None
+        have = live.github.labels(spec.tracker.repo)
+        wanted = {label.name.casefold() for label in labels(spec)}
+        stale = set(_stale_labels(ctx, have))
+        names = [
+            str(label["name"])
+            for label in have
+            if str(label.get("name", "")).casefold() in wanted or label.get("name") in stale
+        ]
+    ours: dict[Role, list[Json]] = {}
+    for role in ROLES:
+        brief = _repo_rulesets(live.github, live.name(role)) if live.repo(role) else None
+        found_rulesets = [r for key, r in (brief or {}).items() if key in (RULESET, TAG_RULESET)]
+        if found_rulesets:
+            ours[role] = found_rulesets
+    return Added(issue, pinned, names, ours)
+
+
 def retire(ctx: Context) -> list[str]:
     """Removes what the factory added to its repos (retiring, step 8): the
     control issue, unpinned and closed; the factory's labels; and the
     `ai-factory` rulesets. The repos stay. Returns what it removed. Raises
     Waiting when that needs an admin."""
-    spec = ctx.spec
     live = Live.of(ctx)
     github = live.github
-    tracker = spec.tracker.repo
+    tracker = ctx.spec.tracker.repo
+    found = added(ctx, live)
     done = []
-    found = live.repo(live.tracker_role)
-    if found is not None:
-        _require(found, "push", tracker)
-        issue = find_control(live, ctx.state)
-        if issue is not None and _close(live, issue):
-            done.append(f"the control issue on {tracker}")
-        have = github.labels(tracker)
-        wanted = {label.name.casefold() for label in labels(spec)}
-        stale = set(_stale_labels(ctx, have))
-        gone = [
-            str(label["name"])
-            for label in have
-            if str(label.get("name", "")).casefold() in wanted or label.get("name") in stale
-        ]
-        for name in gone:
-            github.delete_label(tracker, name)
-        if gone:
-            done.append(f"{_count(len(gone), 'label')} on {tracker}")
+    if found.issue is not None or found.labels:
+        _require(live.repo(live.tracker_role), "push", tracker)
+    if found.issue is not None and _close(live, found.issue, found.pinned):
+        done.append(f"the control issue on {tracker}")
+    for label in found.labels:
+        github.delete_label(tracker, label)
+    if found.labels:
+        done.append(f"{_count(len(found.labels), 'label')} on {tracker}")
     ctx.state.remove(NAME, "issue", tracker)
     ctx.state.remove(NAME, "labels", tracker)
     for role in ROLES:
         name = live.name(role)
-        repo = live.repo(role)
-        brief = _repo_rulesets(github, name) if repo is not None else None
-        ours = [r for key, r in (brief or {}).items() if key in (RULESET, TAG_RULESET)]
+        ours = found.rulesets.get(role, [])
         if ours:
-            _require(repo, "admin", name)
+            _require(live.repo(role), "admin", name)
         for ruleset in ours:
             github.delete_ruleset(name, int(ruleset["id"]))
             done.append(f"the {ruleset['name']} ruleset on {name}")
         ctx.state.remove(NAME, "rulesets", name)
+    return done
+
+
+RepoChoice = Literal["keep", "archive", "delete"]
+REPO_CHOICES: tuple[RepoChoice, ...] = ("keep", "archive", "delete")
+DELETE_SCOPE = "delete_repo"
+
+
+DELETE_ASK = f"run gh auth refresh -s {DELETE_SCOPE}, so your gh login can delete repos"
+
+
+def unrecorded(ctx: Context, live: Live, choices: Mapping[Role, RepoChoice]) -> list[str]:
+    """The repos to archive or delete that the state doesn't record: aif
+    only removes what it knows to be the factory's."""
+    return [
+        live.name(role)
+        for role in ROLES
+        if choices.get(role, "keep") != "keep"
+        and (found := live.repo(role)) is not None
+        and not _recorded(ctx.state, "repo", live.name(role), found)
+    ]
+
+
+def check_recorded(ctx: Context, live: Live, choices: Mapping[Role, RepoChoice]) -> None:
+    """Refuse to archive or delete a repo the state doesn't record."""
+    missing = unrecorded(ctx, live, choices)
+    if missing:
+        one = len(missing) == 1
+        raise AifError(
+            f"the state doesn't record {_and(missing)}, so aif can't tell "
+            f"{'it is' if one else 'they are'} the factory's",
+            f"run aif plan, which records {'it' if one else 'them'}, then aif retire --apply again",
+        )
+
+
+def retire_repos(ctx: Context, choices: Mapping[Role, RepoChoice]) -> list[str]:
+    """Archives or deletes the repos, as `choices` say (retiring, step 9).
+    Returns what it did. Raises Waiting when that needs an admin, or the
+    `delete_repo` scope on your `gh` login."""
+    live = Live.of(ctx)
+    github = live.github
+    check_recorded(ctx, live, choices)
+    deleting = any(choices.get(r) == "delete" and live.repo(r) is not None for r in ROLES)
+    scopes = github.scopes() if deleting else None
+    done = []
+    for role in ROLES:
+        choice = choices.get(role, "keep")
+        name = live.name(role)
+        found = live.repo(role)
+        if choice == "keep" or found is None:
+            if choice == "delete":
+                ctx.state.remove(NAME, "repo", name)
+            continue
+        _require(found, "admin", name)
+        if choice == "archive":
+            if not found.get("archived"):
+                github.update_repo(name, {"archived": True})
+                done.append(f"{name}, archived")
+            continue
+        if scopes is not None and DELETE_SCOPE not in scopes:
+            raise Waiting(DELETE_ASK)
+        try:
+            github.delete_repo(name)
+        except HttpError as error:
+            if error.status == 403:
+                raise Waiting(DELETE_ASK) from None
+            raise
+        ctx.state.remove(NAME, "repo", name)
+        done.append(f"{name}, deleted")
     return done

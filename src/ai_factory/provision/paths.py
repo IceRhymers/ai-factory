@@ -66,6 +66,12 @@ class Paths:
         return self.config / "databrickscfg"
 
     @property
+    def databricks_backup(self) -> Path:
+        """The Databricks CLI's copy of `databricks_file` from before it last
+        wrote it: in `owner` mode, its login leaves one."""
+        return self.config / "databrickscfg.bak"
+
+    @property
     def host_env(self) -> Path:
         return self.config / "host.env"
 

@@ -543,14 +543,11 @@ def test_a_principal_not_listed_yet(applied: World) -> None:
 
 
 def test_retiring_as_an_admin(applied: World) -> None:
-    principal = applied.principal()
     ctx = applied.context()
     assert dbx.retire(ctx) == [
         f"1 OAuth secret of the service principal {NAME}",
         f"the profile {NAME} in {applied.file}",
-        f"the service principal {NAME} from {WORKSPACE}. Where the workspace shares its "
-        "identities with the account, an account admin deletes it there: "
-        f"databricks account service-principals delete {principal.id}",
+        f"the service principal {NAME}, from the workspace",
     ]
     assert applied.fake.principals == {}
     assert not applied.file.exists()
@@ -603,8 +600,7 @@ def test_retiring_as_its_manager_waits_for_an_admin(applied: World) -> None:
 
     # an admin's re-run removes only the principal
     applied.token = applied.admin_token
-    (done,) = dbx.retire(applied.context())
-    assert done.startswith(f"the service principal {NAME} from {WORKSPACE}. ")
+    assert dbx.retire(applied.context()) == [f"the service principal {NAME}, from the workspace"]
     assert applied.fake.principals == {}
 
 

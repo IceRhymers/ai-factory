@@ -230,6 +230,7 @@ def test_paths_on_macos(tmp_path: Path) -> None:
     assert paths.env == config / "env"
     assert paths.app_key == config / "github-app.pem"
     assert paths.databricks_file == config / "databrickscfg"
+    assert paths.databricks_backup == config / "databrickscfg.bak"
     assert paths.host_env == config / "host.env"
     assert paths.omnigent_config == config / "omnigent"
     assert paths.registration == config / "factory.json"
