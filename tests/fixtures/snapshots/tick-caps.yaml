@@ -1,0 +1,113 @@
+# Attempt caps (limits.attempts) and cooldowns: a spent cap is an escalation,
+# never a silent retry (protocol.md, Caps and housekeeping).
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+      - {key: e2e, kind: test, role: tester}
+  limits: {dispatch: {max_per_tick: 10}}
+
+cases:
+  - name: each cap, spent
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-for-test}
+        - {n: 3, state: in-review}
+        - {n: 4, state: ready-to-merge}
+        - {n: 5, state: changes-requested}
+        - {n: 6, state: building}
+        - {n: 7, state: in-review}
+        - {n: 8, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}, mergeable: false}
+        - {n: 105, closes: 5, head: a5, checks: {ci: success}}
+        - {n: 107, closes: 7, head: a7, checks: {ci: failure}}
+        - {n: 108, closes: 8, head: a8, checks: {ci: failure}}
+    view:
+      items:
+        1:
+          verdicts: [review a1 pass, e2e a1 pass]
+          dispatches: [merge 3h a1, merge 2h a1, merge 1h a1]
+        2:
+          verdicts: [review a2 pass]
+          dispatches: [test 3h a2 e2e, test 2h a2 e2e]
+        3:
+          dispatches: [review 3h a3 review, review 2h a3 review]
+        4:
+          verdicts: [review a4 pass, e2e a4 pass]
+          dispatches: [conflict 5h z1, conflict 4h z2, conflict 3h z3]
+        5:
+          dispatches: [rework 5h z1, rework 4h z2, rework 3h z3]
+        6:
+          dispatches: [resume 4h, resume 3h]
+        7:
+          dispatches: [ci_fix 4h a7, ci_fix 3h a7]
+        8:
+          dispatches: [ci_fix 9h z1, ci_fix 8h z2, ci_fix 7h z3, ci_fix 6h z4, ci_fix 5h z5]
+    expect:
+      escalations:
+        - "#1 cap merges_per_head"
+        - "#2 cap tests_per_head"
+        - "#3 cap reviews_per_head"
+        - "#4 cap conflict_fixes"
+        - "#5 cap review_rounds"
+        - "#6 cap resumes"
+        - "#7 cap ci_fixes_per_head"
+        - "#8 cap ci_fixes_per_item"
+
+  - name: per-head caps count only the head; the owner can allow one more
+    snapshot:
+      items:
+        - {n: 1, state: in-review}
+        - {n: 2, state: in-review}
+        - {n: 3, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: b1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+    view:
+      items:
+        1: {dispatches: [review 3h a1 review, review 2h a1 review]}
+        2: {dispatches: [review 3h a2 review, review 2h a2 review], allow: {reviews_per_head: 1}}
+        # already asked: no second escalation
+        3: {dispatches: [review 3h a3 review, review 2h a3 review]}
+      escalations:
+        - {id: e3, item: 3, deadline: +5h}
+    expect:
+      actions: ["review #1 review", "review #2 review"]
+
+  - name: cooldowns, per lane and item
+    snapshot:
+      items:
+        - {n: 1, state: in-review}
+        - {n: 2, state: in-review}
+        - {n: 3, state: ready-for-test}
+        - {n: 4, state: ready-for-test}
+        - {n: 5, state: in-review}
+        - {n: 6, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: b1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: b2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: b3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: b4, checks: {ci: success}}
+        - {n: 105, closes: 5, head: b5, checks: {ci: failure}}
+        - {n: 106, closes: 6, head: b6, checks: {ci: failure}}
+    spec:
+      roles: {tester: {max_concurrent: 2}, ci_medic: {max_concurrent: 2}}
+    view:
+      items:
+        # reviewer: 30m
+        1: {dispatches: [review 20m a1 review]}
+        2: {dispatches: [review 35m a2 review, build 5m]}
+        # tester: 30m
+        3: {verdicts: [review b3 pass], dispatches: [test 25m a3 e2e]}
+        4: {verdicts: [review b4 pass], dispatches: [test 31m a4 e2e]}
+        # ci_medic: 60m
+        5: {dispatches: [ci_fix 50m a5]}
+        6: {dispatches: [ci_fix 61m a6]}
+    expect:
+      actions: ["test #4 e2e", "review #2 review", "ci_fix #6"]

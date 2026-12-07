@@ -1,0 +1,128 @@
+# Verdicts bind to the head SHA (protocol.md, Lifecycle). A new head sends an
+# item back to in-review; a base-only update carries the verdicts over; a stage
+# whose checks have all passed moves on.
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+      - {key: e2e, kind: test, role: tester}
+  roles: {reviewer: {max_concurrent: 3}}
+
+cases:
+  - name: a new head sends the item back to in-review
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: testing}
+        - {n: 3, state: ready-for-test}
+        - {n: 4, state: ready-to-merge}
+      pulls:
+        - {n: 101, closes: 1, head: n1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: n2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: n3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: n4, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review o1 pass, e2e o1 pass]}
+        2: {verdicts: [review o2 pass]}
+        3: {verdicts: [review o3 pass]}
+        # the review checks passed on this head, the test ones on an older one
+        4: {verdicts: [review o4 pass, e2e o4 pass, review n4 pass]}
+    expect:
+      moves:
+        - "#1 ready-to-merge -> in-review"
+        - "#2 testing -> in-review"
+        - "#3 ready-for-test -> in-review"
+        - "#4 ready-to-merge -> in-review"
+        - "#4 in-review -> ready-for-test"
+      actions: ["test #4 e2e", "review #1 review", "review #2 review", "review #3 review"]
+
+  - name: a base-only update keeps the verdicts
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-to-merge}
+        - {n: 3, state: ready-to-merge}
+        - {n: 4, state: ready-for-test}
+      pulls:
+        - {n: 101, closes: 1, head: n1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: n2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: n3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: n4, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review o1 pass, e2e o1 pass], same_as: {n1: o1}}
+        # main merged in twice
+        2: {verdicts: [review o2 pass, e2e o2 pass], same_as: {n2: m2, m2: o2}}
+        # the review on the old head, the test on the new one
+        3: {verdicts: [review o3 pass, e2e n3 pass], same_as: {n3: o3}}
+        4: {verdicts: [review o4 pass], same_as: {n4: o4}}
+    expect:
+      actions: ["merge #1", "merge #2", "test #4 e2e"]
+      # #3 waits: max_merges_per_tick is 2
+
+  - name: a later verdict on the new head wins over a carried one
+    snapshot:
+      items:
+        - {n: 1, state: ready-for-test}
+      pulls:
+        - {n: 101, closes: 1, head: n1, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review o1 pass, review n1 changes], same_as: {n1: o1}}
+    expect:
+      moves: ["#1 ready-for-test -> in-review", "#1 in-review -> changes-requested"]
+      actions: ["rework #1"]
+
+  - name: a stage whose checks have all passed moves on
+    snapshot:
+      items:
+        - {n: 1, state: in-review}
+        - {n: 2, state: testing}
+        - {n: 3, state: in-review}
+        - {n: 4, state: testing}
+        - {n: 5, state: testing, roles: [tester]}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}}
+        - {n: 105, closes: 5, head: n5, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass]}
+        2: {verdicts: [review a2 pass, e2e a2 pass]}
+        3: {verdicts: [review a3 changes]}
+        4: {verdicts: [review a4 pass, e2e a4 fail]}
+        # its tester is still at work: the Brain refuses its verdict on the old
+        # head, and the next survey moves it
+        5: {verdicts: [review o5 pass]}
+      claims:
+        - {id: c5, item: 5, lane: test, role: tester, session: s5}
+      sessions:
+        - {id: s5, role: tester, item: 5, running: true}
+    expect:
+      moves:
+        - "#1 in-review -> ready-for-test"
+        - "#2 testing -> ready-to-merge"
+        - "#3 in-review -> changes-requested"
+        - "#4 testing -> changes-requested"
+      actions: ["merge #2", "rework #3", "rework #4"]
+      # #1's test waits: the tester is busy with #5
+
+  - name: with no test checks, in-review goes to ready-to-merge
+    spec:
+      pipeline:
+        checks:
+          - {key: review, kind: review, role: reviewer}
+    snapshot:
+      items:
+        - {n: 1, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass]}
+    expect:
+      moves: ["#1 in-review -> ready-to-merge"]
+      actions: ["merge #1"]

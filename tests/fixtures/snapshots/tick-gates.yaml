@@ -1,0 +1,65 @@
+# The merge gate in the merge lane (protocol.md, Autonomy gates).
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+
+cases:
+  - name: veto with no decision owes a notice, then waits for it
+    spec:
+      autonomy: {merge: {mode: veto, deadline: 2h}}
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-to-merge}
+        - {n: 3, state: ready-to-merge}
+        - {n: 4, state: ready-to-merge}
+        - {n: 5, state: ready-to-merge}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}}
+        - {n: 105, closes: 5, head: a5, checks: {ci: pending}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass]}
+        # the notice is out
+        2: {verdicts: [review a2 pass], merge_gate: {sha: a2}, touched: 8h}
+        3: {verdicts: [review a3 pass], merge_gate: {decision: proceed, sha: a3}}
+        # proceed was for another head: a new notice
+        4: {verdicts: [review a4 pass], merge_gate: {decision: proceed, sha: z4}}
+        # no notice until CI is green
+        5: {verdicts: [review a5 pass]}
+    expect:
+      actions: ["merge #3"]
+      gate_notices: ["merge #1 a1", "merge #4 a4"]
+
+  - name: hold and reject don't merge
+    spec:
+      autonomy: {merge: {mode: approve, deadline: 2h}}
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-to-merge}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass], merge_gate: {decision: hold, sha: a1}}
+        2: {verdicts: [review a2 pass], merge_gate: {decision: reject, sha: a2}}
+    expect: {}
+
+  - name: human never merges, and the item isn't an orphan
+    spec:
+      autonomy: {merge: {mode: human}}
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass], touched: 2d}
+    expect: {}

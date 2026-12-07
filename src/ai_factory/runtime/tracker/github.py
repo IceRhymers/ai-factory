@@ -285,6 +285,7 @@ class GitHubTracker:
             created_at=_time(pull.get("created_at")),
             updated_at=_time(pull.get("updated_at")),
             url=str(pull.get("html_url") or ""),
+            mergeable=mergeable if isinstance(mergeable := pull.get("mergeable"), bool) else None,
         )
 
     def _signed(self, comment: Json) -> Signed:

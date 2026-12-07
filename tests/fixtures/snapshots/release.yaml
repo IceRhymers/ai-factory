@@ -1,0 +1,113 @@
+# The release train with no release.environments: one step, lane prod, once
+# the prod gate is open (m2-plan.md, The survey in M2). Acme's versions are
+# calver in America/Chicago; 09:00 there on 2026-12-07.
+spec:
+  release: {environments: []}
+  autonomy: {prod: {mode: auto}}
+
+cases:
+  - name: environments are M4's
+    mode: release
+    spec:
+      release: {environments: [{name: dev, stage: test}]}
+    snapshot: {items: [{n: 1, state: integrated}]}
+    expect: {go: false, reason: "the release train with release.environments: later (M4)"}
+
+  - name: the kill stops it
+    mode: release
+    snapshot: {items: [{n: 1, state: integrated}]}
+    view: {kill: {mode: drain}}
+    expect: {go: false, reason: draining}
+
+  - name: nothing integrated
+    mode: release
+    snapshot: {items: [{n: 1, state: ready-to-merge}, {n: 2, state: released}]}
+    expect: {reason: nothing is integrated}
+
+  - name: auto, with open and closed items, and the day's next number
+    mode: release
+    snapshot:
+      items:
+        - {n: 3, state: integrated}
+        - {n: 1, state: integrated}
+        - {n: 4, state: integrated, modifiers: [paused]}
+        # the ledger had it integrated, but its label says otherwise now
+        - {n: 6, state: ready-to-merge}
+    view:
+      release:
+        # closed by the merge, with close_on: merge
+        integrated: [2, 6]
+        tags: [v2026.12.06.1, v2026.12.07.1]
+    expect:
+      actions: ["prod #1 #2 #3 v2026.12.07.2"]
+
+  - name: an item under a live claim means a release is under way
+    mode: release
+    snapshot: {items: [{n: 1, state: integrated}]}
+    view:
+      claims: [{id: c1, item: 1, lane: prod, role: release, session: s1}]
+      sessions: [{id: s1, role: release, item: 1, running: true}]
+    expect: {reason: a release is under way}
+
+  - name: veto with no decision owes the candidate's notice
+    mode: release
+    spec:
+      autonomy: {prod: {mode: veto, deadline: 12h}}
+    snapshot: {items: [{n: 1, state: integrated}, {n: 2, state: integrated}]}
+    expect:
+      reason: waiting on the prod gate
+      gate_notices: ["prod #1 #2"]
+
+  - name: the notice is out
+    mode: release
+    spec:
+      autonomy: {prod: {mode: approve, deadline: 12h}}
+    snapshot: {items: [{n: 1, state: integrated}]}
+    view: {release: {prod_gate: {items: [1]}}}
+    expect: {reason: waiting on the prod gate}
+
+  - name: proceed releases the candidate; later items wait for the next
+    mode: release
+    spec:
+      autonomy: {prod: {mode: approve, deadline: 12h}}
+    snapshot: {items: [{n: 1, state: integrated}, {n: 2, state: integrated, modifiers: [priority]}, {n: 3, state: integrated}]}
+    view: {release: {prod_gate: {decision: proceed, items: [1, 2]}}}
+    expect:
+      actions: ["prod #1 #2 v2026.12.07.1"]
+
+  - name: a decision for a candidate already released doesn't count
+    mode: release
+    spec:
+      autonomy: {prod: {mode: approve, deadline: 12h}}
+    snapshot: {items: [{n: 3, state: integrated}]}
+    view: {release: {prod_gate: {decision: proceed, items: [1, 2]}}}
+    expect:
+      reason: waiting on the prod gate
+      gate_notices: ["prod #3"]
+
+  - name: hold
+    mode: release
+    spec:
+      autonomy: {prod: {mode: veto, deadline: 12h}}
+    snapshot: {items: [{n: 1, state: integrated}]}
+    view: {release: {prod_gate: {decision: hold, items: [1]}}}
+    expect: {reason: the prod gate is on hold}
+
+  - name: human
+    mode: release
+    spec:
+      autonomy: {prod: {mode: human}}
+    snapshot: {items: [{n: 1, state: integrated}]}
+    expect: {reason: "the prod gate is human: a person tags the release"}
+
+  - name: semver, from the PR titles
+    mode: release
+    spec:
+      release: {versioning: semver}
+    snapshot: {items: [{n: 1, state: integrated}, {n: 2, state: integrated}]}
+    view:
+      release:
+        tags: [v1.4.2, v1.3.9]
+        titles: {1: "fix: a typo", 2: "feat(app): healthz"}
+    expect:
+      actions: ["prod #1 #2 v1.5.0"]
