@@ -1,12 +1,19 @@
-"""The GitHub calls aif makes, over REST (and GraphQL for pins).
+"""The GitHub calls aif and the Brain make, over REST (and GraphQL for pins).
 
 Your own token comes from `gh auth token`. The factory's own are made in
 tokens.py: the App's JWT for the `/app` calls, and installation tokens for
-`installation_repos`. A `GitHub` acts as whichever token it is given.
+everything the App does on its repos. A `GitHub` acts as whichever token it is
+given.
+
+The lists the Brain reads on every survey (open issues and PRs, a commit's
+checks, an issue's events) are read conditionally: each page's ETag is kept,
+and a page that hasn't changed answers 304, which GitHub doesn't count against
+the rate limit.
 """
 
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
@@ -27,6 +34,9 @@ from ai_factory.errors import AifError
 API = "https://api.github.com"
 API_VERSION = "2022-11-28"
 PER_PAGE = 100
+CACHED_PAGES = 2000
+"""The most pages a client keeps ETags for: a factory's open items and PR
+heads, with room to spare."""
 
 Json = dict[str, Any]
 
@@ -49,6 +59,41 @@ def secondary_rate_limit(response: httpx.Response) -> bool:
     return "retry-after" in response.headers or "secondary rate limit" in response.text.lower()
 
 
+@dataclass(frozen=True)
+class Cached:
+    """One page of a list as last read: its ETag, its items, and the next page."""
+
+    etag: str
+    items: list[Json]
+    next: str | None
+
+
+@dataclass
+class Conditional:
+    """The pages read conditionally, by URL, the most recently used last."""
+
+    limit: int = CACHED_PAGES
+    pages: dict[str, Cached] = field(default_factory=dict)
+    fresh: int = 0
+    """Pages read in full: each counts against the rate limit."""
+    unchanged: int = 0
+    """Pages that answered 304, which don't."""
+
+    def get(self, url: str) -> Cached | None:
+        cached = self.pages.pop(url, None)
+        if cached is not None:
+            self.pages[url] = cached
+        return cached
+
+    def put(self, url: str, cached: Cached) -> None:
+        self.pages.pop(url, None)
+        if not cached.etag:
+            return
+        self.pages[url] = cached
+        while len(self.pages) > self.limit:
+            del self.pages[next(iter(self.pages))]
+
+
 class GitHub:
     def __init__(
         self,
@@ -58,6 +103,7 @@ class GitHub:
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self.cache = Conditional()
         self.http = Client(
             "github",
             base_url,
@@ -154,6 +200,60 @@ class GitHub:
         fields = {"title": title, "head": head, "base": base, "body": body}
         return self._send("POST", f"/repos/{repo}/pulls", fields)
 
+    def open_pulls(self, repo: str) -> list[Json]:
+        """Every open pull request, oldest first, read conditionally."""
+        params = {"state": "open", "sort": "created", "direction": "asc"}
+        return self._conditional(f"/repos/{repo}/pulls", params)
+
+    def pull(self, repo: str, number: int) -> Json | None:
+        """One pull request, with `mergeable` and `mergeable_state` once
+        GitHub has worked them out (null until then)."""
+        return self._get(f"/repos/{repo}/pulls/{number}")
+
+    def merge_pull(
+        self, repo: str, number: int, *, sha: str, method: str = "squash", title: str | None = None
+    ) -> Json:
+        """Merge it if its head is still `sha`: `{"sha", "merged"}`. A head
+        that moved gives 409, and a PR that can't merge 405."""
+        body: Json = {"sha": sha, "merge_method": method}
+        if title is not None:
+            body["commit_title"] = title
+        return self._send("PUT", f"/repos/{repo}/pulls/{number}/merge", body)
+
+    # checks
+
+    def check_runs(self, repo: str, ref: str) -> list[Json]:
+        """The check runs on a commit, read conditionally: `name`, `status`,
+        `conclusion`."""
+        path = f"/repos/{repo}/commits/{quote(ref, safe='')}/check-runs"
+        return self._conditional(path, {}, key="check_runs")
+
+    def statuses(self, repo: str, ref: str) -> list[Json]:
+        """The latest commit status of each context on a commit, read
+        conditionally: `context`, `state`."""
+        path = f"/repos/{repo}/commits/{quote(ref, safe='')}/status"
+        return self._conditional(path, {}, key="statuses")
+
+    # tags and releases
+
+    def tag(self, repo: str, name: str) -> Json | None:
+        """A tag's ref, with the `object` it points at; None if there is none."""
+        return self._get(f"/repos/{repo}/git/ref/tags/{quote(name, safe='')}")
+
+    def create_tag(self, repo: str, name: str, sha: str) -> Json:
+        """A lightweight tag on a commit. One that exists gives 422."""
+        return self._send(
+            "POST", f"/repos/{repo}/git/refs", {"ref": f"refs/tags/{name}", "sha": sha}
+        )
+
+    def release(self, repo: str, tag: str) -> Json | None:
+        return self._get(f"/repos/{repo}/releases/tags/{quote(tag, safe='')}")
+
+    def create_release(self, repo: str, tag: str, *, name: str, body: str) -> Json:
+        """A release of an existing tag."""
+        fields = {"tag_name": tag, "name": name, "body": body}
+        return self._send("POST", f"/repos/{repo}/releases", fields)
+
     # labels
 
     def labels(self, repo: str) -> list[Json]:
@@ -221,6 +321,39 @@ class GitHub:
 
     def update_issue(self, repo: str, number: int, fields: Mapping[str, Any]) -> Json:
         return self._send("PATCH", f"/repos/{repo}/issues/{number}", fields)
+
+    def open_issues(self, repo: str) -> list[Json]:
+        """Every open issue and pull request, oldest first, read conditionally.
+        Oldest first, so a new one changes only the last page. (The API's
+        `labels` filter wants every label named, so it can't pick a prefix.)"""
+        params = {"state": "open", "sort": "created", "direction": "asc"}
+        return self._conditional(f"/repos/{repo}/issues", params)
+
+    def add_labels(self, repo: str, number: int, labels: Sequence[str]) -> list[Json]:
+        """Add labels to an issue or PR, keeping its others; returns them all."""
+        path = f"/repos/{repo}/issues/{number}/labels"
+        response = self.http.request("POST", path, json={"labels": list(labels)})
+        return json_objects(response.json())
+
+    def remove_label(self, repo: str, number: int, label: str) -> None:
+        """Take a label off an issue or PR; one it hasn't is fine."""
+        path = f"/repos/{repo}/issues/{number}/labels/{_segment(label)}"
+        self.http.request("DELETE", path, allow={404})
+
+    def issue_events(self, repo: str, number: int) -> list[Json]:
+        """An issue's events, oldest first, read conditionally: `event`
+        (`labeled`, `unlabeled`, …), `actor`, `label`, `created_at`."""
+        return self._conditional(f"/repos/{repo}/issues/{number}/events", {})
+
+    def comments(self, repo: str, number: int) -> list[Json]:
+        """An issue's or PR's comments, oldest first."""
+        return list(self._pages(f"/repos/{repo}/issues/{number}/comments"))
+
+    def create_comment(self, repo: str, number: int, body: str) -> Json:
+        return self._send("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})
+
+    def update_comment(self, repo: str, comment_id: int, body: str) -> Json:
+        return self._send("PATCH", f"/repos/{repo}/issues/comments/{comment_id}", {"body": body})
 
     def pinned_issues(self, repo: str) -> list[Json]:
         """The repo's pinned issues: each one's `number` and node `id`."""
@@ -341,6 +474,34 @@ class GitHub:
             yield from json_objects(items)
             url = response.links.get("next", {}).get("url")
             query = None
+
+    def _conditional(
+        self, path: str, params: Mapping[str, Any], *, key: str | None = None
+    ) -> list[Json]:
+        """Every item of a list, as `_pages` reads it, but sending each page's
+        last ETag: a page unchanged since gives 304, which GitHub doesn't count
+        against the rate limit, and is taken from the cache."""
+        url: str | None = str(httpx.URL(path, params={**params, "per_page": PER_PAGE}))
+        found: list[Json] = []
+        while url is not None:
+            cached = self.cache.get(url)
+            headers = {"If-None-Match": cached.etag} if cached else None
+            response = self.http.request("GET", url, headers=headers)
+            if response.status_code == 304 and cached is not None:
+                self.cache.unchanged += 1
+            else:
+                self.cache.fresh += 1
+                data = response.json()
+                items = data.get(key, []) if key is not None and isinstance(data, dict) else data
+                cached = Cached(
+                    response.headers.get("etag", ""),
+                    json_objects(items),
+                    response.links.get("next", {}).get("url"),
+                )
+                self.cache.put(url, cached)
+            found += cached.items
+            url = cached.next
+        return found
 
 
 def _segment(value: str) -> str:

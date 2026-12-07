@@ -1,5 +1,9 @@
-"""An in-memory Omnigent 0.24 server, with login off: /v1/info, hosts, agents,
-projects, scheduled tasks and sessions, answering as the real one does.
+"""An in-memory Omnigent 0.24 server, with login off: /v1/info, hosts and their
+worktrees, agents, projects, scheduled tasks and their runs, sessions, their
+children and asks, and the Inbox, answering as the real one does.
+
+Agents' own acts are seeding calls: `ask` for an AskUserQuestion, `post_inbox`
+for an Inbox post, and `press` for the owner's press of a button.
 
 A host's files are this machine's: a workspace is checked, and a session's
 shell runs its command for real, with `/bin/sh` in the session's workspace, as
@@ -13,14 +17,14 @@ import secrets
 import subprocess
 import tarfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from ruamel.yaml import YAML
 
-from fakes.server import FakeServer, body_of, list_page, reply
+from fakes.server import FakeServer, body_of, cursor_page, list_page, reply
 
 SERVER = "http://127.0.0.1:16767"
 VERSION = "0.24.0"
@@ -78,6 +82,17 @@ PERMISSION_MODES = {
     ),
 }
 """Each native harness's permission modes for a task."""
+RESOLUTION_STATUS = {
+    "none": "read",
+    "action_taken": "done",
+    "already_done": "done",
+    "useful": "dismissed",
+    "not_relevant": "dismissed",
+    "incorrect": "dismissed",
+    "not_now": "dismissed",
+}
+"""The status each Inbox resolution moves an item to; `none` reopens it."""
+INBOX_STATUSES = ("unread", "read", "done", "dismissed")
 WORKTREE = "random worktree requires a connected host and repository workspace"
 PROJECT_FIELDS = ("name", "config")
 SESSION_FIELDS = ("agent_id", "host_id", "workspace", "title")
@@ -101,6 +116,11 @@ STOP_WORKFLOW_NEEDS_PROMPT = (
 Json = dict[str, Any]
 Shell = Callable[[Json, str, int], Json]
 """Runs a command in a session: its result, as the runner gives it."""
+
+
+def _not_found() -> httpx.Response:
+    """The real server's 404 for a session or task the caller can't see."""
+    return _error(404, "not_found", "Not found.")
 
 
 def _now() -> int:
@@ -176,6 +196,12 @@ class State:
     sessions: dict[str, Json] = field(default_factory=dict)
     workflows: dict[str, str] = field(default_factory=dict)
     """Saved workflows' names, by id."""
+    runs: dict[str, list[Json]] = field(default_factory=dict)
+    """Each task's runs, newest first."""
+    inbox: list[Json] = field(default_factory=list)
+    """The owner's Inbox items, newest first."""
+    worktrees: dict[tuple[str, str], list[Json]] = field(default_factory=dict)
+    """Each host's repos' worktrees, by host id and the repo's path."""
 
 
 class FakeOmnigent(FakeServer):
@@ -189,6 +215,10 @@ class FakeOmnigent(FakeServer):
         """The commands sessions' shells were given."""
         self.interrupts: list[str] = []
         """The sessions interrupted, in order."""
+        self.messages: list[tuple[str, str]] = []
+        """Each user message sent, with its session's id, in order."""
+        self.answers: list[tuple[str, str, Json]] = []
+        """Each ask answered: its session, its id, and the answers."""
         self.running: dict[str, int | None] = {}
         """The sessions `run_session` runs: how many more session lists show
         each running, or None until it is interrupted."""
@@ -202,6 +232,7 @@ class FakeOmnigent(FakeServer):
         r("GET", "/v1/info", self._info)
         r("GET", "/v1/hosts", self._hosts)
         r("GET", "/v1/hosts/(?P<id>[^/]+)", self._host)
+        r("GET", "/v1/hosts/(?P<id>[^/]+)/worktrees", self._worktrees)
         r("GET", "/v1/agents", self._agents)
         r("POST", "/v1/agents", self._upload)
         r("GET", "/v1/agents/(?P<id>[^/]+)", self._agent)
@@ -216,8 +247,19 @@ class FakeOmnigent(FakeServer):
         r("GET", "/v1/scheduled-tasks/(?P<id>[^/]+)", self._task)
         r("PATCH", "/v1/scheduled-tasks/(?P<id>[^/]+)", self._update_task)
         r("DELETE", "/v1/scheduled-tasks/(?P<id>[^/]+)", self._delete_task)
+        r("POST", "/v1/scheduled-tasks/(?P<id>[^/]+)/run", self._run_task)
+        r("GET", "/v1/scheduled-tasks/(?P<id>[^/]+)/runs", self._task_runs)
         r("GET", "/v1/sessions", self._sessions)
         r("POST", "/v1/sessions", self._create_session)
+        r("GET", "/v1/sessions/(?P<id>[^/]+)", self._session)
+        r("GET", "/v1/sessions/(?P<id>[^/]+)/child_sessions", self._children)
+        r(
+            "POST",
+            "/v1/sessions/(?P<id>[^/]+)/elicitations/(?P<eid>[^/]+)/resolve",
+            self._resolve,
+        )
+        r("GET", "/v1/inbox/items", self._inbox)
+        r("PATCH", "/v1/inbox/items/(?P<id>[^/]+)", self._update_item)
         r(
             "POST",
             "/v1/sessions/(?P<id>[^/]+)/resources/environments/(?P<env>[^/]+)/shell",
@@ -269,21 +311,99 @@ class FakeOmnigent(FakeServer):
         project_id: str | None = None,
         host_id: str | None = None,
         workspace: str | None = None,
+        labels: dict[str, str] | None = None,
+        parent: str | None = None,
     ) -> str:
+        """A session, or with `parent` a sub-agent's session under it."""
         session_id = _new_id("conv")
+        agent = self.state.agents.get(agent_id)
         self.state.sessions[session_id] = {
             "id": session_id,
             "object": "session",
             "title": title,
             "agent_id": agent_id,
+            "agent_name": agent.data["name"] if agent else None,
+            "kind": "default" if parent is None else "sub_agent",
+            "parent_session_id": parent,
             "project_id": project_id,
             "host_id": host_id,
             "workspace": workspace,
+            "labels": dict(labels or {}),
             "status": "idle",
             "archived": False,
+            "pending_elicitations": [],
+            "background_task_count": 0,
             "created_at": _now(),
         }
         return session_id
+
+    def ask(self, session_id: str, questions: dict[str, list[str]]) -> str:
+        """The session's agent asks the owner, as AskUserQuestion does: each
+        question's text and its options. Returns the ask's id."""
+        elicitation_id = f"elicit_{secrets.token_hex(16)}"
+        asked = [
+            {"question": q, "options": [{"label": label} for label in options]}
+            for q, options in questions.items()
+        ]
+        self.state.sessions[session_id]["pending_elicitations"].append(
+            {
+                "elicitation_id": elicitation_id,
+                "tool_name": "AskUserQuestion",
+                "params": {"phase": "pre_tool_use", "ask_user_question": {"questions": asked}},
+            }
+        )
+        self.state.sessions[session_id]["status"] = "running"
+        return elicitation_id
+
+    def post_inbox(
+        self,
+        session_id: str,
+        *,
+        title: str,
+        topic: str,
+        actions: Sequence[str] = (),
+        kind: str = "followup",
+        body_md: str = "",
+    ) -> str:
+        """The session's agent posts an item to the owner's Inbox, with a
+        button per action. Returns the item's id."""
+        session = self.state.sessions[session_id]
+        item = {
+            "id": secrets.token_hex(16),
+            "user_id": "local",
+            "agent_id": session["agent_id"],
+            "source_session_id": session_id,
+            "kind": kind,
+            "title": title,
+            "body_md": body_md or title,
+            "links": [],
+            "actions": [{"label": a, "prompt": a} for a in actions],
+            "media": [],
+            "primary_link": None,
+            "topic": topic,
+            "dedupe_key": secrets.token_hex(8),
+            "status": "unread",
+            "resolution": "none",
+            "resolution_action": None,
+            "feedback_text": None,
+            "expires_at": None,
+            "created_at": _now(),
+            "resolved_at": None,
+        }
+        self.state.inbox.insert(0, item)
+        return str(item["id"])
+
+    def press(self, item_id: str, action: int) -> None:
+        """The owner presses one of an item's buttons."""
+        item = next(i for i in self.state.inbox if i["id"] == item_id)
+        item.update(
+            status="done", resolution="action_taken", resolution_action=action, resolved_at=_now()
+        )
+
+    def add_worktree(self, host_id: str, repo: str, path: str, branch: str) -> None:
+        """A worktree of the repo at `repo` on the host; the first is the main one."""
+        trees = self.state.worktrees.setdefault((host_id, repo), [])
+        trees.append({"path": path, "branch": branch, "is_main": not trees, "detached": False})
 
     def run_session(self, session_id: str, polls: int | None = None) -> None:
         """The session runs a turn: until it is interrupted, or for the next
@@ -577,8 +697,13 @@ class FakeOmnigent(FakeServer):
         sessions = list(self.state.sessions.values())
         if params.get("include_archived") != "true":
             sessions = [s for s in sessions if not s["archived"]]
+        kind = params.get("kind", "default")
+        if kind != "any":
+            sessions = [s for s in sessions if s["kind"] == kind]
         if params.get("agent_id"):
             sessions = [s for s in sessions if s["agent_id"] == params["agent_id"]]
+        if params.get("agent_name"):
+            sessions = [s for s in sessions if s["agent_name"] == params["agent_name"]]
         if params.get("project"):
             ids = {p["id"] for p in self.state.projects.values() if p["name"] == params["project"]}
             sessions = [s for s in sessions if s["project_id"] in ids]
@@ -611,10 +736,15 @@ class FakeOmnigent(FakeServer):
         return reply(200, {"object": "session.environment.shell_result", "cwd": None, **result})
 
     def _event(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
-        """Only an interrupt, which bypasses the session's items."""
+        """A user message, recorded with no turn run, or an interrupt, which
+        bypasses the session's items."""
         if m["id"] not in self.state.sessions:
             return _error(404, "not_found", "Session not found")
         body = body_of(request) or {}
+        if body.get("type") == "message":
+            text = "".join(c.get("text", "") for c in body["data"]["content"])
+            self.messages.append((m["id"], text))
+            return reply(202, {"queued": False, "item_id": _new_id("item")})
         if body.get("type") != "interrupt":
             raise _invalid(f"Unknown event type: {body.get('type')!r}")
         self.interrupts.append(m["id"])
@@ -647,6 +777,138 @@ class FakeOmnigent(FakeServer):
             return _error(404, "not_found", "Session not found")
         self.running.pop(m["id"], None)
         return reply(200, {"id": m["id"], "deleted": True})
+
+    def _session(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        session = self.state.sessions.get(m["id"])
+        return reply(200, session) if session else _not_found()
+
+    def _children(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        """Breadth-first; an archived child hides its subtree."""
+        if m["id"] not in self.state.sessions:
+            return _not_found()
+        descendants = request.url.params.get("descendants") == "true"
+        rows: list[Json] = []
+        level, depth = [m["id"]], 1
+        while level:
+            children = [
+                s
+                for parent in level
+                for s in reversed(list(self.state.sessions.values()))
+                if s["parent_session_id"] == parent and not s["archived"]
+            ]
+            rows += [{**s, "depth": depth} if descendants else s for s in children]
+            level = [s["id"] for s in children] if descendants else []
+            depth += 1
+        return reply(200, list_page(request, rows))
+
+    def _resolve(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        session = self.state.sessions.get(m["id"])
+        if session is None:
+            return _not_found()
+        body = body_of(request) or {}
+        pending = session["pending_elicitations"]
+        session["pending_elicitations"] = [e for e in pending if e["elicitation_id"] != m["eid"]]
+        if len(session["pending_elicitations"]) < len(pending):
+            self.answers.append((m["id"], m["eid"], body.get("content") or {}))
+        return reply(202, {"queued": False})
+
+    # scheduled tasks' runs
+
+    def _run_task(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        task = self.state.tasks.get(m["id"])
+        if task is None:
+            return _not_found()
+        run = {
+            "id": secrets.token_hex(16),
+            "scheduled_task_id": task["id"],
+            "status": "scheduled",
+            "scheduled_at": _now(),
+            "conversation_id": None,
+            "fired_at": None,
+            "finished_at": None,
+            "error_code": None,
+            "error_detail": None,
+        }
+        self.state.runs.setdefault(task["id"], []).insert(0, run)
+        return reply(202, {"triggered": True, "id": task["id"], "run_id": run["id"]})
+
+    def settle_run(self, run_id: str, status: str, *, conversation_id: str | None = None) -> None:
+        """A run moves on: `running`, `succeeded`, `failed` or `skipped`."""
+        run = next(r for runs in self.state.runs.values() for r in runs if r["id"] == run_id)
+        run.update(status=status, conversation_id=conversation_id)
+        run["fired_at"] = run["fired_at"] or _now()
+        if status in ("succeeded", "failed", "skipped"):
+            run["finished_at"] = _now()
+
+    def _task_runs(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        if m["id"] not in self.state.tasks:
+            return _not_found()
+        runs, cursor = cursor_page(request, self.state.runs.get(m["id"], []), default=100)
+        return reply(200, {"runs": runs, "next_cursor": cursor})
+
+    # hosts' worktrees
+
+    def _worktrees(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        host = next((h for h in self.state.hosts if h["host_id"] == m["id"]), None)
+        if host is None:
+            return reply(404, {"detail": "host not found"})
+        if host["status"] != "online":
+            return reply(409, {"detail": f"host '{host['name']}' is offline"})
+        path = request.url.params.get("path", "")
+        trees = self.state.worktrees.get((host["host_id"], path))
+        if trees is None:
+            return reply(400, {"detail": f"not a git repository: {path}"})
+        return reply(200, {"object": "list", "data": trees})
+
+    # the Inbox
+
+    def _inbox(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
+        statuses = request.url.params.get_list("status")
+        for n, status in enumerate(statuses):
+            if status not in INBOX_STATUSES:
+                expected = " or ".join(f"'{s}'" for s in INBOX_STATUSES)
+                detail = {"type": "literal_error", "loc": ["query", "status", n], "msg": expected}
+                return reply(422, {"detail": [detail]})
+        items = [i for i in self.state.inbox if not statuses or i["status"] in statuses]
+        after = request.url.params.get("created_after")
+        if after is not None:
+            items = [i for i in items if i["created_at"] > int(after)]
+        page, cursor = cursor_page(
+            request, items, default=50, cursor=lambda i: f"{i['created_at']}:{i['id']}"
+        )
+        unread = sum(i["status"] == "unread" for i in self.state.inbox)
+        return reply(
+            200,
+            {
+                "data": page,
+                "next_cursor": cursor,
+                "unread_count": unread,
+                "unread_count_capped": unread >= 100,
+            },
+        )
+
+    def _update_item(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        body = body_of(request) or {}
+        if (body.get("resolution") == "action_taken") != ("resolution_action" in body):
+            raise _value_error("resolution_action goes only with resolution action_taken")
+        item = next((i for i in self.state.inbox if i["id"] == m["id"]), None)
+        if item is None:
+            return _error(404, "not_found", "Inbox item not found")
+        action = body.get("resolution_action")
+        if action is not None and action >= len(item["actions"]):
+            raise _invalid("No such action on this item")
+        resolution = body.get("resolution")
+        if resolution is not None:
+            item.update(
+                resolution=resolution,
+                resolution_action=action,
+                status=RESOLUTION_STATUS[resolution],
+                resolved_at=None if resolution == "none" else _now(),
+            )
+        elif "status" in body:
+            item["status"] = body["status"]
+        unread = sum(i["status"] == "unread" for i in self.state.inbox)
+        return reply(200, {**item, "unread_count": unread, "unread_count_capped": False})
 
     # checks
 

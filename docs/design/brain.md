@@ -115,7 +115,11 @@ auth is on.
 ## Omnigent endpoints the Brain uses
 
 All of these were exercised against Omnigent 0.23 in the
-[spikes](spike-results.md).
+[spikes](spike-results.md), and against 0.24 in
+[M2's T0](spike-results.md#m2-t0-the-sandbox-the-brains-calls-and-mcp-on-024).
+`clients/omnigent.py` makes them, and the fake Omnigent answers them as 0.24
+does. An unknown session or task gives `404` with `{"error": {"code":
+"not_found", …}}`.
 
 | Endpoint | For |
 |---|---|
@@ -126,13 +130,13 @@ All of these were exercised against Omnigent 0.23 in the
 | `GET /v1/scheduled-tasks/{id}/runs` | last run and its outcome |
 | `GET /v1/projects` | find the factory's four projects by name, for filing workers |
 | `POST /v1/sessions` `{agent_id, title, host_id, workspace, git, project_id, labels}` | create a worker session in its own worktree, filed in its phase's project (`factory_dispatch`) |
-| `POST /v1/sessions/{id}/events` `{"type": "message", …}` | a worker's first message |
+| `POST /v1/sessions/{id}/events` `{"type": "message", "data": {"role": "user", "content": [{"type": "input_text", "text": …}]}}` | a worker's first message; answers `202` |
 | `POST /v1/sessions/{id}/events` `{"type": "interrupt", "data": {}}` | hard kill |
-| `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
+| `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions?descendants=true` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
 | `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
-| `GET /v1/inbox/items` | which notice buttons were pressed; notices are matched by `topic` |
+| `GET /v1/inbox/items` | which notice buttons were pressed, by `resolution_action`, the button's index; notices are matched by `topic` |
 | `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
 | `GET /v1/hosts/{id}/worktrees?path=<clone>` | count worktrees for the host limits |
 | `GET /v1/agents` | map agent ids to roles |
@@ -144,6 +148,27 @@ query of the principal's rows in `system.ai_gateway.usage`, through a view of
 its own rows, for the budget. In `owner` mode it also checks that your login on the factory host
 still mints a token
 ([operations.md](operations.md#whose-login-runs-inference)).
+
+## GitHub calls the Brain makes
+
+As the factory's App, with an installation token for the two repos, so what it
+writes is by `<app>[bot]`. `clients/github.py` makes them, and
+`runtime/tracker/github.py` is the adapter the survey and tools use. The lists
+a survey reads are conditional: each page's ETag is kept, and a page that
+hasn't changed answers `304`, which GitHub doesn't count against the rate
+limit (m2-plan.md, D9).
+
+| Call | For |
+|---|---|
+| `GET /repos/{tracker}/issues?state=open&sort=created&direction=asc` | the snapshot's items: the open issues with a state label or a modifier, and the control issue, found by its marker. Conditional |
+| `GET /repos/{monorepo}/pulls?state=open&sort=created&direction=asc` | the snapshot's PRs: branch, head SHA, base, body and the items it closes (`Closes #n`, or `owner/repo#n` when the tracker is another repo). Conditional |
+| `GET /repos/{monorepo}/commits/{sha}/check-runs`, `…/status` | each PR head's checks: a check run's conclusion, and each status context's latest state. Conditional |
+| `GET /repos/{tracker}/issues/{n}/events` | who added an item's state label, so an unknown item joins only when the App or a directing human labelled it (m2-plan.md, D4). Conditional |
+| `GET /repos/{tracker}/issues/{n}`, then `PATCH` it `{labels}` | a state or role swap: the issue read fresh, then the whole label list in one call, so it never has two state labels |
+| `POST …/issues/{n}/labels`, `DELETE …/issues/{n}/labels/{name}` | the modifiers |
+| `GET` and `POST /repos/{tracker}/issues/{n}/comments` | signed comments and their trailers; only the bot's comments count |
+| `GET /repos/{monorepo}/pulls/{n}`, `PUT …/pulls/{n}/merge` `{sha, merge_method}` | the merge lane: `409` when the head moved, `405` when it can't merge |
+| `GET /repos/{monorepo}/git/ref/tags/{tag}`, `POST …/git/refs`; `GET …/releases/tags/{tag}`, `POST …/releases` | the release train's tag and release, each made once |
 
 The Brain can't post Inbox items itself: Omnigent accepts posts only from agent
 sessions with the `user_inbox` tool group. That is why the survey hands notices
@@ -186,7 +211,10 @@ An action is valid for the survey that returned it; `factory_dispatch` refuses
 it with `stale_action` once the item has moved or its head changed.
 
 Every ledger write that touches an item also posts a signed comment with a
-machine-readable trailer (`<!-- factory: {...} -->`). If the store is lost,
+machine-readable trailer (`<!-- factory: {...} -->`). The trailer's JSON has
+`v`, `factory` and `event`, then the ledger row's fields, with `--` written
+`-\u002d` so no value ends the HTML comment. Only the App's bot's comments
+count, and a comment's last trailer is the one read (`runtime/trailer.py`). If the store is lost,
 `aif brain rebuild` reconstructs claims, attempt counts and open escalations
 from those comments, and open notices from the Inbox by topic.
 

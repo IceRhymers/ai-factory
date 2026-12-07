@@ -296,6 +296,65 @@ def test_interrupting_an_unknown_session(omnigent: Omnigent) -> None:
     assert (raised.value.status, raised.value.code) == (404, "not_found")
 
 
+def test_an_unknown_session(omnigent: Omnigent) -> None:
+    assert omnigent.session("conv_missing") is None
+    calls = (
+        lambda: omnigent.child_sessions("conv_missing"),
+        lambda: omnigent.send_message("conv_missing", "Go."),
+        lambda: omnigent.resolve_elicitation("conv_missing", "elicit_missing", {"Q?": "A"}),
+    )
+    for call in calls:
+        with pytest.raises(HttpError) as raised:
+            call()
+        assert (raised.value.status, raised.value.code) == (404, "not_found")
+    assert omnigent.sessions(agent_name="mini-builder", children=True) == []
+
+
+def test_a_tasks_runs(omnigent: Omnigent) -> None:
+    created = omnigent.create_scheduled_task(_task(omnigent))
+    assert omnigent.scheduled_task_runs(created["id"]) == []
+    first = omnigent.run_scheduled_task(created["id"])
+    assert (first["triggered"], first["id"]) == (True, created["id"])
+    omnigent.update_scheduled_task(created["id"], {"state": "paused"})
+    second = omnigent.run_scheduled_task(created["id"])
+    runs = omnigent.scheduled_task_runs(created["id"])
+    assert [r["id"] for r in runs] == [second["run_id"], first["run_id"]]
+    for run in runs:
+        assert run["scheduled_task_id"] == created["id"]
+        assert run["status"] in ("scheduled", "starting", "running", "failed", "skipped")
+        for key in ("conversation_id", "scheduled_at", "finished_at", "error_code"):
+            assert key in run, key
+    assert [r["id"] for r in omnigent.scheduled_task_runs(created["id"], newest=1)] == [
+        second["run_id"]
+    ]
+    for call in (omnigent.run_scheduled_task, omnigent.scheduled_task_runs):
+        with pytest.raises(HttpError) as raised:
+            call("0" * 32)
+        assert (raised.value.status, raised.value.code) == (404, "not_found")
+
+
+def test_an_empty_inbox(omnigent: Omnigent) -> None:
+    assert omnigent.inbox_items() == []
+    assert omnigent.inbox_items(status=["unread", "done"], created_after=0) == []
+    with pytest.raises(HttpError) as raised:
+        omnigent.inbox_items(status=["pressed"])
+    assert raised.value.status == 422
+    with pytest.raises(HttpError) as raised:
+        omnigent.resolve_inbox_item("0" * 32, "already_done")
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
+    with pytest.raises(HttpError) as raised:
+        omnigent.resolve_inbox_item("0" * 32, "action_taken")
+    assert raised.value.status == 422
+    assert "resolution_action goes only with" in raised.value.detail
+
+
+def test_an_unknown_hosts_worktrees(omnigent: Omnigent) -> None:
+    with pytest.raises(HttpError) as raised:
+        omnigent.worktrees("0" * 32, "/tmp")
+    assert raised.value.status == 404
+    assert "host not found" in raised.value.detail
+
+
 # what only the fake can show: a real server's sessions need a host
 
 
@@ -464,6 +523,101 @@ def test_a_running_session_on_the_fake() -> None:
     client.interrupt(held)
     assert statuses() == {"held": "idle", "brief": "idle"}
     assert fake.interrupts == [held]
+
+
+def test_a_session_tree_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    agent = client.upload_agent(bundle_archive(_bundle().files))
+    root = fake.add_session("root", agent_id=agent["id"], labels={"aif.item": "7"})
+    child = fake.add_session("child", agent_id=agent["id"], parent=root)
+    grandchild = fake.add_session("grandchild", agent_id=agent["id"], parent=child)
+    found = client.session(root)
+    assert found is not None
+    assert (found["labels"], found["pending_elicitations"]) == ({"aif.item": "7"}, [])
+    assert [s["id"] for s in client.sessions()] == [root]
+    assert len(client.sessions(children=True)) == 3
+    assert [s["id"] for s in client.sessions(agent_name=agent["name"])] == [root]
+    assert client.sessions(agent_name="someone-else", children=True) == []
+    tree = client.child_sessions(root)
+    assert [(s["id"], s["parent_session_id"], s["depth"]) for s in tree] == [
+        (child, root, 1),
+        (grandchild, child, 2),
+    ]
+    client.update_session(child, {"archived": True})
+    assert client.child_sessions(root) == []
+
+
+def test_an_ask_and_a_message_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    agent = client.upload_agent(bundle_archive(_bundle().files))
+    session = fake.add_session("worker", agent_id=agent["id"])
+    client.send_message(session, "Build item 7.")
+    assert fake.messages == [(session, "Build item 7.")]
+    asked = fake.ask(session, {"Which colour?": ["blue", "red"]})
+    found = client.session(session)
+    assert found is not None
+    [pending] = found["pending_elicitations"]
+    assert pending["elicitation_id"] == asked
+    assert pending["params"]["ask_user_question"]["questions"][0]["question"] == "Which colour?"
+    client.resolve_elicitation(session, asked, {"Which colour?": "blue"})
+    assert fake.answers == [(session, asked, {"Which colour?": "blue"})]
+    again = client.session(session)
+    assert again is not None
+    assert again["pending_elicitations"] == []
+
+
+def test_the_inbox_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    agent = client.upload_agent(bundle_archive(_bundle().files))
+    foreman = fake.add_session("foreman", agent_id=agent["id"])
+    gate = fake.post_inbox(
+        foreman, title="Merge #12?", topic="mini:gate:12", actions=["Approve", "Send back"]
+    )
+    other = fake.post_inbox(foreman, title="A credential", topic="mini:credential:github")
+    assert [i["id"] for i in client.inbox_items()] == [other, gate]
+    fake.press(gate, 1)
+    [pressed] = client.inbox_items(status=["done"])
+    assert (pressed["id"], pressed["resolution"], pressed["resolution_action"]) == (
+        gate,
+        "action_taken",
+        1,
+    )
+    closed = client.resolve_inbox_item(other, "already_done")
+    assert (closed["status"], closed["resolution"]) == ("done", "already_done")
+    assert client.inbox_items(status=["unread"]) == []
+    with pytest.raises(HttpError) as raised:
+        client.resolve_inbox_item(gate, "action_taken", action=2)
+    assert (raised.value.status, raised.value.code) == (400, "invalid_input")
+    for n in range(120):
+        fake.post_inbox(foreman, title=f"note {n}", topic=f"mini:note:{n}")
+    fake.requests.clear()
+    assert len(client.inbox_items()) == 122
+    assert fake.calls() == ["GET /v1/inbox/items"] * 2
+
+
+def test_runs_and_worktrees_on_the_fake() -> None:
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    created = client.create_scheduled_task(_task(client))
+    run = client.run_scheduled_task(created["id"])
+    fake.settle_run(run["run_id"], "succeeded", conversation_id="conv_1")
+    [done] = client.scheduled_task_runs(created["id"])
+    assert (done["status"], done["conversation_id"]) == ("succeeded", "conv_1")
+    assert done["finished_at"] is not None
+
+    host = fake.add_host("box")
+    away = fake.add_host("away", online=False)
+    fake.add_worktree(host, "/clone", "/clone", "main")
+    fake.add_worktree(host, "/clone", "/clone-worktrees/aif-item-7", "aif/item-7")
+    trees = client.worktrees(host, "/clone")
+    assert [(t["branch"], t["is_main"]) for t in trees] == [("main", True), ("aif/item-7", False)]
+    for host_id, status in ((host, 400), (away, 409)):
+        with pytest.raises(HttpError) as raised:
+            client.worktrees(host_id, "/elsewhere" if host_id == host else "/clone")
+        assert raised.value.status == status
 
 
 def test_lists_are_read_page_by_page() -> None:

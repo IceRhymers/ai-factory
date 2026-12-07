@@ -378,3 +378,145 @@ def test_other_403s_are_not_tried_again(world: World) -> None:
     with pytest.raises(HttpError):
         world.client().user()
     assert world.sleeps == []
+
+
+# the App on its repos: the Brain's calls
+
+
+@pytest.fixture
+def as_app(world: World, app: tuple[int, str]) -> GitHub:
+    app_id, key = app
+    installation_id = world.fake.install(app_id, ORG, [f"{ORG}/factory", f"{ORG}/mono"])
+    repos = [f"{ORG}/factory", f"{ORG}/mono"]
+    token = installation_token(app_id, key, installation_id, repos, transport=world.fake.transport)
+    return world.client(token.value)
+
+
+def test_open_issues_are_read_oldest_first_and_conditionally(world: World, as_app: GitHub) -> None:
+    repo = f"{ORG}/factory"
+    for n in range(150):
+        world.fake.add_issue(repo, f"item {n}")
+    world.fake.add_pull(repo, "aif/item-1", sha="a" * 40)
+    first = as_app.open_issues(repo)
+    assert [i["number"] for i in first] == list(range(1, 152))
+    assert (as_app.cache.fresh, as_app.cache.unchanged) == (2, 0)
+
+    assert as_app.open_issues(repo) == first
+    assert (as_app.cache.fresh, as_app.cache.unchanged) == (2, 2)
+    assert world.fake.unchanged == 2
+
+    world.fake.add_issue(repo, "a new one")
+    assert len(as_app.open_issues(repo)) == 152
+    assert (as_app.cache.fresh, as_app.cache.unchanged) == (3, 3)
+
+
+def test_labels_on_an_issue_and_their_events(world: World, as_app: GitHub) -> None:
+    repo = f"{ORG}/factory"
+    number = world.fake.add_issue(repo, "item", labels=["bug"], by=ME)
+    labels = as_app.add_labels(repo, number, ["factory:ready", "factory:priority"])
+    assert [label["name"] for label in labels] == ["bug", "factory:ready", "factory:priority"]
+    as_app.remove_label(repo, number, "factory:ready")
+    as_app.remove_label(repo, number, "factory:ready")
+    world.fake.label(repo, number, "factory:paused", by=ME)
+    issue = as_app.issue(repo, number)
+    assert issue is not None
+    assert [label["name"] for label in issue["labels"]] == [
+        "bug",
+        "factory:priority",
+        "factory:paused",
+    ]
+    events = as_app.issue_events(repo, number)
+    assert [(e["event"], e["label"]["name"], e["actor"]["login"]) for e in events] == [
+        ("labeled", "bug", ME),
+        ("labeled", "factory:ready", "acme-factory[bot]"),
+        ("labeled", "factory:priority", "acme-factory[bot]"),
+        ("unlabeled", "factory:ready", "acme-factory[bot]"),
+        ("labeled", "factory:paused", ME),
+    ]
+    assert events[1]["actor"]["type"] == "Bot"
+    assert as_app.issue_events(repo, number) == events
+    assert as_app.cache.unchanged == 1
+
+
+def test_comments(world: World, as_app: GitHub) -> None:
+    repo = f"{ORG}/factory"
+    number = world.fake.add_issue(repo, "item")
+    world.fake.comment(repo, number, "/answer a", by=ME)
+    posted = as_app.create_comment(repo, number, "Claimed.")
+    assert posted["user"]["login"] == "acme-factory[bot]"
+    edited = as_app.update_comment(repo, posted["id"], "Claimed, by #2.")
+    assert edited["body"] == "Claimed, by #2."
+    comments = as_app.comments(repo, number)
+    assert [(c["user"]["login"], c["body"]) for c in comments] == [
+        (ME, "/answer a"),
+        ("acme-factory[bot]", "Claimed, by #2."),
+    ]
+
+
+def test_pulls_checks_and_merges(world: World, as_app: GitHub) -> None:
+    factory, mono = f"{ORG}/factory", f"{ORG}/mono"
+    item = world.fake.add_issue(mono, "item")
+    head = "b" * 40
+    number = world.fake.add_pull(mono, "aif/item-1", sha=head, body=f"Closes #{item}")
+    world.fake.add_pull(mono, "aif/item-9", sha="c" * 40)
+    assert [p["number"] for p in as_app.open_pulls(mono)] == [number, number + 1]
+    world.fake.add_check_run(mono, head, "test")
+    world.fake.add_check_run(mono, head, "lint", status="in_progress")
+    world.fake.add_status(mono, head, "deploy", "pending")
+    world.fake.add_status(mono, head, "deploy", "success")
+    runs = as_app.check_runs(mono, head)
+    assert [(r["name"], r["status"], r["conclusion"]) for r in runs] == [
+        ("test", "completed", "success"),
+        ("lint", "in_progress", None),
+    ]
+    assert [(s["context"], s["state"]) for s in as_app.statuses(mono, head)] == [
+        ("deploy", "success")
+    ]
+    assert as_app.check_runs(mono, "d" * 40) == []
+
+    with pytest.raises(HttpError) as raised:
+        as_app.merge_pull(mono, number, sha="e" * 40)
+    assert raised.value.status == 409
+    merged = as_app.merge_pull(mono, number, sha=head)
+    assert merged["merged"] is True
+    pull = as_app.pull(mono, number)
+    assert pull is not None
+    assert (pull["state"], pull["merged"], pull["merge_commit_sha"]) == (
+        "closed",
+        True,
+        merged["sha"],
+    )
+    closed = as_app.issue(mono, item)
+    assert closed is not None
+    assert closed["state"] == "closed"
+    with pytest.raises(HttpError) as raised:
+        as_app.merge_pull(mono, number, sha=head)
+    assert raised.value.status == 405
+    assert as_app.pull(factory, 99) is None
+
+
+def test_tags_and_releases(world: World, as_app: GitHub) -> None:
+    mono = f"{ORG}/mono"
+    assert as_app.tag(mono, "v0.1.0") is None
+    as_app.create_tag(mono, "v0.1.0", "f" * 40)
+    tag = as_app.tag(mono, "v0.1.0")
+    assert tag is not None
+    assert tag["object"]["sha"] == "f" * 40
+    with pytest.raises(HttpError) as raised:
+        as_app.create_tag(mono, "v0.1.0", "f" * 40)
+    assert raised.value.status == 422
+    assert as_app.release(mono, "v0.1.0") is None
+    as_app.create_release(mono, "v0.1.0", name="v0.1.0", body="- #1")
+    release = as_app.release(mono, "v0.1.0")
+    assert release is not None
+    assert (release["name"], release["body"]) == ("v0.1.0", "- #1")
+
+
+def test_the_cache_keeps_the_pages_used_last(world: World, as_app: GitHub) -> None:
+    mono = f"{ORG}/mono"
+    as_app.cache.limit = 2
+    for sha in ("1" * 40, "2" * 40, "3" * 40):
+        as_app.check_runs(mono, sha)
+    assert len(as_app.cache.pages) == 2
+    as_app.check_runs(mono, "1" * 40)
+    assert as_app.cache.unchanged == 0
