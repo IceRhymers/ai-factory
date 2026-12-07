@@ -161,9 +161,12 @@ class Caller:
 
 
 class FakeGitHub(FakeServer):
-    def __init__(self, git_root: Path | None = None) -> None:
+    def __init__(self, git_root: Path | None = None, *, real_time: bool = False) -> None:
         super().__init__(API)
         self.git_root = git_root
+        self.real_time = real_time
+        """Stamp with the time now, not a clock from 2026-01-01, for tests that
+        compare GitHub's times with the Brain's."""
         self.accounts: dict[str, Account] = {}
         self.tokens: dict[str, tuple[str, list[str]]] = {}
         """User tokens: the login and the token's scopes."""
@@ -1189,6 +1192,8 @@ class FakeGitHub(FakeServer):
     def _stamp(self) -> str:
         """The time now, a second on from the last stamp, so order shows."""
         self._clock += timedelta(seconds=1)
+        if self.real_time:
+            self._clock = max(self._clock, datetime.now(UTC).replace(microsecond=0))
         return self._clock.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def _event(self, repo: Repo, number: int, event: str, login: str, **extra: Any) -> None:
@@ -1284,7 +1289,11 @@ class FakeGitHub(FakeServer):
         if isinstance(found, httpx.Response):
             return found
         repo, number = found
-        items, headers = link_pages(request, repo.comments.get(number, []))
+        listed = repo.comments.get(number, [])
+        since = request.url.params.get("since")
+        if since is not None:
+            listed = [c for c in listed if c["updated_at"] >= since]
+        items, headers = link_pages(request, listed)
         return reply(200, items, headers)
 
     def _create_comment(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
@@ -1303,6 +1312,7 @@ class FakeGitHub(FakeServer):
             "html_url": f"{repo.issues[number - 1]['html_url']}#issuecomment-{comment_id}",
         }
         repo.comments.setdefault(number, []).append(comment)
+        repo.issues[number - 1]["updated_at"] = stamp
         return reply(201, comment)
 
     def comment(self, full_name: str, number: int, body: str, *, by: str) -> int:
@@ -1320,6 +1330,7 @@ class FakeGitHub(FakeServer):
                 "html_url": f"{repo.issues[number - 1]['html_url']}#issuecomment-{comment_id}",
             }
         )
+        repo.issues[number - 1]["updated_at"] = stamp
         return comment_id
 
     def _update_comment(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
