@@ -65,12 +65,14 @@ CI runs these on every PR:
 ```sh
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
-uv run pytest --omnigent
+uv run pytest --omnigent -n auto
 ```
 
 A plain `uv run pytest` runs against in-memory fakes only. `--omnigent` also
 runs the tests that start a real Omnigent server, on a free port with its own
-temporary folders, so they never touch your own server.
+temporary folders, so they never touch your own server. `-n auto` runs the
+tests on every core, and each worker starts its own server. While you work,
+run only the files you changed, e.g. `uv run pytest tests/test_store.py`.
 
 ## Docs
 
