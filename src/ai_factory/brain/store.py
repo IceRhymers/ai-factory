@@ -30,6 +30,7 @@ from sqlalchemy import (
     TypeDecorator,
     create_engine,
     event,
+    func,
     insert,
     select,
     update,
@@ -350,6 +351,47 @@ class Store:
                 return False
             conn.execute(insert(status_history).values(at=_now(), status=status, reason=reason))
         return True
+
+    def history(self, since: datetime | None = None) -> list[Status]:
+        """The status changes, oldest first: every one, or those after `since`."""
+        query = select(status_history).order_by(status_history.c.id)
+        if since is not None:
+            query = query.where(status_history.c.at > since)
+        with self.read() as conn:
+            rows = conn.execute(query).mappings().all()
+        return [Status(row["status"], row["reason"], row["at"]) for row in rows]
+
+    # what the page shows
+
+    def open_notices(self) -> int:
+        """Notices posted or due, not yet resolved."""
+        query = select(func.count()).select_from(notices).where(notices.c.resolved_at.is_(None))
+        with self.read() as conn:
+            return int(conn.execute(query).scalar() or 0)
+
+    def recent(self, limit: int = 10) -> list[dict[str, Any]]:
+        """The newest ledger rows, newest first."""
+        query = select(ledger).order_by(ledger.c.id.desc()).limit(limit)
+        with self.read() as conn:
+            return [dict(row) for row in conn.execute(query).mappings()]
+
+    def credentials(self) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute(select(credentials).order_by(credentials.c.key)).mappings()
+            return [dict(row) for row in rows]
+
+    # the automations' snapshot, while killed
+
+    def snapshot(self) -> dict[str, str]:
+        """Each automation's state as the kill found it, by key."""
+        with self.read() as conn:
+            rows = conn.execute(select(automation_snapshot)).mappings()
+            return {row["key"]: row["state"] for row in rows}
+
+    def set_snapshot(self, key: str, task_id: str, state: str) -> None:
+        with self.write() as conn:
+            conn.execute(automation_snapshot.delete().where(automation_snapshot.c.key == key))
+            conn.execute(insert(automation_snapshot).values(key=key, task_id=task_id, state=state))
 
     # claims
 

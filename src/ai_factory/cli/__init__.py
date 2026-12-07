@@ -5,6 +5,7 @@ commands' issues, and warnings and errors, go to stderr.
 """
 
 import json
+import logging
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -14,11 +15,12 @@ from typing import Annotated, Literal, NoReturn
 import typer
 
 from ai_factory import __version__
+from ai_factory.cli import status as status_cli
 from ai_factory.clients.http import HttpError
 from ai_factory.doctor import checks
 from ai_factory.errors import AifError
 from ai_factory.identity import credential
-from ai_factory.provision import retire, run
+from ai_factory.provision import registration, retire, run
 from ai_factory.provision.context import Context
 from ai_factory.provision.model import ProviderName
 from ai_factory.provision.paths import Paths
@@ -404,6 +406,99 @@ def credential_command(
         typer.echo(credential.git(operation, request, paths, transport=transport), nl=False)
     except (AifError, HttpError) as error:
         _fail(error, run.FAILED)
+
+
+@app.command("status")
+def status_command(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the status as JSON.")] = False,
+    spec: SpecOption = None,
+    factory: FactoryOption = None,
+) -> None:
+    """The factory's status and reason, its automations, items, what is waiting
+    on you and its credentials, from its Brain. Outside a factory repo and
+    without --factory, every registered factory, as aif list. Exits 1 when the
+    Brain can't be reached."""
+    machine = _machine(ctx)
+    if spec is None and factory is None and not SPEC.exists():
+        _list(machine, as_json)
+        return
+    try:
+        if factory is None:
+            loaded = _load(_spec_path(ctx, spec, None), run.FAILED)
+            if loaded.spec is None:
+                raise AifError(f"{loaded.source} isn't a valid spec", "run aif validate")
+            factory = loaded.spec.factory.name
+        if not re.match(SLUG_PATTERN, factory):
+            raise AifError(f"{factory!r} isn't a factory name", "pass the spec's factory.name")
+        paths = Paths(factory, machine.home, machine.platform)
+        found = registration.read(paths)
+        if found is None:
+            raise AifError(f"{factory} isn't registered on this machine", "run aif apply")
+        try:
+            said = status_cli.fetch(found, machine.transports.get("brain"))
+        except (HttpError, ValueError) as error:
+            raise status_cli.unreachable(found, paths, error) from None
+    except AifError as error:
+        _fail(error, run.FAILED)
+    if as_json:
+        typer.echo(json.dumps(said, indent=2, ensure_ascii=False))
+        return
+    for line in status_cli.status_lines(said):
+        typer.echo(line)
+
+
+@app.command("list")
+def list_command(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the list as JSON.")] = False,
+) -> None:
+    """Every factory registered on this machine: its name, repo, Brain and
+    status. A Brain that doesn't answer shows down."""
+    _list(_machine(ctx), as_json)
+
+
+def _list(machine: Machine, as_json: bool) -> None:
+    rows = status_cli.listed(machine.home, machine.platform, machine.transports.get("brain"))
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, ensure_ascii=False))
+        return
+    for line in status_cli.list_lines(rows, machine.home):
+        typer.echo(line)
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+brain_app = typer.Typer(help="The factory's Brain.", no_args_is_help=True)
+app.add_typer(brain_app, name="brain")
+
+
+@brain_app.command("serve")
+def brain_serve_command(
+    ctx: typer.Context,
+    factory: Annotated[
+        str, typer.Option("--factory", help="The factory, by name.", metavar="NAME")
+    ],
+) -> None:
+    """Not for people: run the factory's Brain on brain.listen. Its unit runs it."""
+    from ai_factory.brain.app import serve
+    from ai_factory.brain.service import Brain
+
+    machine = _machine(ctx)
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    try:
+        if not re.match(SLUG_PATTERN, factory):
+            raise AifError(f"{factory!r} isn't a factory name", "pass the spec's factory.name")
+        brain = Brain.open(
+            Paths(factory, machine.home, machine.platform), transports=machine.transports
+        )
+    except AifError as error:
+        _fail(error, run.FAILED)
+    try:
+        serve(brain)
+    finally:
+        brain.close()
 
 
 def _machine(ctx: typer.Context) -> Machine:

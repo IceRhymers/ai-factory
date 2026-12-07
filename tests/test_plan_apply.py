@@ -187,9 +187,9 @@ def test_only(world: World) -> None:
     assert result.exit_code == 0, result.output
     assert world.aif("apply", "--only", "app", "--yes").exit_code == 0
 
-    result = world.aif("plan", "--only", "brain")
+    result = world.aif("plan", "--only", "pond")
     assert result.exit_code == 2
-    assert "brain" in result.output
+    assert "pond" in result.output
 
 
 def test_factory_by_name(world: World) -> None:

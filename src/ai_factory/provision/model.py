@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
-ProviderName = Literal["github", "app", "databricks", "host", "omnigent"]
+ProviderName = Literal["github", "app", "databricks", "host", "omnigent", "brain"]
 PROVIDERS: tuple[ProviderName, ...] = get_args(ProviderName)
 """Every provider, in the order `apply` runs them."""
 

@@ -168,9 +168,21 @@ class Paths:
     @property
     def unit(self) -> Path:
         """The factory host's launchd plist, or its systemd user service."""
+        return self.unit_file(self.unit_name)
+
+    @property
+    def brain_unit_name(self) -> str:
+        return f"ai-factory-{self.factory}"
+
+    @property
+    def brain_unit(self) -> Path:
+        """The Brain's launchd plist, or its systemd user service."""
+        return self.unit_file(self.brain_unit_name)
+
+    def unit_file(self, label: str) -> Path:
         if self.platform == "darwin":
-            return self.home / "Library" / "LaunchAgents" / f"{self.unit_name}.plist"
-        return self.home / ".config" / "systemd" / "user" / f"{self.unit_name}.service"
+            return self.home / "Library" / "LaunchAgents" / f"{label}.plist"
+        return self.home / ".config" / "systemd" / "user" / f"{label}.service"
 
     def private_dirs(self) -> list[Path]:
         """The factory's own directories, each `0700`."""

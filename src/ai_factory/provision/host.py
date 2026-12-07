@@ -344,26 +344,38 @@ def unit_command(spec: FactorySpec, paths: Paths) -> list[str]:
 def plist(spec: FactorySpec, paths: Paths) -> str:
     """The launchd agent. It restarts the host when it fails, not when
     `host-service-entry` exits 0, and logs to the factory's state directory."""
+    return launchd_plist(paths.unit_name, unit_command(spec, paths), paths.host_log)
+
+
+def launchd_plist(label: str, program: Sequence[str], log: Path) -> str:
+    """A launchd agent that runs `program` at load, restarts it when it fails,
+    and logs to `log`."""
     payload = {
-        "Label": paths.unit_name,
-        "ProgramArguments": unit_command(spec, paths),
+        "Label": label,
+        "ProgramArguments": list(program),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ThrottleInterval": 10,
-        "StandardOutPath": str(paths.host_log),
-        "StandardErrorPath": str(paths.host_log),
+        "StandardOutPath": str(log),
+        "StandardErrorPath": str(log),
     }
     return plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=True).decode()
 
 
 def systemd_unit(spec: FactorySpec, paths: Paths) -> str:
     """The systemd user service, as `omnigent host enable` writes its own."""
-    parts = unit_command(spec, paths)
-    start = " ".join(_systemd_quote(part, dollar=index > 0) for index, part in enumerate(parts))
-    log = str(paths.host_log).replace("%", "%%")
+    description = f"ai-factory: {spec.factory.name}'s factory host"
+    return systemd_service(description, unit_command(spec, paths), paths.host_log)
+
+
+def systemd_service(description: str, program: Sequence[str], log: Path) -> str:
+    """A systemd user service that runs `program`, restarts it when it fails,
+    and appends to `log`."""
+    start = " ".join(_systemd_quote(part, dollar=index > 0) for index, part in enumerate(program))
+    logged = str(log).replace("%", "%%")
     lines = [
         "[Unit]",
-        f"Description=ai-factory: {spec.factory.name}'s factory host",
+        f"Description={description}",
         "Wants=network-online.target",
         "After=network-online.target",
         "",
@@ -373,8 +385,8 @@ def systemd_unit(spec: FactorySpec, paths: Paths) -> str:
         "Restart=on-failure",
         "RestartPreventExitStatus=78 143",
         "RestartSec=10s",
-        f"StandardOutput=append:{log}",
-        f"StandardError=append:{log}",
+        f"StandardOutput=append:{logged}",
+        f"StandardError=append:{logged}",
         "",
         "[Install]",
         "WantedBy=default.target",
@@ -428,24 +440,26 @@ def launchd_domain() -> str:
     return f"gui/{os.getuid()}"
 
 
-def launchd_target(paths: Paths) -> str:
-    return f"{launchd_domain()}/{paths.unit_name}"
+def launchd_target(paths: Paths, label: str | None = None) -> str:
+    return f"{launchd_domain()}/{label or paths.unit_name}"
 
 
-def systemctl(paths: Paths, *args: str) -> list[str]:
-    """A `systemctl --user` command on the host's service."""
-    return ["systemctl", "--user", *args, f"{paths.unit_name}.service"]
+def systemctl(paths: Paths, *args: str, label: str | None = None) -> list[str]:
+    """A `systemctl --user` command on the host's service, or on `label`'s."""
+    return ["systemctl", "--user", *args, f"{label or paths.unit_name}.service"]
 
 
-def service_status(paths: Paths, run: Callable[[list[str]], Result]) -> Service:
-    """The host's unit, as launchd or systemd has it."""
+def service_status(
+    paths: Paths, run: Callable[[list[str]], Result], label: str | None = None
+) -> Service:
+    """The host's unit, or `label`'s, as launchd or systemd has it."""
     if paths.platform == "darwin":
-        result = run(["launchctl", "print", launchd_target(paths)])
+        result = run(["launchctl", "print", launchd_target(paths, label)])
         if not result.ok:
             return Service(False, False)
         return Service(True, _RUNNING.search(result.stdout) is not None)
-    enabled = run(systemctl(paths, "is-enabled")).stdout.strip() == "enabled"
-    active = run(systemctl(paths, "is-active")).stdout.strip() == "active"
+    enabled = run(systemctl(paths, "is-enabled", label=label)).stdout.strip() == "enabled"
+    active = run(systemctl(paths, "is-active", label=label)).stdout.strip() == "active"
     return Service(enabled, active)
 
 

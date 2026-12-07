@@ -29,6 +29,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from ai_factory.catalog.load import PROJECT_NAMES
+from ai_factory.clients.brain import Brain as BrainClient
 from ai_factory.clients.command import MISSING, TIMED_OUT
 from ai_factory.clients.databricks import CONSUME, workspace_host
 from ai_factory.clients.http import SECRETS, HttpError
@@ -107,6 +108,7 @@ class Other:
     spec: FactorySpec | None
     problem: str | None = None
     """Why its spec can't be read."""
+    registration: Registration | None = None
 
 
 @dataclass
@@ -161,16 +163,16 @@ class Doctor:
             try:
                 loaded = load(path)
             except SpecReadError as error:
-                found.append(Other(name, None, f"{path}: {error.message}"))
+                found.append(Other(name, None, f"{path}: {error.message}", mine))
                 continue
             if loaded.spec is None:
-                found.append(Other(name, None, f"{path} isn't a valid spec"))
+                found.append(Other(name, None, f"{path} isn't a valid spec", mine))
                 continue
             if loaded.spec.factory.name != name:
                 renamed = loaded.spec.factory.name
-                found.append(Other(name, None, f"{path} now names the factory {renamed}"))
+                found.append(Other(name, None, f"{path} now names the factory {renamed}", mine))
                 continue
-            found.append(Other(name, loaded.spec))
+            found.append(Other(name, loaded.spec, registration=mine))
         return found
 
 
@@ -318,23 +320,27 @@ FIRST_BRAIN_PORT = 6790
 
 
 def names(d: Doctor) -> Iterator[Finding]:
-    """Another factory, or anything of yours, using this factory's names. In M1
-    no Brain runs yet, so anything on the Brain's port is something else."""
+    """Another factory, or anything of yours, using this factory's names. On
+    the Brain's port, only this factory's own Brain may listen."""
     spec = d.spec
     local = list(_registered(d))
     host, port = _listen(spec)
+    ours = False
     if d.system.listening(host, port):
-        local.append(
-            failed(
-                f"something already listens on {spec.brain.listen}, the Brain's address",
-                f"set brain.listen to a free port, such as {_free_listen(d)}",
+        ours = _our_brain(d)
+        if not ours:
+            local.append(
+                failed(
+                    f"something already listens on {spec.brain.listen}, the Brain's address",
+                    f"set brain.listen to a free port, such as {_free_listen(d)}",
+                )
             )
-        )
     if not local:
+        listener = "only its own Brain listens" if ours else "nothing listens"
         local.append(
             passed(
                 f"no other factory on this machine uses {spec.factory.name}'s project prefix, "
-                f"host or port, and nothing listens on port {port}"
+                f"host or port, and {listener} on port {port}"
             )
         )
     yield from local
@@ -365,6 +371,13 @@ def _registered(d: Doctor) -> Iterator[Finding]:
                 f"{other.problem}",
                 f"fix its spec; if that factory is gone, delete {gone}",
             )
+            if other.registration is not None and (
+                _url_port(other.registration.brain) == spec.brain.port
+            ):
+                yield failed(
+                    f"{other.name}'s Brain uses port {spec.brain.port} too",
+                    f"set brain.listen to another port, such as {_free_listen(d)}",
+                )
             continue
         theirs = other.spec
         shared = _server(theirs.omnigent.server) == server
@@ -380,11 +393,33 @@ def _registered(d: Doctor) -> Iterator[Finding]:
                 f"{spec.omnigent.host} too",
                 "set omnigent.host to another name",
             )
-        if theirs.brain.port == spec.brain.port:
+        registered = other.registration is not None and (
+            _url_port(other.registration.brain) == spec.brain.port
+        )
+        if theirs.brain.port == spec.brain.port or registered:
             yield failed(
                 f"{other.name}'s Brain uses port {spec.brain.port} too",
                 f"set brain.listen to another port, such as {_free_listen(d)}",
             )
+
+
+def _our_brain(d: Doctor) -> bool:
+    """Whether what listens on the Brain's port is this factory's Brain."""
+    client = d.clients.brain(f"http://{d.spec.brain.listen}")
+    try:
+        _, body = client.health()
+    except (HttpError, ValueError):
+        return False
+    finally:
+        client.close()
+    return body.get("factory") == d.spec.factory.name
+
+
+def _url_port(url: str) -> int | None:
+    try:
+        return urlparse(url).port
+    except ValueError:
+        return None
 
 
 def _on_server(d: Doctor) -> Iterator[Finding]:
@@ -1087,6 +1122,79 @@ def services(d: Doctor) -> Iterator[Finding]:
         yield passed(f"{manager} runs the factory host, as {paths.unit_name}")
 
 
+# the Brain
+
+
+def brain(d: Doctor) -> Iterator[Finding]:
+    """Whether the Brain runs as its unit, answers `/healthz` on
+    `brain.listen` as this factory's, from the host's venv, and isn't killed
+    or draining. It checks nothing until `apply` has made the Brain."""
+    paths = d.paths
+    if not (paths.brain_unit.exists() or paths.brain_spec.exists()):
+        return
+    darwin = paths.platform == "darwin"
+    manager = "launchd" if darwin else "systemd"
+    label = paths.brain_unit_name
+    if not paths.brain_unit.is_file():
+        yield failed(f"the Brain has no {fh.unit_part(paths)}, {paths.brain_unit}", APPLY)
+        return
+    service = fh.service_status(paths, d.system.command, label)
+    if not service.loaded:
+        state = "hasn't loaded" if darwin else "doesn't enable"
+        yield failed(f"{manager} {state} the Brain's unit, {label}", APPLY)
+        return
+    if not service.running:
+        yield failed(
+            f"{manager} has the Brain's unit, {label}, but the Brain isn't running",
+            f"see its log, {paths.brain_log}, then {APPLY}",
+        )
+        return
+    url = f"http://{d.spec.brain.listen}"
+    client = d.clients.brain(url)
+    try:
+        yield from _brain_answers(d, client, url)
+    finally:
+        client.close()
+
+
+def _brain_answers(d: Doctor, client: BrainClient, url: str) -> Iterator[Finding]:
+    paths = d.paths
+    logged = f"see its log, {paths.brain_log}"
+    try:
+        code, health = client.health()
+        status = client.status()
+    except (HttpError, ValueError) as error:
+        said = _said(error) if isinstance(error, HttpError) else str(error)
+        yield failed(f"the Brain doesn't answer on {url}: {said}", f"{logged}, then {APPLY}")
+        return
+    factory = d.spec.factory.name
+    for name in (health.get("factory"), status.get("factory")):
+        if name != factory:
+            yield failed(
+                f"the Brain on {url} is {name!r}'s, not {factory}'s",
+                "set brain.listen to a free port, then " + APPLY,
+            )
+            return
+    if code != 200:
+        failures = "; ".join(str(v) for v in (health.get("failures") or {}).values())
+        yield failed(f"the Brain's /healthz answers {code}: {failures}", logged)
+    prefix = health.get("prefix")
+    if not isinstance(prefix, str) or os.path.realpath(prefix) != os.path.realpath(paths.venv):
+        yield failed(
+            f"the Brain runs from {prefix}, not the factory host's venv, {paths.venv}", APPLY
+        )
+    kill = status.get("killed")
+    if kill:
+        yield warned(
+            f"the factory is killed ({kill.get('mode')}): {kill.get('reason')}",
+            "resume the factory once what stopped it is fixed",
+        )
+    elif status.get("status") == "draining":
+        yield warned(f"the factory is draining: {status.get('reason')}", "wait for it")
+    if code == 200:
+        yield passed(f"the Brain answers on {url}: {status.get('status')}: {status.get('reason')}")
+
+
 # managed config
 
 SOURCE_NAMES: dict[Harness, str] = {"claude-native": "Claude Code", "codex-native": "Codex"}
@@ -1430,6 +1538,7 @@ SETUP: tuple[tuple[str, str, CheckFunction], ...] = (
     ("host", "The factory host", factory_host),
     ("sandbox", "The sandbox", sandbox),
     ("services", "The services", services),
+    ("brain", "The Brain", brain),
     ("managed", "Managed config", managed_config),
     ("models", "Models", models),
     ("tools", "Tools", tools),

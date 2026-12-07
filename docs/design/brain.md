@@ -108,7 +108,7 @@ auth is on.
 | `POST /api/automations/{key}/run` | | `202`; `409` while killed |
 | `POST /api/kill` | `{mode: soft \| hard, reason}` | the new status |
 | `POST /api/resume` | | the new status |
-| `POST /api/reload` | | re-reads `factory.yaml` (called by `aif apply`) |
+| `POST /api/reload` | | re-reads the spec as `aif apply` last applied it (called by `apply`) |
 | `GET /healthz` | | `200` when the store, Omnigent and the tracker are reachable |
 | `/mcp` | MCP over Streamable HTTP | the Factory MCP tools; needs the `mcp` token |
 
@@ -186,6 +186,7 @@ thin REST client (`ai_factory.omnigent`) for everything.
 | Credential checks | 10 min, and before an automation that needs one | one cheap call per credential; a failure sets `degraded` and queues a credential notice; a pass closes it ([operations.md](operations.md#credential-health)) |
 | Spend reconcile | hourly, in `principal` mode | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
 | Drain watch | 30 s while draining | reports "safe to restart" once no factory session is running |
+| Status | 60 s | reads the store, Omnigent, the factory host and the tracker; sets the status and its reason, and records each change in `status_history` |
 
 Expired defaults and `/answer` comments are applied by the next survey, not by
 a loop.

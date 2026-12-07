@@ -15,6 +15,7 @@ from typing import Protocol
 
 import httpx
 
+from ai_factory.clients.brain import Brain
 from ai_factory.clients.command import Runner
 from ai_factory.clients.databricks import (
     Databricks,
@@ -38,7 +39,7 @@ from ai_factory.spec.model import FactorySpec
 class Clients:
     """Your clients for the factory's services, and the App's and the
     principal's own. `transports` replaces a service's (`github`,
-    `databricks`, `omnigent`), as the tests' fakes do; the tokens replace
+    `databricks`, `omnigent`, `brain`), as the tests' fakes do; the tokens replace
     yours, and `run` the commands that give them."""
 
     workspace: str
@@ -111,6 +112,10 @@ class Clients:
     @cached_property
     def omnigent(self) -> Omnigent:
         return Omnigent(self.server, transport=self.transports.get("omnigent"), sleep=self.sleep)
+
+    def brain(self, url: str) -> Brain:
+        """A factory's Brain, at its registration's URL."""
+        return Brain(url, transport=self.transports.get("brain"))
 
     @cached_property
     def profile(self) -> Profile:

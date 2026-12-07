@@ -77,3 +77,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+filterwarnings = [
+    # fastapi's TestClient still runs on httpx, which the tests' fakes use too
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
