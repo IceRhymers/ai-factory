@@ -157,6 +157,9 @@ class PullRequest:
     created_at: datetime
     updated_at: datetime
     url: str
+    mergeable: bool | None = None
+    """False when it conflicts with the base. None until read: GitHub lists PRs
+    without it, and computes it in the background."""
 
     def check(self, name: str) -> Check | None:
         """The check of that name; a check run before a status of the same name."""

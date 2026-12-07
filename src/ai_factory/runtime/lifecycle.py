@@ -66,7 +66,7 @@ class Lane:
 
 LANES: tuple[Lane, ...] = (
     Lane(1, "merge", ("ready-to-merge",), "release", None, True, None),
-    Lane(2, "test", ("ready-for-test",), "tester", "check", True, "testing"),
+    Lane(2, "test", ("ready-for-test", "testing"), "tester", "check", True, "testing"),
     Lane(3, "review", ("in-review",), "reviewer", "check", True, None),
     Lane(4, "conflict", (), "builder", None, True, "building"),
     Lane(5, "rework", ("changes-requested",), "builder", None, True, "building"),

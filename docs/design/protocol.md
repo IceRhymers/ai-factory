@@ -209,25 +209,45 @@ first across all lanes, then everyone else's. Within a lane, oldest first.
 
 | # | Lane | Picks | Role | Claim moves item | Capped by |
 |---|---|---|---|---|---|
-| 1 | merge | `ready-to-merge`, CI green, merge gate open | release | stays (lock) | `max_merges_per_tick`, `merges_per_head` |
-| 2 | test | `ready-for-test` | the check's role: tester or a custom check role | → `testing` | `max_concurrent`, `tests_per_head` |
-| 3 | review | `in-review`, CI green, a review check lacks a verdict on the head | the check's role: reviewer or a custom check role | stays (lock) | `max_concurrent`, cooldown, `reviews_per_head` |
+| 1 | merge | `ready-to-merge`, CI green, no conflict, merge gate open | release | stays (lock) | `max_merges_per_tick`, `merges_per_head` |
+| 2 | test | `ready-for-test`, or `testing` with a test check lacking a verdict on the head; no conflict | the check's role: tester or a custom check role | → `testing` | `max_concurrent`, cooldown, `tests_per_head` |
+| 3 | review | `in-review`, CI green, no conflict, a review check lacks a verdict on the head | the check's role: reviewer or a custom check role | stays (lock) | `max_concurrent`, cooldown, `reviews_per_head` |
 | 4 | conflict | PR conflicts with the base | builder | → `building` | builder slots, `conflict_fixes` |
 | 5 | rework | `changes-requested` | builder | → `building` | builder slots, `review_rounds` |
-| 6 | resume | `building`, claim's session gone for `stalls.grace` | builder | stays (new claim, same worktree) | `resumes` |
-| 7 | ci_fix | PR with failing required CI | ci_medic | stays (lock) | cooldown, `ci_fixes_per_head`, `ci_fixes_per_item` |
-| 8 | build | `ready`, every "Depends on" item merged | builder | → `building` | builder slots |
+| 6 | resume | `building`, with no claim or a stalled one | builder | stays (new claim, same worktree) | `resumes` |
+| 7 | ci_fix | PR with failing required CI | ci_medic | stays (lock) | `max_concurrent`, cooldown, `ci_fixes_per_head`, `ci_fixes_per_item` |
+| 8 | build | `ready`, every "Depends on" item done | builder | → `building` | builder slots |
 | 9 | groom | fewer than `backlog.min_ready` items ready: one roadmap epic or goal workstream ([below](#grooming)) | product | none | cooldown |
 | 10 | daily | daily roles that are due | docs, custom | none | daily cooldown |
 
-Every lane except merge shares `max_per_tick`. Builder slots are
-`builder.max_concurrent` minus the items in `building`; conflict fixes take
-them before new builds.
+An item gets at most one action per tick, from the first lane that picks it.
+An item with a live claim that hasn't stalled gets none.
 
-The survey also opens an escalation for each lane whose attempt cap is spent,
+- **Caps.** Every lane except merge shares `max_per_tick`. Builder slots are
+  `builder.max_concurrent` minus the items in `building`; conflict fixes and
+  rework take them before new builds. A role's `max_concurrent` counts its
+  live claims. Priority items skip cooldowns, builder slots and
+  `max_concurrent`, but not `max_per_tick`, `max_merges_per_tick` or attempt
+  caps.
+- **Heads.** Before the lanes pick, the survey binds each PR's verdicts to its
+  head. A new head sends an item in `ready-for-test`, `testing` or
+  `ready-to-merge` back to `in-review`; a head that only merged the base in
+  cleanly keeps the earlier head's verdicts. A stage whose checks have all
+  passed moves on, and any `changes` or `fail` moves the item to
+  `changes-requested`. A check with `paths` applies only to PRs touching them.
+- **Dependencies.** A "Depends on #n" line in the PRD names a dependency. It
+  is done once it is `integrated`, `staged` or `released`, or when it isn't an
+  open factory item.
+
+The survey also opens an escalation for each item whose attempt cap is spent,
 and for each **orphan** (in a state some lane owns, but untouched by any lane
 or session for `stalls.orphan_after`). Their questions go out as notices
 ([Asking the owner](#asking-the-owner)).
+
+| Escalation | Options | Default |
+|---|---|---|
+| A spent cap | retry (one more attempt), hold, drop | hold |
+| An orphan | back to `ready`, hold, drop | hold |
 
 The foreman's whole job is mechanical. Each tick it:
 
@@ -273,7 +293,8 @@ the lane has nothing to do, and the factory's status says so.
   when the holder stops without one. ci_medic moves nothing, so it always
   ends with `factory_unclaim`.
 - A claim whose session is no longer running for `stalls.grace` is a stall.
-  The resume lane dispatches a fresh builder in the same worktree.
+  The survey releases it, and the item's lane picks it again: for `building`,
+  the resume lane dispatches a fresh builder in the same worktree.
 - Session titles are `<factory>:<role>:<item>` with a suffix for resumes,
   conflict fixes and heads, for example `acme:builder:#42:r1` and
   `acme:reviewer:#57@abc1234`.
@@ -302,8 +323,8 @@ project and refuses a `git` block without one. Worktrees live at
   the session with `delete_worktree: true`; Omnigent keeps the branch. A
   stalled session is archived without it, because the resume lane reuses its
   worktree.
-- The survey stops build lanes when the host has more than `max_worktrees`
-  worktrees or less than `min_free_disk_gb` free. The janitor catches
+- The survey holds the build lane when the host has more than
+  `max_worktrees` worktrees or less than `min_free_disk_gb` free. The janitor catches
   anything left behind.
 
 ## Verdicts

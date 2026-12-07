@@ -1,0 +1,90 @@
+# Stalls (a claim whose session stopped for stalls.grace: 20m), the sessions a
+# tick archives, and orphans (stalls.orphan_after: 6h).
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+      - {key: e2e, kind: test, role: tester}
+
+cases:
+  - name: stalls, and the sessions archived
+    snapshot:
+      items:
+        - {n: 1, state: building, roles: [builder]}
+        - {n: 2, state: building, roles: [builder]}
+        - {n: 3, state: testing, roles: [tester]}
+        - {n: 4, state: in-review}
+        - {n: 5, state: in-review}
+        - {n: 6, state: building}
+      pulls:
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}}
+        - {n: 105, closes: 5, head: a5, checks: {ci: success}}
+    view:
+      items:
+        3: {verdicts: [review a3 pass]}
+        4: {verdicts: [review a4 pass, e2e a4 pass]}
+        5: {verdicts: [review a5 pass]}
+      claims:
+        # within its grace: left alone
+        - {id: c1, item: 1, session: s1, age: 1h, stopped: 10m}
+        # stalled: released; the resume lane takes over its worktree
+        - {id: c2, item: 2, session: s2, age: 2h, stopped: 25m}
+        # a stalled tester: released, and the test lane runs the check again
+        - {id: c3, item: 3, lane: test, role: tester, session: s3, age: 2h, stopped: 40m}
+      sessions:
+        - {id: s1, item: 1}
+        - {id: s2, item: 2}
+        - {id: s3, role: tester, item: 3}
+        # a reviewer done with its verdict
+        - {id: s4, role: reviewer, item: 4}
+        # one still in its turn, with no claim
+        - {id: s5, role: reviewer, item: 5, running: true}
+        # a builder whose stalled claim an earlier tick released
+        - {id: s6, item: 6}
+    expect:
+      unclaims: [c2, c3]
+      moves: ["#4 in-review -> ready-for-test", "#5 in-review -> ready-for-test"]
+      actions: ["test #3 e2e", "resume #2 replaces c2", "resume #6"]
+      archives: [s2 keep, s3, s4, s6 keep]
+
+  - name: orphans
+    spec:
+      roles: {builder: {max_concurrent: 1}}
+    snapshot:
+      items:
+        # no PR the ledger names, and untouched for 7h
+        - {n: 1, state: in-review}
+        - {n: 2, state: in-review}
+        # waiting on CI: a lane wants it
+        - {n: 3, state: ready-to-merge}
+        - {n: 4, state: in-review, modifiers: [paused]}
+        - {n: 5, state: blocked}
+        - {n: 6, state: in-review}
+        # waiting for a builder slot
+        - {n: 7, state: ready}
+        - {n: 8, state: building, roles: [builder]}
+        - {n: 9, state: changes-requested, modifiers: [priority]}
+        - {n: 10, state: proposed}
+      pulls:
+        - {n: 103, closes: 3, head: a3, checks: {ci: pending}}
+    view:
+      items:
+        1: {pr: null, touched: 7h}
+        2: {pr: null, touched: 5h}
+        3: {verdicts: [review a3 pass, e2e a3 pass], touched: 7h}
+        4: {pr: null, touched: 7h}
+        5: {touched: 7h}
+        6: {pr: null, touched: 7h}
+        7: {touched: 2d}
+        8: {touched: 7h}
+        9: {touched: 7h, dispatches: [rework 9h, rework 8h, rework 7h]}
+        10: {touched: 7d}
+      claims:
+        - {id: c8, item: 8, session: s8, age: 7h}
+      sessions:
+        - {id: s8, item: 8, running: true}
+      escalations:
+        - {id: e6, item: 6, deadline: +3h}
+    expect:
+      escalations: ["#9 cap review_rounds", "#1 orphan"]

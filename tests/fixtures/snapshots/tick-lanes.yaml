@@ -1,0 +1,137 @@
+# Each tick lane's picks, and the order their actions come in (protocol.md, Lanes).
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+      - {key: e2e, kind: test, role: tester}
+
+cases:
+  - name: one item in each lane, in lane order
+    spec:
+      limits: {dispatch: {max_per_tick: 10}}
+      roles: {builder: {max_concurrent: 5}}
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-for-test}
+        - {n: 3, state: in-review}
+        - {n: 4, state: ready-to-merge}
+        - {n: 5, state: changes-requested}
+        - {n: 6, state: building, roles: [builder]}
+        - {n: 7, state: in-review}
+        - {n: 8, state: ready}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}, mergeable: false}
+        - {n: 105, closes: 5, head: a5, checks: {ci: failure}}
+        - {n: 107, closes: 7, head: a7, checks: {ci: failure}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass, e2e a1 pass]}
+        2: {verdicts: [review a2 pass]}
+        4: {verdicts: [review a4 pass, e2e a4 pass]}
+      claims:
+        - {id: c6, item: 6, lane: build, role: builder, session: s6, age: 2h, stopped: 30m}
+      sessions:
+        - {id: s6, role: builder, item: 6}
+    expect:
+      actions:
+        - "merge #1"
+        - "test #2 e2e"
+        - "review #3 review"
+        - "conflict #4"
+        - "rework #5"
+        - "resume #6 replaces c6"
+        - "ci_fix #7"
+        - "build #8"
+      unclaims: [c6]
+      archives: [s6 keep]
+
+  - name: what no lane picks
+    snapshot:
+      items:
+        - {n: 1, state: ready, modifiers: [paused]}
+        - {n: 2, state: blocked}
+        - {n: 3, state: testing, roles: [tester]}
+        - {n: 4, state: in-review}
+        - {n: 5, state: in-review}
+        - {n: 6, state: in-review}
+        - {n: 7, state: ready-to-merge}
+        - {n: 8, state: proposed}
+        - {n: 9, state: clarifying}
+        - {n: 10, state: integrated}
+      pulls:
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        # CI still running
+        - {n: 104, closes: 4, head: a4, checks: {ci: pending}}
+        # the required check hasn't reported yet
+        - {n: 105, closes: 5, head: a5, checks: {lint: success}}
+        # the ledger names it, but it is on another branch
+        - {n: 106, closes: 6, head: a6, checks: {ci: success}, branch: someone/else}
+        - {n: 107, closes: 7, head: a7, checks: {ci: pending}}
+    view:
+      items:
+        3: {verdicts: [review a3 pass]}
+        6: {branch: factory/6-x}
+        7: {verdicts: [review a7 pass, e2e a7 pass]}
+      claims:
+        - {id: c3, item: 3, lane: test, role: tester, session: s3}
+      sessions:
+        - {id: s3, role: tester, item: 3, running: true}
+    expect: {}
+
+  - name: dependencies merged or gone, and one still open
+    snapshot:
+      items:
+        - {n: 1, state: ready, body: "Depends on #20"}
+        - {n: 2, state: ready, body: "Depends on #21, #99"}
+        - {n: 20, state: building, roles: [builder]}
+        - {n: 21, state: integrated}
+      pulls: []
+    view:
+      claims:
+        - {id: c20, item: 20, lane: build, role: builder, session: s20}
+      sessions:
+        - {id: s20, item: 20, running: true}
+    expect:
+      actions: ["build #2"]
+
+  - name: a review check whose paths the PR doesn't touch counts as passed
+    spec:
+      pipeline:
+        checks:
+          - {key: review, kind: review, role: reviewer}
+          - {key: security, kind: review, role: security_reviewer, paths: ["**/auth/**"]}
+          - {key: e2e, kind: test, role: tester}
+    snapshot:
+      items:
+        - {n: 1, state: in-review}
+        - {n: 2, state: in-review}
+        - {n: 3, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass], paths: [src/auth/login.py]}
+        2: {verdicts: [review a2 pass], paths: [src/main.py]}
+        # the files weren't read: every check applies
+        3: {verdicts: [review a3 pass]}
+    expect:
+      moves: ["#2 in-review -> ready-for-test"]
+      actions: ["test #2 e2e", "review #1 security"]
+
+  - name: items join when the App or a directing human labelled them (D4)
+    snapshot:
+      items:
+        - {n: 1, state: ready}
+        - {n: 2, state: ready}
+    view:
+      unknown: [1]
+      joining: [2]
+    expect:
+      actions: ["build #2"]
+      joins: [2]

@@ -1,0 +1,95 @@
+# What every survey checks first: defaults due, the kill, the control issue's
+# halt, the host, the credentials, then the host limits (m2-plan.md).
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+
+cases:
+  - name: a soft kill
+    snapshot: {items: [{n: 1, state: ready}]}
+    view: {kill: {mode: soft, reason: alice stopped it from the page}}
+    expect: {go: false, reason: "killed (soft kill): alice stopped it from the page"}
+
+  - name: a hard kill, with no reason given
+    snapshot: {items: [{n: 1, state: ready}]}
+    view: {kill: {mode: hard}}
+    expect: {go: false, reason: killed (hard kill)}
+
+  - name: a drain
+    snapshot: {items: [{n: 1, state: ready}]}
+    view: {kill: {mode: drain, reason: apply restarts the host}}
+    expect: {go: false, reason: "draining: apply restarts the host"}
+
+  - name: the control issue's halt
+    snapshot:
+      items: [{n: 1, state: ready}]
+      control: {modifiers: [halt]}
+    expect: {go: false, reason: "halted: factory:halt is on the control issue"}
+
+  - name: the control issue without halt
+    snapshot:
+      items: [{n: 1, state: ready}]
+      control: {modifiers: []}
+    expect: {actions: ["build #1"]}
+
+  - name: the factory host offline
+    snapshot: {items: [{n: 1, state: ready}]}
+    view: {host: {online: false}}
+    expect: {go: false, reason: the factory host acme is offline}
+
+  - name: the GitHub App's last check failed
+    snapshot: {items: [{n: 1, state: ready}]}
+    view: {credentials: {github: false, inference: true}}
+    expect: {go: false, reason: the GitHub App failed its last credential check}
+
+  - name: inference's last check failed
+    snapshot: {items: [{n: 1, state: ready}]}
+    view: {credentials: {github: true, inference: false}}
+    expect: {go: false, reason: the identity that runs inference failed its last credential check}
+
+  - name: the kill comes before the halt and the host
+    snapshot:
+      items: [{n: 1, state: ready}]
+      control: {modifiers: [halt]}
+    view: {kill: {mode: soft, reason: x}, host: {online: false}}
+    expect: {go: false, reason: "killed (soft kill): x"}
+
+  - name: defaults due apply first, even when stopped
+    snapshot: {items: [{n: 1, state: blocked}, {n: 2, state: blocked}, {n: 3, state: blocked}]}
+    view:
+      kill: {mode: soft, reason: x}
+      escalations:
+        - {id: e2, item: 2, default: drop, deadline: 1m}
+        - {id: e1, item: 1, default: hold, deadline: 2h}
+        - {id: e3, item: 3, default: hold, deadline: +1h}
+    expect:
+      go: false
+      reason: "killed (soft kill): x"
+      defaults: [e1 hold, e2 drop]
+
+  - name: too many worktrees hold the build lane only
+    snapshot:
+      items: [{n: 1, state: ready}, {n: 2, state: in-review}]
+      pulls: [{n: 102, closes: 2, head: a2, checks: {ci: success}}]
+    view: {host: {worktrees: 21}}
+    expect:
+      actions: ["review #2 review"]
+      held: {build: "the host has 21 worktrees, more than 20"}
+
+  - name: too little disk holds the build lane only
+    snapshot:
+      items: [{n: 1, state: ready}]
+    view: {host: {free_disk_gb: 12.5}}
+    expect:
+      held: {build: "the host has 12.5 GB free, less than 20 GB"}
+
+  - name: intake is M4's
+    mode: intake
+    snapshot: {items: [{n: 1, state: proposed}]}
+    expect: {go: false, reason: later (M4)}
+
+  - name: clarify is M4's
+    mode: clarify
+    snapshot: {items: [{n: 1, state: clarifying}]}
+    expect: {go: false, reason: later (M4)}

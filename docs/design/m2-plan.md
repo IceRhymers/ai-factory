@@ -178,6 +178,8 @@ src/ai_factory/
       janitor.py        the repairs
       checks.py         what every survey checks first: the kill, halt, the host, the
                         credentials, the host limits
+      sessions.py       stalled claims, and the idle sessions to archive
+      model.py          the view the Brain builds for a survey, and what a survey returns
   brain/
     app.py              FastAPI: the page, the REST API, /mcp and /healthz
     config.py           what it reads: the applied spec, the env file, factory.json
@@ -272,6 +274,23 @@ Every survey first applies `/answer` comments and expired defaults, then
 checks the kill switch, the control issue's `factory:halt`, whether the
 factory host is online, the last check of each credential the mode needs, and
 the host limits. There is no budget check in M2 (D5).
+
+| Check | Result |
+|---|---|
+| A drain | `go: false`, "draining: …" |
+| A soft or hard kill | `go: false`, "killed (soft kill): …" |
+| `factory:halt` on the control issue | `go: false`, "halted: …" |
+| The factory host offline | `go: false` |
+| The GitHub App's or inference's last check failed | `go: false` |
+| More than `max_worktrees` worktrees, or less than `min_free_disk_gb` free | the build lane is held; the others run |
+
+The defaults due come back even when the survey stops, so the Brain applies
+them. The survey returns its writes (moves, released claims, archives, label
+repairs and escalations) beside its actions, and the Brain applies them before
+it hands the actions out.
+
+A PR's `mergeable` isn't in GitHub's PR list, so the snapshot leaves it unset.
+The Brain reads it per PR for the items that have one, from T4.
 
 The survey reads one snapshot of the tracker per call, as the App: the open
 issues with a factory label, the open PRs on the monorepo, and each PR head's

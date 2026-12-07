@@ -1,0 +1,63 @@
+# The janitor's repairs (protocol.md, Caps and housekeeping).
+
+cases:
+  - name: the kill stops it
+    mode: janitor
+    snapshot: {items: [{n: 1, state: [ready, building]}]}
+    view: {kill: {mode: hard}}
+    expect: {go: false, reason: killed (hard kill)}
+
+  - name: label drift, dead claims and sessions left behind
+    mode: janitor
+    snapshot:
+      items:
+        # two state labels: the ledger's state is kept
+        - {n: 1, state: [building, in-review], roles: [builder]}
+        # two, and the ledger doesn't say: the later one is kept
+        - {n: 2, state: [ready, building]}
+        # a role: label with no claim
+        - {n: 3, state: in-review, roles: [reviewer]}
+        # a claim by one role, labelled with another
+        - {n: 4, state: in-review, roles: [builder]}
+        # a stalled claim: released, and its label goes
+        - {n: 5, state: building, roles: [builder]}
+        # finished, still priority
+        - {n: 6, state: released, modifiers: [priority]}
+        # a claim with no label
+        - {n: 7, state: testing}
+        # not the factory's: left alone
+        - {n: 8, state: [ready, building], roles: [builder]}
+        # nothing to repair
+        - {n: 9, state: building, roles: [builder]}
+    view:
+      unknown: [8]
+      items:
+        1: {ledger_state: building}
+      claims:
+        - {id: c1, item: 1, session: s1}
+        - {id: c4, item: 4, lane: review, role: reviewer, session: s4}
+        - {id: c5, item: 5, session: s5, age: 3h, stopped: 2h}
+        - {id: c7, item: 7, lane: test, role: tester, session: s7}
+        - {id: c9, item: 9, session: s9}
+        # its item is closed
+        - {id: c50, item: 50, lane: review, role: reviewer, session: s50}
+      sessions:
+        - {id: s1, item: 1, running: true}
+        - {id: s4, role: reviewer, item: 4, running: true}
+        - {id: s5, item: 5}
+        - {id: s7, role: tester, item: 7, running: true}
+        - {id: s9, item: 9, running: true}
+        - {id: s50, role: reviewer, item: 50}
+        # done, with no claim
+        - {id: s3, role: reviewer, item: 3}
+    expect:
+      unclaims: [c5, c50]
+      repairs:
+        - "#1 -factory:in-review"
+        - "#2 -factory:ready"
+        - "#3 -role:reviewer"
+        - "#4 +role:reviewer -role:builder"
+        - "#5 -role:builder"
+        - "#6 -factory:priority"
+        - "#7 +role:tester"
+      archives: [s5 keep, s50, s3]

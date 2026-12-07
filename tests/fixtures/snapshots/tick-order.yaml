@@ -1,0 +1,162 @@
+# Caps on a tick: max_per_tick, max_merges_per_tick, builder slots and each
+# role's max_concurrent; oldest first; priority items first across every lane.
+spec:
+  pipeline:
+    checks:
+      - {key: review, kind: review, role: reviewer}
+      - {key: e2e, kind: test, role: tester}
+
+cases:
+  - name: the shared and the merge caps, slots, and oldest first
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-to-merge}
+        - {n: 3, state: ready-to-merge}
+        - {n: 4, state: in-review}
+        - {n: 5, state: in-review}
+        - {n: 6, state: in-review}
+        - {n: 7, state: ready}
+        - {n: 8, state: ready}
+        - {n: 9, state: ready, age: 40d}
+        - {n: 10, state: changes-requested}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}}
+        - {n: 105, closes: 5, head: a5, checks: {ci: success}}
+        - {n: 106, closes: 6, head: a6, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass, e2e a1 pass]}
+        2: {verdicts: [review a2 pass, e2e a2 pass]}
+        3: {verdicts: [review a3 pass, e2e a3 pass]}
+    expect:
+      # two merges (max_merges_per_tick); then four of the rest (max_per_tick):
+      # two reviews (the reviewer's max_concurrent), the rework before any build,
+      # then the oldest build, as the builder has two slots
+      actions:
+        - "merge #1"
+        - "merge #2"
+        - "review #4 review"
+        - "review #5 review"
+        - "rework #10"
+        - "build #9"
+
+  - name: builders already at work take slots
+    snapshot:
+      items:
+        - {n: 1, state: building, roles: [builder]}
+        - {n: 2, state: ready}
+        - {n: 3, state: ready}
+    view:
+      claims:
+        - {id: c1, item: 1, session: s1}
+      sessions:
+        - {id: s1, item: 1, running: true}
+    expect:
+      actions: ["build #2"]
+
+  - name: a role's sessions already running count against it
+    snapshot:
+      items:
+        - {n: 1, state: testing, roles: [tester]}
+        - {n: 2, state: ready-for-test}
+        - {n: 3, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass]}
+        2: {verdicts: [review a2 pass]}
+      claims:
+        - {id: c1, item: 1, lane: test, role: tester, session: s1}
+      sessions:
+        - {id: s1, role: tester, item: 1, running: true}
+    expect:
+      actions: ["review #3 review"]
+
+  - name: priority first in every lane, past concurrency caps but not the tick's
+    snapshot:
+      items:
+        - {n: 1, state: ready-to-merge}
+        - {n: 2, state: ready-to-merge}
+        - {n: 3, state: ready-to-merge}
+        - {n: 4, state: in-review}
+        - {n: 5, state: in-review}
+        - {n: 6, state: in-review, modifiers: [priority]}
+        - {n: 7, state: ready}
+        - {n: 8, state: ready, modifiers: [priority]}
+        - {n: 9, state: ready, age: 40d}
+        - {n: 10, state: changes-requested}
+        - {n: 11, state: building, roles: [builder]}
+        - {n: 12, state: building, roles: [builder]}
+      pulls:
+        - {n: 101, closes: 1, head: a1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: a2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: a3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: a4, checks: {ci: success}}
+        - {n: 105, closes: 5, head: a5, checks: {ci: success}}
+        - {n: 106, closes: 6, head: a6, checks: {ci: success}}
+    view:
+      items:
+        1: {verdicts: [review a1 pass, e2e a1 pass]}
+        2: {verdicts: [review a2 pass, e2e a2 pass]}
+        3: {verdicts: [review a3 pass, e2e a3 pass]}
+      claims:
+        - {id: c11, item: 11, session: s11}
+        - {id: c12, item: 12, session: s12}
+        - {id: c5, item: 5, lane: review, role: reviewer, session: s5}
+        - {id: c0, item: 50, lane: review, role: reviewer, session: s0}
+      sessions:
+        - {id: s11, item: 11, running: true}
+        - {id: s12, item: 12, running: true}
+        - {id: s5, role: reviewer, item: 5, running: true}
+        - {id: s0, role: reviewer, item: 50, running: true}
+    expect:
+      # every builder slot and reviewer is busy: only priority items get them
+      actions:
+        - "review #6 review"
+        - "build #8"
+        - "merge #1"
+        - "merge #2"
+      # #4 waits for a reviewer, #9 and #10 for a builder
+
+  - name: priority ignores cooldowns but not attempt caps
+    snapshot:
+      items:
+        - {n: 1, state: in-review, modifiers: [priority]}
+        - {n: 2, state: in-review, modifiers: [priority]}
+        - {n: 3, state: in-review}
+        - {n: 4, state: in-review}
+      pulls:
+        - {n: 101, closes: 1, head: b1, checks: {ci: success}}
+        - {n: 102, closes: 2, head: b2, checks: {ci: success}}
+        - {n: 103, closes: 3, head: b3, checks: {ci: success}}
+        - {n: 104, closes: 4, head: b4, checks: {ci: success}}
+    view:
+      items:
+        1: {dispatches: [review 10m a1 review]}
+        2: {dispatches: [review 3h b2 review, review 2h b2 review]}
+        # in its cooldown: reviewer, 30m
+        3: {dispatches: [review 10m a3 review]}
+        # out of it
+        4: {dispatches: [review 40m a4 review]}
+    expect:
+      actions: ["review #1 review", "review #4 review"]
+      escalations: ["#2 cap reviews_per_head"]
+
+  - name: a priority item's spent cap is asked about first
+    snapshot:
+      items:
+        - {n: 1, state: building}
+        - {n: 2, state: building, modifiers: [priority]}
+    view:
+      items:
+        1: {dispatches: [resume 3h, resume 2h]}
+        2: {dispatches: [resume 3h, resume 2h]}
+    expect:
+      escalations: ["#2 cap resumes", "#1 cap resumes"]
