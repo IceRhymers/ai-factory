@@ -318,15 +318,15 @@ def test_a_tasks_runs(omnigent: Omnigent) -> None:
     omnigent.update_scheduled_task(created["id"], {"state": "paused"})
     second = omnigent.run_scheduled_task(created["id"])
     runs = omnigent.scheduled_task_runs(created["id"])
-    assert [r["id"] for r in runs] == [second["run_id"], first["run_id"]]
+    # Newest first; two runs made in the same instant may come either way.
+    assert sorted(r["id"] for r in runs) == sorted([second["run_id"], first["run_id"]])
     for run in runs:
         assert run["scheduled_task_id"] == created["id"]
         assert run["status"] in ("scheduled", "starting", "running", "failed", "skipped")
         for key in ("conversation_id", "scheduled_at", "finished_at", "error_code"):
             assert key in run, key
-    assert [r["id"] for r in omnigent.scheduled_task_runs(created["id"], newest=1)] == [
-        second["run_id"]
-    ]
+    [newest] = omnigent.scheduled_task_runs(created["id"], newest=1)
+    assert newest["id"] == runs[0]["id"]
     for call in (omnigent.run_scheduled_task, omnigent.scheduled_task_runs):
         with pytest.raises(HttpError) as raised:
             call("0" * 32)
