@@ -4,8 +4,8 @@ S1–S7 ran on 2026-12-01, S13 and S13b on 2026-12-02, S9 and S10 on 2026-12-02
 and 2026-12-03, S10d on 2026-12-03, and M0's and M1's T0 on 2026-12-04. All
 ran against a local Omnigent 0.23.0 server on macOS, with Claude Code 2.1.325
 and Codex 0.172.0, but for one of M1's T0 checks, which ran in GitHub Actions.
-M1's T10 ran on 2026-12-06 and 2026-12-07, against a local Omnigent 0.24.0
-server. Inference went through the Databricks AI Gateway. Every spike but S10d
+M1's T10 and M2's T0 ran on 2026-12-06 and 2026-12-07, against a local
+Omnigent 0.24.0 server. Inference went through the Databricks AI Gateway. Every spike but S10d
 also ran its Omnigent hosts on that Mac. Seatbelt confined their native
 harnesses only if the throwaway bundles declared a sandbox, which wasn't
 recorded ([Other findings](#other-findings)). S10d and M1's T10 ran their
@@ -54,6 +54,7 @@ this applies to every one before S10d.
 | M0 T0 | **Pass**, with a limit: claude-native takes at most about 13 KB of instructions. Both harnesses name tools alike, and both launch with the bundle's `executor.model`. | Each bundle inlines its role's parts of `PROTOCOL.md`, not the whole file, and rule 13 caps the instructions ([m0-plan.md](m0-plan.md#decisions), decision 1). |
 | M1 T0 | **Pass**, with gaps. The App's manifest flow, a preselected install and the App's own uninstall work, on an organisation and on a personal account. The principal and its secret work over REST, and its manager can make the secret. The gateway lists its models. Omnigent's server runs in Actions with no host, but only with `opentelemetry-api` held below 1.46. Project PATCH, a shell for doctor, a launchd host and a host signed in to a server with login on all work. Removing a principal from the workspace leaves it in the account, and a `gh` login can't fix an installation's repos. | The install link preselects the two repos. Retire's step 3 ends with an account admin. Doctor reads the gateway's model list and runs its sandbox check in a session. The factory host's plist runs a wrapper. `ai-factory` holds `opentelemetry-api` back, and the factory repo commits a `uv.lock` (D7). M1 supports login off only ([below](#m1-t0-the-app-the-principal-and-omnigent-for-apply)). |
 | M1 T10 | **Pass** for `principal` mode on a Linux host: a container with systemd as its first process and no managed config. `apply` made the factory in two runs, around the App's browser step, and a second `apply` changed nothing. The Plan chat's turn ran as the principal, by the runner's routing and in `system.ai_gateway.usage`, and its session's `git`, `gh` and Databricks CLI acted as the App's bot and the principal. `retire` left only what stays, and nothing outside the factory changed. A port the container published reached its address, not its loopback. Omnigent's background title helper runs Claude Code with no provider. | Doctor fails `agents.sandbox: default` on Linux without bubblewrap. [operations.md](operations.md#where-to-run-it) says how to reach the App flow's page and the Databricks login's callback on a VM, server or container ([below](#m1-t10-principal-mode-on-a-linux-host)). |
+| M2 T0 | **Fail** for the sandbox: with egress rules and the credential proxy, git, `gh` and the Databricks CLI worked with no secret in reach, but claude-native's hooks couldn't reach the host and failed every turn closed. With the network open, turns ran, but the tokens had to be in reach. codex-native's commands run outside Omnigent's sandbox. **Pass** for the rest on 0.24: per-role models, with a per-harness allowlist that fails an unlisted one; a worker over REST, archived and rerun on its branch; an ask answered over REST and a press read back; MCP over Streamable HTTP from both harnesses; interrupts, which still don't cascade. A wait shows `running`, told apart by its pending elicitation. | D16: no sandbox in M2, and Q18 moves to M5. Drain counts background shells as work. Notice buttons' prompts need no sending. codex-native's prompts name the MCP server ([below](#m2-t0-the-sandbox-the-brains-calls-and-mcp-on-024)). |
 
 ## S1: harness and inference
 
@@ -1087,6 +1088,198 @@ host's own writes in its `HOME`. Between the two, during the chat, a plugin
 file of Claude Code's in `t2check`'s own `HOME` changed; the container can't
 reach the Mac's files.
 
+## M2 T0: the sandbox, the Brain's calls and MCP on 0.24
+
+M2's T0 ([m2-plan.md](m2-plan.md#tasks)) ran on 2026-12-06 and 12-07, on
+throwaway resources, in `owner` mode with your own logins:
+
+| Part | Set up as |
+|---|---|
+| The server | a throwaway Omnigent 0.24.0 server on the Mac, with its own `HOME`, data and config folders. The owner's own server was only read |
+| The host | a throwaway factory host in a new rootless Linux container, as M1's T10's, with systemd as PID 1 and bubblewrap installed. Claude Code 2.1.325, Codex 0.172.0, `gh`, the Databricks CLI, git and tmux. Your own `gh` and Databricks logins, made in the container |
+| Inference | a `gateway` provider on the host, minting with your own Databricks profile |
+| GitHub | a scratch repo in a scratch GitHub organisation, cloned on the host |
+| Factory MCP | a stand-in Streamable HTTP server on the container's `127.0.0.1`, with `factory_get` and `factory_transition`, which checks a bearer token |
+
+macOS wasn't checked: turns can't run on this Mac, and Omnigent refuses the
+Databricks CLI's credential proxy under seatbelt, so the check couldn't change
+D16 (below).
+
+### 1. The sandbox (Q18)
+
+**Bubblewrap in a container.** In a rootless container bubblewrap fails:
+"Can't mount devpts". It starts with `--security-opt label=disable
+--security-opt unmask=ALL`, or with `--privileged`. `CAP_SYS_ADMIN` alone, or
+`seccomp=unconfined` alone, doesn't help.
+
+**Through the shell route.** A bundle declared `type: linux_bwrap` with
+`cwd_allow_hidden` for `.git`, `.github`, `.gitignore` and `.venv`,
+`egress_rules` for GitHub and the workspace, and Omnigent's `credential_proxy`
+for both logins: `gh_basic`, with `source: {command: "gh auth token"}`, and
+`databricks_cli` for one profile. Commands ran with
+`POST …/environments/default/shell`, with no model turn:
+
+| Under the sandbox | Result |
+|---|---|
+| `git commit` and `git push`, `gh pr create`, `gh api` | worked, through the proxy |
+| `databricks current-user me` | worked, as your profile |
+| The project's tests | passed |
+| `host.env`, `gh`'s and the Databricks CLI's own files, the `mcp` token, Omnigent's config | unreadable |
+| `GH_TOKEN`; the token in the Databricks config the sandbox sees | each an `oa_cred_…` placeholder. The proxy swaps it for the real one on the way out |
+| The Factory MCP on `127.0.0.1` | `403` from the egress proxy |
+| PyPI | blocked |
+
+**claude-native under it.** A turn needs more than the shell route. Each
+problem was found after the one before was worked round:
+
+| # | Problem | Worked round with |
+|---|---|---|
+| a | "Cannot validate sandbox launcher: unsupported .pth startup form": the uv venv's `_virtualenv.pth` | moving the file out of the venv |
+| b | "Settings file not found: …/claude-native/…/claude-settings.json". The sandbox's `/tmp` is empty, and the bridge's folder follows `TMPDIR` | write grants on the bridge's folder under `/tmp` and under `TMPDIR` |
+| c | Claude Code stopped at its first-run screen. Omnigent marks onboarding done in the host's `CLAUDE_CONFIG_DIR`, but the sandbox drops that variable, never mounts `HOME`, and hides dotfiles in its grants | the host config's `harness.claude-native: {command: env, args: [CLAUDE_CONFIG_DIR=<HOME>/.claude, claude]}`, a write grant on that folder, a read grant on uv's tool folder, and `.claude` and `.claude.json` in `cwd_allow_hidden` |
+| d | With `egress_rules`, bubblewrap gives the sandbox its own network. Claude Code's hooks post to the bridge on the host's `127.0.0.1`, which it can't reach: "UserPromptSubmit operation blocked by hook: Omnigent policy evaluation unavailable … Connection refused". This fails closed, so no turn runs | not worked round. `OMNIGENT_BRIDGE_BIND_HOST=0.0.0.0`, made for OpenShell, binds the bridge on every interface; it wasn't tried |
+| e | With the network open (`allow_network: true`), a turn ran. But the provider's `auth_command` is Claude Code's `apiKeyHelper`, so it runs inside the sandbox. The Databricks SDK forces a refresh and writes its token cache: "error storing token in local cache … read-only" | a read grant on the Databricks config and a write grant on its cache. Then the tokens are inside the sandbox, and with no proxy `git push` and `gh` have no login |
+
+A second provider whose `auth_command` read the proxy's placeholder token was
+made for problem d's route. It wasn't proven, as the hooks failed first.
+
+**From Omnigent 0.24's source:**
+
+- The isolated `HOME` and signed model requests (`claude_model_access`) apply
+  to the `claude-sdk` harness only, never to claude-native.
+- codex-native's commands run in Codex's app server, which Omnigent starts
+  outside its sandbox. Only `permission_mode` sets Codex's own sandbox, and the
+  credential proxy and egress rules don't apply.
+- On macOS the server refuses the `databricks_cli` credential proxy under
+  `darwin_seatbelt`. `type: auto` is judged by the server's platform, not the
+  host's, so a Linux host needs `linux_bwrap` by name.
+
+**So:** the sandbox that keeps secrets out stops every claude-native turn, and
+the one that runs turns holds the tokens and limits only writes. codex-native
+isn't confined either way. D16 is no sandbox in M2.
+
+### 2. Per-role models
+
+| Bundle | Result |
+|---|---|
+| claude-native, `system.ai.claude-opus-4-8` | ran through the `gateway` provider |
+| claude-native, `system.ai.claude-sonnet-4-6` | ran; the model named itself so |
+| codex-native, `system.ai.gpt-5-1` | ran. The runner launched Codex with `-c model="system.ai.gpt-5-1"`; Codex's own answer about its model wasn't reliable |
+
+With an allowlist, `inference.harnesses.claude-native: {provider, default_model,
+model_allowlist: [system.ai.claude-sonnet-4-6]}` in the host's config:
+
+- The Opus session failed with `harness_not_configured`: "Model
+  'system.ai.claude-opus-4-8' is not in the configured model list for
+  'claude-native'". Sonnet's ran.
+- `GET /v1/hosts/{id}/harnesses/claude-native/model-options` listed only
+  Sonnet.
+- A message's `model_override` naming Opus was ignored, with no error: the turn
+  ran on Sonnet.
+
+The allowlist is per harness, not per provider. codex-native's
+`model-options` lists Codex's built-in model names, not the gateway's.
+
+### 3. A worker over REST
+
+`POST /v1/sessions` with `agent_id`, `host_id`, `workspace` (the clone),
+`project_id`, `title`, `labels: {aif.item: "7", aif.role: builder}` and `git:
+{branch_name: aif/item-7, base_branch: main}`: `201`.
+
+- **The worktree** is at `<clone>-worktrees/aif-item-7`: each `/` in the
+  branch becomes `-`. The session's `workspace` names it, and `git` reads
+  back `null`.
+- **Labels.** The session kept both `aif.*` labels, and Omnigent added its own
+  `omnigent.*` ones.
+- **The first message**, through `/events`: the worker committed, pushed and
+  opened a draft PR, from the worktree, as your login.
+- **Archived** with `PATCH {archived: true, delete_worktree: true}`: the
+  worktree was gone, and the branch stayed.
+- **A rerun.** `git: {branch_name: aif/item-7, existing_branch: true}` made
+  the worktree again, on the branch with its commit. The same create with
+  `base_branch` gave `400`: "worktree creation failed: a branch named
+  'aif/item-7' already exists".
+
+### 4. Asks and notices
+
+**An ask.** A worker's AskUserQuestion was in the session's
+`pending_elicitations[]`, with `tool_name`, `phase: pre_tool_use` and the
+questions in `params.ask_user_question`. `POST
+/v1/sessions/{id}/elicitations/{eid}/resolve` with `{"action": "accept",
+"content": {"<question text>": "blue"}}` returned `202`. The elicitation then
+read `resolved`, and the worker said "You answered: blue", as in S2.
+
+**A notice.** An agent with the `user_inbox` tool group posted a `followup`
+with a topic and two buttons, Approve and Send back. `GET /v1/inbox/items`
+listed it `unread`, with `resolution: none`. REST can't post: a post needs an
+agent's session, as in S3.
+
+**The press.** You pressed Approve in the web UI. The item then read `status:
+done`, `resolution: action_taken` and `resolution_action: 0`, the button's
+index, with `resolved_at`. The press also opened a new chat with the button's
+prompt, "approve item 7". Once sent, it ran on the web UI's default agent,
+`claude-native-ui`, in the host's `HOME`, and failed: "Not logged in · Please
+run /login", as that agent has no provider.
+
+### 5. In a turn or waiting
+
+| Session | `status` | Also |
+|---|---|---|
+| In a turn | `running` | |
+| Waiting on an ask | `running`, with an `active_response_id` | `pending_elicitations[]` on the session. List rows add `pending_elicitations_count: 1` and `blocked_on: "answer: <question> (green · blue)"` |
+| Idle, with a shell left in the background | `idle` | `background_task_count: 1`, and `background_tasks[]` with its command and `running` |
+
+- `active_response_id` doesn't tell them apart: a parent in a foreground
+  command read `running` with none.
+- **A false completion.** A child told to run `sleep 240 && echo child-done`
+  ran it in the background, read the empty output file, and reported
+  `child-done` while the sleep still ran. Its parent passed that on.
+- Claude Code refuses a long foreground `sleep`, as in S5; a Python loop runs.
+
+### 6. MCP from a session
+
+A bundle's `factory` server with `transport: http`, its URL on `127.0.0.1` and
+an `Authorization` header:
+
+| Harness | Result |
+|---|---|
+| claude-native | `mcp__omnigent__factory__factory_get` returned the server's answer, and both tools were listed |
+| codex-native | Codex sees the tools in MCP server `omnigent`, as `factory__factory_get`. Asked for "the factory MCP tool factory_get", it looked for MCP resources, then for a Python module, and gave up. Told "Use the MCP server named "omnigent": call its tool "factory__factory_get"", it called it |
+| A header of `Bearer ${AIF_MCP_TOKEN}` | in a bundle uploaded over REST it arrived as written, the server refused it, and the session had no factory tools |
+
+The Streamable HTTP transport works, so the Brain needn't serve SSE.
+
+### 7. Interrupts
+
+- `sys_session_create` needs `spawn: true` at the top of the bundle. A child
+  can also be made over REST, with `parent_session_id`.
+- `GET /v1/sessions/{id}/child_sessions?descendants=true` lists children with
+  `busy`, `current_task_status` and `depth`.
+- `{"type": "interrupt"}` on the parent stopped its command within 15 s, and
+  it went `idle`. **The child kept running**, as in S5. Interrupting the child
+  stopped it within 10 s.
+
+### What changes
+
+| Finding | Change |
+|---|---|
+| No sandbox both runs claude-native turns and keeps the tokens out; codex-native's commands run outside it | D16: no sandbox in M2. `agents.sandbox` stays `none` on the test factories, doctor keeps warning, and Q18 moves to M5 with managed sandboxes |
+| Bubblewrap in a container needs `label=disable` and `unmask=ALL`; the uv venv's `.pth`; the bridge's folders; the config dir; the hooks' loopback | recorded for M5 |
+| The allowlist is per harness, and an unlisted model fails the session | M2 writes no allowlist. Each role's model comes from its bundle; doctor's model check finds it on the gateway |
+| The worktree path and `existing_branch` | `factory_dispatch` creates with `base_branch`, and the resume and rework lanes with `existing_branch: true`. The Brain finds the worktree from the session's `workspace` |
+| A notice's press reads back as the button's index; its prompt, if sent, runs on the default agent | the Brain reads `resolution_action`. Each button's prompt says the factory has the answer and nothing needs sending |
+| `status` doesn't tell a wait from a turn; background shells keep running after the turn | in a turn: `running` with no pending elicitation, or any `background_task_count`. Drain counts both |
+| A worker can report work that is still running | worker prompts run tests in the foreground and paste their output; verdicts quote it |
+| Codex finds MCP tools only by their server and name | codex-native prompts name a Factory MCP tool as tool `factory__<tool>` of the MCP server `omnigent` (T8) |
+| `${VAR}` isn't expanded in an uploaded bundle | as M1 does it: `apply` fills the `mcp` token in, and a new token means uploading again |
+| Interrupts don't cascade | the hard kill interrupts children first, found with `child_sessions?descendants=true`, then the parents, then sweeps |
+
+**Left behind.** The scratch repo, with its draft PR and branch, until it is
+deleted by hand. On the throwaway server, T0's sessions were archived, and its
+agents and project deleted. The host's config lost its sandbox settings, and
+the host and its container were stopped. The owner's own server gained
+nothing.
+
 ## Other findings
 
 | Finding | Consequence |
@@ -1143,9 +1336,11 @@ Decided with the owner on 2026-12-01 (recorded in the ADR, decisions 16–18):
   codex-native's side requests).
 - S8: scout deduplication (before M4).
 - Q17: whether `owner` mode also deploys the dev target as the owner.
-- Q18: a sandbox the bundles declare, on macOS and on a Linux VM, that lets
-  the clone's `.git` through and keeps the factory's state out, with the git,
-  `gh` and Databricks CLI calls a worker makes under it.
+- Q18, now M5's: a sandbox that runs a native harness's turns and keeps the
+  factory's tokens out. M2's T0 found none in Omnigent 0.24: bubblewrap's
+  egress rules cut claude-native's hooks off, and codex-native's commands run
+  outside it ([above](#m2-t0-the-sandbox-the-brains-calls-and-mcp-on-024)).
+  Untried: `OMNIGENT_BRIDGE_BIND_HOST`, and seatbelt on macOS.
 - After S13b: a second host as a real second Unix user (S13b used one Unix
   user with separate folders).
 - Q14: S10b's settings keep the owner's setup out of a session, except
