@@ -57,9 +57,10 @@ Omnigent starts no terminal (spike S10d), so there doctor fails without it.
 With `none` the bundles render `os_env.sandbox.type: none`, for a container or
 VM that is the boundary. In a default rootless container bubblewrap can't
 start anyway (spike S10d).
-Declaring a sandbox is open ([Q18](open-questions.md)): Omnigent's hides the
-clone's dotfiles, `.git` among them, unless the bundle allows them, and an
-uploaded bundle may grant only paths in its workspace.
+Declaring a sandbox waits for M5 ([Q18](open-questions.md)): in Omnigent
+0.24, a bubblewrap sandbox that keeps the factory's tokens out also cuts
+claude-native's hooks off from the host, and codex-native runs its commands
+outside it (M2's T0).
 
 **Org-managed harness config.** Claude Code's managed settings
 (`managed-settings.json`, its drop-ins in `managed-settings.d/`, and

@@ -1,8 +1,10 @@
 # M2 plan: the Brain, the pipeline and first light
 
-**Status: draft: D1–D16 are proposals for review.** The questions M2 decides
-were answered on 2026-12-06 ([below](#questions)). The decisions are numbered
-D1, D2, … as in M1's plan; M1's are named "M1's D4b" and so on.
+**Status: accepted, 2026-12-06**, with decisions D1–D15 as proposed. T0 then
+decided D16, no sandbox in M2, and settled how the Brain tells a turn from a
+wait ([below](#decisions)). The questions M2 decides were answered on
+2026-12-06 ([below](#questions)). The decisions are numbered D1, D2, … as in
+M1's plan; M1's are named "M1's D4b" and so on.
 
 M2 is the third milestone in [initializer.md](initializer.md#milestones). M1
 creates a factory with every automation paused. M2 makes it run: the Brain
@@ -69,8 +71,7 @@ Items 1 to 8 run on a Linux host ([below](#where-the-canary-runs)).
 | Credential checks and `aif apply --rotate` ([operations.md](operations.md#credential-health)) | `aif brain rebuild` (later, D15) |
 | `aif status`, `list`, `drain`, `resume` and `diagnose` ([initializer.md](initializer.md#commands)), and `aif first-light` (D1) | Jira, the Brain as a Databricks App, managed sandboxes, `aif evolve` (M5) |
 | Release as merge + tag: the release train with no `release.environments` ([protocol.md](protocol.md#autonomy-gates)) | Omnigent login on (as in M1) |
-| A test check with no environment: the tester runs the tests at the PR head in its worktree (Q4, D2) | |
-| A sandbox the bundles declare, if T0 shows it works (Q18, D16) | |
+| A test check with no environment: the tester runs the tests at the PR head in its worktree (Q4, D2) | A sandbox the bundles declare (M5, Q18, D16) |
 
 ## What M1 left for M2
 
@@ -86,19 +87,22 @@ Items 1 to 8 run on a Linux host ([below](#where-the-canary-runs)).
   them in M2 ([m1-plan.md](m1-plan.md#the-retire-plan)).
 - **The prompts.** M0 checked their structure only. The canary is their
   first real test, and they will change ([m0-plan.md](m0-plan.md#risks)).
-- **Per-role models.** A bundle's model must be on the gateway provider's
-  allowlist, if it has one. T0 checks this through a `gateway` provider
-  ([spike-results.md](spike-results.md#t0-tool-names-models-and-instruction-size)).
+- **Per-role models.** A bundle's model must be on the harness's allowlist,
+  if the host's config has one. T0 found the allowlist is per harness, and an
+  unlisted model fails the session, so M2 writes none: each role's model comes
+  from its bundle
+  ([spike-results.md](spike-results.md#m2-t0-the-sandbox-the-brains-calls-and-mcp-on-024)).
 - **The Databricks profile name.** Omnigent strips
   `DATABRICKS_CONFIG_PROFILE` from sessions, and the bundles don't tell
   agents which profile to pass to `--profile`. Every role's instructions name
   it (T8).
-- **A sandbox the bundles declare (Q18).** An idea, untested, which T0 tries:
-  each bundle declares a sandbox that allows the hidden files a clone needs
-  (`.git`, `.github`, `.gitignore`). `aif` writes the read and write paths it
-  grants into the factory host's Omnigent config, because an uploaded bundle
-  may grant only paths in its own workspace. The App's key stays out of
-  reach. Bubblewrap logs a warning when `.git` is allowed.
+- **A sandbox the bundles declare (Q18).** T0 tried one: each bundle declares
+  a sandbox that allows the hidden files a clone needs, and the host's
+  Omnigent config grants the paths. Under bubblewrap, git, `gh` and the
+  Databricks CLI worked with the tokens out of reach, but claude-native's
+  turns failed, and codex-native's commands run outside the sandbox. So M2
+  has none (D16), and Q18 moves to M5
+  ([spike-results.md](spike-results.md#m2-t0-the-sandbox-the-brains-calls-and-mcp-on-024)).
 - **Session titles.** Omnigent's background title helper runs Claude Code
   with no provider, and on a factory host it fails
   ([spike-results.md](spike-results.md#other-findings)). The Brain names each
@@ -141,7 +145,7 @@ answered on 2026-12-06:
 | Q10 | Should housekeeping be code? | as assumed: the janitor survey does the repairs in code; the janitor agent deletes stale `review/` and `test/` branches and reports |
 | Q11 | Should the merge lane be code? | no: the release agent merges, as the merge lane has it. Revisit once its failure modes are known |
 | Q6 | How is spend measured for `limits.budget`? | not in M2: M2 has no budget check. The survey's check, the reconcile and the gateway limit come together in M4, and Q6 is decided then |
-| Q18 | Which sandbox do the sessions run in? | T0 tries the idea above, on macOS and on Linux, with a worker's git, `gh` and Databricks CLI calls under it. If it works, M2 builds it. If not, `aif doctor` keeps warning, and Q18 moves to M5 with managed sandboxes |
+| Q18 | Which sandbox do the sessions run in? | T0 tried the idea above, and it doesn't work in Omnigent 0.24 (D16). `aif doctor` keeps warning, and Q18 moves to M5 with managed sandboxes |
 | Q17 | Whose login runs inference? | still open: whether `owner` mode also deploys the dev target as the owner. M2 deploys nothing, so it is due by M4 |
 | Q14 | How are sessions kept apart from the host user's setup? | as M1 left it: factory-only config on each factory host. The done-when run checks the canary's sessions for any of the host user's own setup |
 
@@ -290,14 +294,24 @@ triage, and `aif status` counts them.
   and labels on the factory host, the first message, the binding and the
   signed comment. A failure after the claim rolls it back. On start the Brain
   finishes or rolls back each half-done dispatch, finding its session by its
-  `aif.claim` label ([brain.md](brain.md#failure-modes)).
+  `aif.claim` label ([brain.md](brain.md#failure-modes)). `GET /v1/sessions`
+  has no label filter, so the Brain lists its agents' sessions and reads the
+  labels itself.
+- **Worktrees.** A build creates its branch with `base_branch`. The resume
+  and rework lanes take the item's branch again with `existing_branch: true`,
+  since a second create of the branch gives `400`. The worktree is the
+  session's `workspace`, `<clone>-worktrees/<branch with / as ->` (T0).
 - **Verdicts** bind to the head SHA. With no test checks, `in-review` goes to
   `ready-to-merge`; the test factories have one (D14).
 - **Notices** in M2 are escalations the survey opens (spent caps, orphans),
   the `merge` and `prod` gates in `veto` or `approve`, and credential
-  notices. Triage and budget notices are M4's. Asks work as in
-  [protocol.md](protocol.md#asking-the-owner), with the Brain answering a
-  pending ask over REST when the answer comes by comment or deadline.
+  notices. Triage and budget notices are M4's. The foreman posts them, as REST
+  can't. The Brain reads a press as `resolution_action`, the button's index. A
+  press also opens a chat with the button's prompt, which runs on the web
+  UI's default agent if sent, so each prompt only says the factory has the
+  answer. Asks work as in [protocol.md](protocol.md#asking-the-owner), with
+  the Brain answering a pending ask over REST when the answer comes by comment
+  or deadline.
 - **Chain kicks** start the tick when a transition makes work for a tick
   lane, at most once a minute, with one retry after two minutes.
 
@@ -306,9 +320,12 @@ triage, and `aif status` counts them.
 As in [brain.md](brain.md#kill-switch). The factory's sessions are those of
 its own agents, `<factory>-<role>`, found with `kind=any` so children come
 too. A session is in a turn while it is `running` and has no pending
-elicitation: Omnigent 0.24's lists show `waiting` as `running` (M1's D11), so
-T0 checks how to tell them apart. The Brain resumes a drained factory by
-itself once it sees Omnigent go and come back, or when it restarts itself.
+elicitation, or while it has a `background_task_count`: Omnigent 0.24 shows a
+wait on an ask as `running`, and a shell left in the background keeps going
+after the turn (T0). The hard kill interrupts children first, found with
+`child_sessions?descendants=true`, as interrupts don't cascade. The Brain
+resumes a drained factory by itself once it sees Omnigent go and come back,
+or when it restarts itself.
 
 - **`apply` during a kill** leaves every automation paused, and a created one
   joins the snapshot paused.
@@ -339,7 +356,7 @@ other step is as M1 built it.
 |---|---|---|---|---|
 | 8 | Control issue | as in M1. The Brain reads its `factory:halt` | as in M1 | T6 |
 | 11 | Host clone and factory host | a change that restarts the host drains the factory first (D12) | as in M1 | T6 |
-| 12 | Omnigent agents | uploaded again when `--rotate tokens` makes a new `mcp` token; each role's instructions name the Databricks profile; with a sandbox the bundles declare, its `os_env` (D16) | as in M1 | T8 |
+| 12 | Omnigent agents | uploaded again when `--rotate tokens` makes a new `mcp` token, which is filled in, as Omnigent doesn't expand `${VAR}` in an uploaded bundle; each role's instructions name the Databricks profile | as in M1 | T8 |
 | 14 | Automations | as in M1; created paused, and while the factory is killed, added to the Brain's snapshot. M4's modes stay paused | as in M1 | T3 |
 | 15 | Brain | the applied spec, `~/.config/ai-factory/<factory>/brain/spec.yaml`, with the factory repo's roles it names; the unit `ai-factory-<factory>`, running `<venv>/bin/aif brain serve --factory <factory>` with the host's environment; then start it and wait up to 60 seconds for `/healthz`. A changed spec is `POST /api/reload`. A changed venv or unit restarts the Brain, which needs no drain: the factory host is a service of its own. The plan stops on a port another factory uses or something else listens on | 6: the tokens; 7: the unit, the applied spec and the store | T3 |
 
@@ -397,7 +414,8 @@ M1's checks, and:
 |---|---|---|
 | The Brain | its unit is missing or not running; `/healthz` doesn't answer `200` on `brain.listen`; `GET /api/status` names another factory; its `aif` isn't the venv's; `/mcp` refuses the `mcp` token, or lists other tools than the bundles name. Warns when it is killed or draining, with the reason. Checks nothing until `apply` has made it | T3 |
 | Names | also when another factory's registration has the Brain's port | T3 |
-| The sandbox | with D16's sandbox, the session's probe runs under it: in the clone, `.git` readable, and the factory's state and the App's key out of reach | T8 |
+
+The sandbox check stays as in M1, and warns with no sandbox (D16).
 
 ## Tests
 
@@ -429,7 +447,7 @@ Each task is one PR, in this order. Each brings its tests and its docs.
 | T5 | Notices and asks: the queue, the Inbox poll, `/answer` comments, deadlines, answering a pending ask; the merge and prod gates | M | a gate's notice and a worker's ask, each answered by button, comment and deadline, on the Linux host |
 | T6 | Kill, drain and resume; the control issue's halt; `aif drain` and `resume`; `apply` drains before it restarts the host; retire's open work and its stop through the Brain | M | done-when item 5's steps hold on a test factory, and retire lists the Brain's open work |
 | T7 | Credential checks, `aif apply --rotate` and `aif diagnose` | M | `--rotate databricks` and `tokens` work for real; a failed check shows `degraded` and clears |
-| T8 | The catalog for the canary: the tester's no-deploy branch (D2), the profile in the instructions, prompt fixes from T4–T7's runs, the sandbox (D16), `aif first-light` | M | a canary on a test factory reaches `released` |
+| T8 | The catalog for the canary: the tester's no-deploy branch (D2), the profile in the instructions, codex-native's tool names (T0), prompt fixes from T4–T7's runs, `aif first-light` | M | a canary on a test factory reaches `released` |
 | T9 | The done-when run, both factories, and the docs | M | the done-when list at the top holds; the docs match what was built |
 
 **T0's checks.** On the throwaway Omnigent 0.24 server, with a factory host
@@ -445,9 +463,15 @@ on macOS and one in the Linux container.
 | 6 | **MCP from a session.** A bundle's `factory` server reaching a Streamable HTTP server on `127.0.0.1` with the `mcp` token, from claude-native and codex-native, and its tools loaded by name | the Brain serves the older SSE transport |
 | 7 | **Interrupts on 0.24.** A hard kill's order on a session with a child, as S5 found on 0.23 | the Brain sweeps until nothing runs |
 
+The results are in
+[spike-results.md](spike-results.md#m2-t0-the-sandbox-the-brains-calls-and-mcp-on-024).
+macOS wasn't checked: turns can't run there, and the server refuses the
+Databricks CLI's credential proxy under seatbelt.
+
 ## Decisions
 
-Proposals for review. ADR decisions 1–24, M0's 1–8 and M1's D1–D13 stand.
+Accepted on 2026-12-06; T0 decided D16. ADR decisions 1–24, M0's 1–8 and
+M1's D1–D13 stand.
 
 | # | Question | Proposal | Alternatives |
 |---|---|---|---|
@@ -464,9 +488,9 @@ Proposals for review. ADR decisions 1–24, M0's 1–8 and M1's D1–D13 stand.
 | D11 | What do the commands do when the Brain is down? | `status`, `drain`, `resume` and `first-light` say it can't be reached and how to start it, and exit 1. `list` shows it `down`. `diagnose` reads the store and log. `retire --apply` falls back to M1's minimal drain | fall back to acting on Omnigent directly (two code paths that can disagree about the kill) |
 | D12 | How does `apply` restart a host while work runs? | It drains through the Brain, waits up to 10 minutes, restarts the host and resumes. When the wait runs out, it resumes, leaves the host as it was, names the sessions still running and exits 1. The Brain's own restart needs no drain | interrupt what still runs, as retire does (loses a builder's step); restart at once, as in M1 |
 | D13 | What can `--rotate` replace? | `databricks`: a new secret, checked, then the old one deleted; in `owner` mode a new login on the host. `github`: a new App key, which only a person can make in the App's settings, so `apply` opens that page and asks for the downloaded file, checks it mints, then says to delete the old key there. `tokens`: new `mcp` and `control` tokens, every agent uploaded again, and the Brain restarted. Each drains first when it restarts the host | `databricks` only (then a leaked key or token has no command) |
-| D14 | What are the test factories? | `m2check` and `m2peer`, new, in a scratch GitHub organisation, `principal` mode, `agents.sandbox: none` unless D16's sandbox works in the container, the `databricks-app-fastapi` stack, a review check and a test check with no environment, no `release.environments`, `max_concurrent` of 1 per role. `m2check`'s prod gate is `approve` with a short deadline, so a notice is pressed; `m2peer`'s is `auto`. Brains on 6794 and 6795. `m2check` is retired with `--keep identities`, for M3 | reuse `t2check` (it is on the Mac, where turns fail); one factory and a stand-in for the second (item 6 then shows nothing) |
+| D14 | What are the test factories? | `m2check` and `m2peer`, new, in a scratch GitHub organisation, `principal` mode, `agents.sandbox: none` (D16), the `databricks-app-fastapi` stack, a review check and a test check with no environment, no `release.environments`, `max_concurrent` of 1 per role. `m2check`'s prod gate is `approve` with a short deadline, so a notice is pressed; `m2peer`'s is `auto`. Brains on 6794 and 6795. `m2check` is retired with `--keep identities`, for M3 | reuse `t2check` (it is on the Mac, where turns fail); one factory and a stand-in for the second (item 6 then shows nothing) |
 | D15 | Does M2 build `aif brain rebuild`? | No. M2 writes every signed comment's trailer, so rebuild can come later with nothing lost; until then a lost store loses claims, attempt counts and open escalations, and the next surveys see orphans | build it in M2 (one more large piece with no done-when item) |
-| D16 | Which sandbox do the bundles declare? | Decided by T0. If T0's sandbox works, `agents.sandbox` gains `workspace`: each bundle's `os_env` declares it with `cwd_allow_hidden`, and the host's Omnigent config gets the grants. It becomes the default on hosts where it runs, and doctor's sandbox check runs under it. If not, nothing changes and Q18 moves to M5 | |
+| D16 | Which sandbox do the bundles declare? | None in M2, decided after T0. Under bubblewrap with egress rules, claude-native's hooks can't reach the host, so every turn fails closed. With the network open, the Databricks token cache and the `gh` login must be in reach. codex-native's commands run outside Omnigent's sandbox. So `agents.sandbox` keeps M1's values, the test factories use `none`, doctor keeps warning, and Q18 moves to M5 with managed sandboxes | `workspace`: bubblewrap with the network open, as a guard on writes only (the tokens are in reach); more T0 time on `OMNIGENT_BRIDGE_BIND_HOST` with the proxy (untested, and codex-native stays outside) |
 
 ## Risks
 
@@ -478,10 +502,11 @@ Proposals for review. ADR decisions 1–24, M0's 1–8 and M1's D1–D13 stand.
 - **Memory.** Two factory hosts, two Brains and their sessions may need more
   than M1's container had. `max_concurrent` of 1 keeps the canaries to one
   worker each at a time, beside the foreman's tick.
-- **Omnigent 0.24's API.** Asks, the Inbox and interrupts ran on 0.23. T0
-  runs them again on 0.24, and the contract tests keep the fake in step.
-- **Telling a turn from a wait.** If 0.24 shows both as `running`, a drain
-  waits for sessions that wait on you, and says so (T0 check 5).
+- **Omnigent 0.24's API.** T0 ran asks, the Inbox and interrupts on 0.24,
+  and the contract tests keep the fake in step.
+- **False completions.** A worker reported a command done while it still ran
+  in the background (T0). Prompts run tests in the foreground, and verdicts
+  quote their output.
 - **GitHub's rate limit.** An App's installation gets 5,000 requests an hour.
   A survey every 15 minutes with conditional requests stays far below it, but
   a factory with many open PRs costs one call per head for its checks.
