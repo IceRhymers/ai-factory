@@ -378,18 +378,20 @@ depending on whether a session needs the answer to carry on.
    previous state, moves the item to `blocked`, and posts a signed comment
    with the question, the options, the default and the deadline.
 2. The worker asks the same question with AskUserQuestion, one choice per
-   option, and waits in its own session with its context. The Inbox lists it
-   under "Awaiting response".
+   option: its label, word for word, in option order. It waits in its own
+   session with its context. The Inbox lists it under "Awaiting response".
 3. The answer arrives one of three ways:
    - in the Inbox: the worker calls `factory_answer` and carries on;
    - by comment: a directing human writes `/answer <option>` on the item;
    - by deadline: the default.
 
    For the last two, the next survey applies the option, then the Brain
-   answers the worker's pending question over REST with that option. The
-   worker carries on as if the owner had picked it, and its `factory_answer`
-   call returns the state already applied. If the worker's session is gone,
-   the item continues through its normal lane.
+   answers the worker's pending question over REST. It picks the choice by
+   the option's label, then its key, then its place; failing those, it sends
+   `<key>: <label>` as free text. The worker carries on as if the owner had
+   picked it, and its `factory_answer` call returns the state already
+   applied. If the worker's session is gone, the item continues through its
+   normal lane.
 
 What each option's effect does:
 
@@ -421,12 +423,25 @@ the Brain's credential and budget notices
    `/answer` comments and deadlines work as for asks; the Brain then marks the
    Inbox item done. Pressing a button also opens a new chat prefilled with the
    button's prompt, so each prompt says the answer is already recorded and
-   nothing more is needed.
+   nothing more is needed. While the factory is killed, a press is only
+   recorded; the next survey after the kill applies it.
 
 At most `escalation.max_open` notices are open at once; the rest wait their
 turn: credential and budget notices first, then priority items, then the
-others. A notice's deadline starts when it is posted.
+oldest. A notice's deadline starts when the poll first sees it in the Inbox;
+its `expires_at` is set when the tick hands it out.
 Worker asks aren't counted, since each running worker has at most one.
+
+A spent attempt cap asks with "Try once more", "Hold it" and "Drop it". Each
+"Try once more" grants the item one more attempt.
+
+**`/answer` comments** count only from `trust.directing_humans` (the owner
+when unset), and only while `escalation.answer_by_comment` is on. The Brain
+reads comments only on items with an open question, and only when the issue
+has changed. The option is its key or label, in any case; the text above the
+line is the note. A comment answers the latest question asked on the item
+before it. An `/answer` with no open question is ledgered and ignored; one
+that names no option also gets a reply listing the options.
 
 Anything the options don't cover goes in a comment on the item, ending with
 `/answer <option>`.
@@ -438,6 +453,16 @@ Anything the options don't cover goes in a comment on the item, ending with
 | `auto` | The step runs with no question. |
 | `veto` | The Brain queues a notice for the next tick to post: proceed (the default), hold, or reject. The step runs when the owner says proceed or the deadline passes. |
 | `approve` | The same notice with `hold` as the default: the step waits for a yes. At the deadline the Brain queues one reminder notice with no deadline. |
+
+For the merge gate, the notice is per PR head:
+
+- **Proceed** lets the merge lane hand the merge to the release agent.
+- **Hold** is final for that head: the item waits at `ready-to-merge`.
+- **Reject** moves the item to `blocked` and leaves the PR open.
+- A new head gets a new notice.
+
+For the prod gate, an `/answer` on any of the candidate's items counts. After
+a hold or reject, newly `integrated` items ask again with a new notice.
 | `human` | The factory never does the step. It watches for a human doing it (merging the PR, deploying, labelling) and moves the state. |
 
 | Gate | Guards | Granularity |
