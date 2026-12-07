@@ -171,6 +171,7 @@ class FakeGitHub(FakeServer):
         """User tokens with no scopes GitHub lists."""
         self.repos: dict[str, Repo] = {}
         self.apps: dict[int, App] = {}
+        self.deleted_apps: set[int] = set()
         self.installations: dict[int, Installation] = {}
         self.installation_tokens: dict[str, tuple[int, list[str], datetime]] = {}
         self.manifests: dict[str, tuple[str, str]] = {}
@@ -433,6 +434,13 @@ class FakeGitHub(FakeServer):
         self.accounts[bot.lower()] = Account(bot, self.next_id(), "Bot")
         return app.id, key
 
+    def delete_app(self, app_id: int) -> None:
+        """Delete an App by hand, at its settings, with its installations."""
+        del self.apps[app_id]
+        self.deleted_apps.add(app_id)
+        for installation_id in [i.id for i in self.installations.values() if i.app_id == app_id]:
+            del self.installations[installation_id]
+
     def install(
         self, app_id: int, account: str, repos: list[str], *, selection: str = "selected"
     ) -> int:
@@ -478,6 +486,15 @@ class FakeGitHub(FakeServer):
             return None
         return self._app_caller(token)
 
+    def _gone_app(self, request: httpx.Request) -> bool:
+        """Whether the request has a JWT of an App deleted since it was made."""
+        token = request.headers.get("authorization", "").partition(" ")[2]
+        try:
+            issuer = int(jwt.decode(token, options={"verify_signature": False})["iss"])
+        except (jwt.PyJWTError, KeyError, ValueError):
+            return False
+        return issuer in self.deleted_apps
+
     def _app_caller(self, token: str) -> Caller | None:
         try:
             claims = jwt.decode(token, options={"verify_signature": False})
@@ -498,6 +515,9 @@ class FakeGitHub(FakeServer):
 
     def _need(self, request: httpx.Request, kind: str) -> Caller | httpx.Response:
         caller = self._caller(request)
+        if caller is None and kind == "app" and self._gone_app(request):
+            # as GitHub answered /app/installations for an App deleted by hand
+            return reply(404, {"message": "Integration not found"})
         if caller is None:
             return reply(401, {"message": "Bad credentials"})
         if caller.kind != kind:

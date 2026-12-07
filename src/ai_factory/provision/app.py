@@ -306,7 +306,8 @@ class AppLive:
                 self.client, self.owner, recorded(self.env, self.ctx.state, self.name)
             )
         except HttpError as error:
-            if error.status == 401:
+            # 404: the App was deleted by hand
+            if error.status in (401, 404):
                 return None
             raise
 

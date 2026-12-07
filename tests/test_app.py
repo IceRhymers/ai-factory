@@ -742,3 +742,14 @@ def test_retire_finds_the_installation_gone_as_it_uninstalls(installed: World) -
     ctx.state.save()
     assert installed.recorded("installation") is None
     assert INSTALLATION_ID not in installed.env()
+
+
+def test_an_app_deleted_by_hand_is_made_again(installed: World) -> None:
+    old = installed.app().id
+    installed.github.delete_app(old)
+    lines = installed.app_lines()
+    assert lines[0] == "app"
+    assert lines[1].split()[:4] == ["+", "github", "app", NAME]
+    installed.applied()
+    assert installed.app().id != old
+    assert installed.env()[INSTALLATION_ID] == str(installed.installation().id)
