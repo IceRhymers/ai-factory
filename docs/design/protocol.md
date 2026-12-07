@@ -281,10 +281,14 @@ the lane has nothing to do, and the factory's status says so.
   still matches the tracker (else `stale_action`) and that the item has no
   live claim, then in order: writes the claim to the ledger, swaps the state
   label, sets `role:<role>`, creates the worker session, sends its first
-  message, binds the claim to the session and posts a signed comment. If the
-  session can't be created, the claim is released and the item returns to its
+  message, binds the claim to the session and posts a signed comment. If a
+  step after the claim fails, the Brain rolls the dispatch back: it archives
+  any session it made, releases the claim and returns the item to its
   pre-claim state. Two ticks can't dispatch the same work, and a claim is
   never left without a session.
+- A claim the ledger holds with no session is a dispatch the Brain was
+  stopped in the middle of. The Brain rolls each one back when it starts,
+  finding the session it may have made by its `aif.claim` label.
 - The clarifier and the release agent work in their own automation runs, so
   they claim with `factory_claim`, which binds the claim to the calling
   session.
@@ -295,11 +299,22 @@ the lane has nothing to do, and the factory's status says so.
 - A claim whose session is no longer running for `stalls.grace` is a stall.
   The survey releases it, and the item's lane picks it again: for `building`,
   the resume lane dispatches a fresh builder in the same worktree.
-- Session titles are `<factory>:<role>:<item>` with a suffix for resumes,
-  conflict fixes and heads, for example `acme:builder:#42:r1` and
-  `acme:reviewer:#57@abc1234`.
-- The worker's first message is its lane's prompt with the item, the claim id
-  and the worker's own session id.
+- Session titles are `<factory>:<role>:<item>` with a suffix:
+
+  | Lanes | Suffix | Example |
+  |---|---|---|
+  | resume, conflict, rework | `:r`, `:c` or `:w`, with the lane's attempt | `acme:builder:#42:r1` |
+  | review, test, ci_fix, merge | `@` and the head's first seven characters | `acme:reviewer:#57@abc1234` |
+  | build, and the rest | none | `acme:builder:#42` |
+
+  A lane's attempt counts its dispatches on the item; in review and test,
+  those on the same head for the same check.
+- The worker's first message has one line each for the lane (with the
+  attempt from the second on), the item's key and title, its URL, the claim
+  id and the worker's own session id. Then come the branch, and the PR, check
+  and head SHA it judges, where the lane has them. Its last line tells the
+  worker to start with `factory_get` and to pass its session id to every
+  factory tool. The role's prompt explains the lane.
 
 The Brain creates each worker session with `POST /v1/sessions` on the factory's
 host, with the clone as `workspace` and a `git` block, so Omnigent creates the
@@ -318,6 +333,16 @@ project and refuses a `git` block without one. Worktrees live at
 | merge, groom | none | the clone, read-only |
 
 `main` stands for `pipeline.base_branch`.
+
+- `<slug>` is the item's title in lower case, with accents dropped, each run
+  of other characters a `-`, and at most 40 characters; `item` if nothing
+  is left.
+- A review or test branch adds the check's key when it isn't the lane's:
+  `review/57-abc1234-security`.
+- A rolled-back dispatch's worktree goes but its branch stays. So a new
+  branch adds `-<n>` from the lane's second claim on (in review and test, on
+  the same head for the same check), counting rolled-back claims too:
+  `factory/42-add-a-greeting-2`, `test/57-abc1234-2`.
 
 - When a claim is released and its session is idle, the next survey archives
   the session with `delete_worktree: true`; Omnigent keeps the branch. A
@@ -365,6 +390,18 @@ depending on whether a session needs the answer to carry on.
    worker carries on as if the owner had picked it, and its `factory_answer`
    call returns the state already applied. If the worker's session is gone,
    the item continues through its normal lane.
+
+What each option's effect does:
+
+| Effect | The item | The asker's claim |
+|---|---|---|
+| `resume` | back to its state before `blocked` | kept: the worker carries on |
+| a state | moves to it | released, unless it is the state before `blocked` |
+| `hold` | stays `blocked` | released |
+| `drop` | stays `blocked`, and is closed as not planned | released |
+
+When the claim is released, the item's lane picks it up again, and the move
+may chain-kick the tick.
 
 **Notices**, when no session needs to wait: escalations the survey opens
 itself (spent attempt caps, orphans), `veto` and `approve` gates, triage, and
@@ -476,9 +513,17 @@ prompt starts by loading its tools (`WaitForMcpServers` if offered, then one
 Items are referred to by the tracker's own key (`#42` on GitHub, `FAC-42` on
 Jira). Errors are structured `{error, message}`, with these codes:
 `killed`, `halted`, `not_your_role`, `wrong_state`, `claim_conflict`,
-`stale_action`, `stale_sha`, `unknown_item`, `cap_reached`. Every successful
-mutating call writes the ledger, posts one signed comment on the item with a
-machine-readable trailer, and may chain-kick the tick.
+`stale_action`, `stale_sha`, `unknown_item`, `cap_reached`, and:
+
+| Code | When |
+|---|---|
+| `unavailable` | GitHub or Omnigent failed the call. Nothing changed that the call can't make again, so its caller may retry |
+| `invalid` | an argument the tool's schema can't check, such as a default that isn't one of the options |
+
+The calls that change something run one at a time. Each changes the labels
+first, then writes the ledger, then posts one signed comment on the item with
+a machine-readable trailer; a comment that fails is only logged, since the
+ledger has the event. A call may then chain-kick the tick.
 
 | Tool | Callers | Arguments | Returns | Effect |
 |---|---|---|---|---|
@@ -492,7 +537,7 @@ machine-readable trailer, and may chain-kick the tick.
 | `factory_escalate` | any worker: builder, reviewer, tester, ci_medic, release, clarifier, product, docs, custom roles | `item`, `question`, `options[] {key, label, effect}` (two or three), `default`, optional `deadline` (at most 23 h) | `{escalation_id, deadline}` | Item → `blocked`; previous state recorded. `effect` is `resume` (back to the previous state), a target state, `drop`, or `hold`. The worker then asks ([Asking the owner](#asking-the-owner)). |
 | `factory_answer` | the session that asked: the same roles as `factory_escalate` | `escalation_id`, `option`, optional `note` | `{state}` | Applies the option's effect. If the Brain already applied an answer, returns the state it left. |
 | `factory_propose` | scout, intake, product; release, ci_medic, docs and custom daily roles for factory-found work | `title`, `prd`, `source`, `evidence[]` (links), `dedup_key`, optional `parent`, `confirmed`, `depends_on[]` | `{item, created}` or `{duplicate_of}` | Creates the item with its `source:` label in the state [intake routing](#intake-routing) gives. Deduplicates against open and dropped items. |
-| `factory_ready` | clarifier | `item`, `prd`, optional `children[] {title, prd, depends_on[]}` | `{state, children[]}` | Replaces the issue body with the PRD (the old body is kept in a comment) and moves it to `ready`. With children, they are created `ready` and the parent becomes an `epic`. |
+| `factory_ready` | clarifier | `item`, `prd`, optional `children[] {title, prd, depends_on[]}` | `{state, children[]}` | Replaces the issue body with the PRD (the old body is kept in a comment) and moves it to `ready`. With children, they are created `ready` and the parent becomes an `epic`, with no state label: `state` is then `epic`. |
 
 Triage has no tool: the Brain applies the owner's button press or `/answer`
 comment.

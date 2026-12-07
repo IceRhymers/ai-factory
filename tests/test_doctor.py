@@ -11,23 +11,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from typer.testing import CliRunner, Result
 
+from ai_factory.catalog import FACTORY_TOOLS
 from ai_factory.cli import app
 from ai_factory.clients import command
 from ai_factory.clients.command import MISSING
 from ai_factory.doctor.system import System
-from ai_factory.provision import registration
+from ai_factory.provision import envfile, registration
 from ai_factory.provision.context import Clients
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.registration import Registration
 from ai_factory.provision.run import Machine
 from ai_factory.provision.state import State
+from ai_factory.render.bundle import MCP_TOKEN_ENV
 from ai_factory.spec.load import load
 from ai_factory.spec.model import FactorySpec
 
-from fakes.brain import FakeBrain, Listener
+from fakes.brain import MCP, FakeBrain, Listener
 from fakes.databricks import WORKSPACE, FakeDatabricks
 from fakes.github import FakeGitHub
 from fakes.omnigent import Agent, FakeOmnigent
@@ -84,6 +87,8 @@ class World:
     """Whether to call the spec's Omnigent server, not the fake."""
     brains: dict[str, Listener] = field(default_factory=dict)
     """What answers on each `host:port` as the Brain fake has it."""
+    brain_calls: list[httpx.Request] = field(default_factory=list)
+    """The requests the Brain fake took, oldest first."""
 
     @property
     def spec(self) -> Path:
@@ -121,7 +126,7 @@ class World:
                 "github": self.github.transport,
                 "databricks": self.databricks.transport,
                 **({} if self.real_omnigent else {"omnigent": self.omnigent.transport}),
-                "brain": FakeBrain(self.brains.get).transport,
+                "brain": FakeBrain(self.brains.get, self.brain_calls).transport,
             },
             run=self.run,
             databricks_config=self.home / ".databrickscfg",
@@ -1149,6 +1154,7 @@ def _brain_up(world: World) -> Paths:
     world.say(("systemctl", "--user", "is-active", unit), "active\n")
     world.brains["127.0.0.1:6790"] = Listener("mini", paths.venv)
     world.listening = {6790}
+    envfile.update(paths.env, {MCP_TOKEN_ENV: MCP})
     return paths
 
 
@@ -1159,8 +1165,12 @@ def test_no_brain_until_apply_makes_it(world: World) -> None:
 def test_a_running_brain(world: World) -> None:
     _brain_up(world)
     assert world.found("brain") == [
-        ("pass", "the Brain answers on http://127.0.0.1:6790: idle: no ready items")
+        ("pass", "the Brain answers on http://127.0.0.1:6790: idle: no ready items"),
+        ("pass", "the Brain serves the Factory MCP tools on http://127.0.0.1:6790/mcp"),
     ]
+    [call] = [r for r in world.brain_calls if r.url.path == "/mcp"]
+    assert call.headers["Authorization"] == f"Bearer {MCP}"
+    assert json.loads(call.content)["method"] == "tools/list"
     assert world.found("names")[0] == (
         "pass",
         "no other factory on this machine uses mini's project prefix, host or port, "
@@ -1218,7 +1228,42 @@ def test_an_unhealthy_brain_from_another_venv(world: World) -> None:
             f"the Brain runs from {world.home / 'elsewhere'}, not the factory host's venv, "
             f"{Paths('mini', world.home, world.platform).venv}",
         ),
+        ("pass", "the Brain serves the Factory MCP tools on http://127.0.0.1:6790/mcp"),
     ]
+
+
+def test_a_brain_whose_mcp_refuses_the_token(world: World) -> None:
+    paths = _brain_up(world)
+    world.brains["127.0.0.1:6790"].token = "an-older-token"
+    assert world.found("brain")[-1] == (
+        "fail",
+        f"the Brain's /mcp refuses the AIF_MCP_TOKEN in {paths.env}",
+    )
+    assert world.fix("brain")[-1] == (
+        "restart the Brain, ai-factory-mini, so it reads the env file again"
+    )
+    envfile.update(paths.env, {MCP_TOKEN_ENV: None})
+    assert world.found("brain")[-1] == (
+        "fail",
+        f"{paths.env} has no AIF_MCP_TOKEN, which the agents call /mcp with",
+    )
+
+
+def test_a_brain_without_the_tools(world: World) -> None:
+    _brain_up(world)
+    listener = world.brains["127.0.0.1:6790"]
+    listener.tools = tuple(
+        t for t in FACTORY_TOOLS if t not in {"factory_survey", "factory_dispatch"}
+    )
+    assert world.found("brain")[-1] == (
+        "fail",
+        "the Brain's /mcp lacks factory_survey and factory_dispatch, which the agents call",
+    )
+    listener.tools = None
+    assert world.found("brain")[-1] == (
+        "fail",
+        "the Brain's /mcp doesn't list its tools: it returned 404: Not Found",
+    )
 
 
 def test_another_registration_on_the_brains_port(world: World) -> None:

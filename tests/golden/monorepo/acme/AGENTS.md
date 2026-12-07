@@ -28,3 +28,6 @@ Each project under `projects/` with a `pyproject.toml` runs its tests with
 `uv run pytest`, in its directory; `ci.yml` runs them all. A project that is a
 Databricks Asset Bundle has a `databricks.yml`: check it with
 `databricks bundle validate` before you push.
+
+`uv.lock` isn't committed, and `.gitignore` keeps it out: a lock made on the
+factory host can name a package index that CI can't reach.

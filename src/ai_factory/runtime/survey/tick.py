@@ -10,6 +10,7 @@ gets at most one action per tick.
 
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from fnmatch import fnmatchcase
@@ -23,6 +24,7 @@ from ai_factory.runtime.survey.model import (
     Ask,
     DefaultDue,
     GateNotice,
+    ItemView,
     Move,
     Option,
     Survey,
@@ -88,6 +90,7 @@ ORPHAN_OPTIONS = (
 
 Slots = Literal["role", "builder"]
 CiState = Literal["green", "pending", "failing"]
+Stage = Literal["passed", "open", "changes"]
 
 
 def tick(spec: FactorySpec, snapshot: Snapshot, view: View, now: datetime) -> Survey:
@@ -119,6 +122,69 @@ def applies(check: Check, changed: tuple[str, ...] | None) -> bool:
 
 def _matches(path: str, glob: str) -> bool:
     return fnmatchcase(path, glob) or (glob.startswith("**/") and _matches(path, glob[3:]))
+
+
+def ci(spec: FactorySpec, pull: PullRequest) -> CiState:
+    """The PR head's `pipeline.pr.required_ci`: green, pending, or failing."""
+    found = [pull.check(name) for name in spec.pipeline.pr.required_ci]
+    if any(check is not None and check.state == "failure" for check in found):
+        return "failing"
+    return "green" if all(c is not None and c.passed for c in found) else "pending"
+
+
+def verdicts_on(known: ItemView, head: str) -> dict[str, Verdict]:
+    """The verdicts on `head`, with those it carries over from the heads it
+    only merged the base into."""
+    heads = [head]
+    while (earlier := known.same_as.get(heads[-1])) is not None and earlier not in heads:
+        heads.append(earlier)
+    out: dict[str, Verdict] = {}
+    for sha in reversed(heads):
+        out |= {v.check: v.verdict for v in known.verdicts if v.sha == sha}
+    return out
+
+
+def stage(known: ItemView, head: str, checks: Sequence[Check]) -> tuple[Stage, Check | None]:
+    """A stage's checks on the head: one asked for changes, one lacks a
+    verdict (the first such), or every check that applies has passed."""
+    verdicts = verdicts_on(known, head)
+    due = [check for check in checks if applies(check, known.changed_paths)]
+    if any(verdicts.get(check.key) in ("changes", "fail") for check in due):
+        return "changes", None
+    lacking = next((check for check in due if check.key not in verdicts), None)
+    return ("open", lacking) if lacking else ("passed", None)
+
+
+def settle(spec: FactorySpec, number: int, state: str, head: str, known: ItemView) -> list[Move]:
+    """The moves that bring an item in a PR state in line with its head's
+    verdicts: what the survey does to an unclaimed item, and a verdict does to
+    its own."""
+    review_checks = [c for c in spec.pipeline.checks if c.kind == "review"]
+    test_checks = [c for c in spec.pipeline.checks if c.kind == "test"]
+    review, _ = stage(known, head, review_checks)
+    test, _ = stage(known, head, test_checks)
+    after_review = "ready-for-test" if test_checks else "ready-to-merge"
+    stale = f"new head {head[:7]}: the verdicts were for an earlier one"
+    moves: list[Move] = []
+    while state in WITH_PR:
+        to, why = None, ""
+        if state == "in-review" and review == "changes":
+            to, why = "changes-requested", "a review check asked for changes"
+        elif state == "in-review" and review == "passed":
+            to, why = after_review, f"the review checks passed on {head[:7]}"
+        elif state != "in-review" and review != "passed":
+            to, why = "in-review", stale
+        elif state == "testing" and test == "changes":
+            to, why = "changes-requested", "a test check asked for changes"
+        elif state == "testing" and test == "passed":
+            to, why = "ready-to-merge", f"the test checks passed on {head[:7]}"
+        elif state == "ready-to-merge" and test != "passed":
+            to, why = "in-review", stale
+        if to is None:
+            break
+        moves.append(Move(number, state, to, why))
+        state = to
+    return moves
 
 
 @dataclass(frozen=True)
@@ -205,62 +271,18 @@ class _Tick:
             return None
         return self.snapshot.pull_for(number, known.pr, known.branch)
 
-    def _verdicts(self, number: int, head: str) -> dict[str, Verdict]:
-        """The verdicts on `head`, with those it carries over from the heads it
-        only merged the base into."""
-        known = self.view.item(number)
-        heads = [head]
-        while (earlier := known.same_as.get(heads[-1])) is not None and earlier not in heads:
-            heads.append(earlier)
-        out: dict[str, Verdict] = {}
-        for sha in reversed(heads):
-            out |= {v.check: v.verdict for v in known.verdicts if v.sha == sha}
-        return out
-
-    def _stage(
-        self, number: int, head: str, checks: list[Check]
-    ) -> tuple[Literal["passed", "open", "changes"], Check | None]:
-        """A stage's checks on the head: one asked for changes, one lacks a
-        verdict (the first such), or every check that applies has passed."""
-        verdicts = self._verdicts(number, head)
-        changed = self.view.item(number).changed_paths
-        due = [check for check in checks if applies(check, changed)]
-        if any(verdicts.get(check.key) in ("changes", "fail") for check in due):
-            return "changes", None
-        lacking = next((check for check in due if check.key not in verdicts), None)
-        return ("open", lacking) if lacking else ("passed", None)
+    def _stage(self, number: int, head: str, checks: list[Check]) -> tuple[Stage, Check | None]:
+        return stage(self.view.item(number), head, checks)
 
     def _bind(self, item: Item) -> None:
         """Move the item until its state matches its head's verdicts."""
-        while self._bind_once(item):
-            pass
-
-    def _bind_once(self, item: Item) -> bool:
-        n, state, pull = item.number, self.state[item.number], self.pulls[item.number]
-        if state not in WITH_PR or pull is None or self.claims.healthy(n) is not None:
-            return False
-        head = pull.head_sha
-        review, _ = self._stage(n, head, self.review_checks)
-        test, _ = self._stage(n, head, self.test_checks)
-        after_review = "ready-for-test" if self.test_checks else "ready-to-merge"
-        to, why = None, ""
-        if state == "in-review" and review == "changes":
-            to, why = "changes-requested", "a review check asked for changes"
-        elif state == "in-review" and review == "passed":
-            to, why = after_review, f"the review checks passed on {head[:7]}"
-        elif state != "in-review" and review != "passed":
-            to, why = "in-review", f"new head {head[:7]}: the verdicts were for an earlier one"
-        elif state == "testing" and test == "changes":
-            to, why = "changes-requested", "a test check asked for changes"
-        elif state == "testing" and test == "passed":
-            to, why = "ready-to-merge", f"the test checks passed on {head[:7]}"
-        elif state == "ready-to-merge" and test != "passed":
-            to, why = "in-review", f"new head {head[:7]}: the verdicts were for an earlier one"
-        if to is None:
-            return False
-        self.moves.append(Move(n, state, to, why))
-        self.state[n] = to
-        return True
+        n, pull = item.number, self.pulls[item.number]
+        if pull is None or self.claims.healthy(n) is not None:
+            return
+        moves = settle(self.spec, n, self.state[n], pull.head_sha, self.view.item(n))
+        self.moves.extend(moves)
+        if moves:
+            self.state[n] = moves[-1].to_state
 
     # the lanes
 
@@ -416,10 +438,7 @@ class _Tick:
     # what holds a lane back
 
     def _ci(self, pull: PullRequest) -> CiState:
-        found = [pull.check(name) for name in self.spec.pipeline.pr.required_ci]
-        if any(check is not None and check.state == "failure" for check in found):
-            return "failing"
-        return "green" if all(c is not None and c.passed for c in found) else "pending"
+        return ci(self.spec, pull)
 
     def _done(self, number: int) -> bool:
         """A dependency is done once merged, or when it isn't open with a factory label."""

@@ -14,6 +14,7 @@ import hashlib
 import io
 import os
 import secrets
+import shutil
 import subprocess
 import tarfile
 import time
@@ -95,8 +96,13 @@ RESOLUTION_STATUS = {
 INBOX_STATUSES = ("unread", "read", "done", "dismissed")
 WORKTREE = "random worktree requires a connected host and repository workspace"
 PROJECT_FIELDS = ("name", "config")
-SESSION_FIELDS = ("agent_id", "host_id", "workspace", "title")
+SESSION_FIELDS = ("agent_id", "host_id", "workspace", "title", "git", "project_id", "labels")
 """The fields of a session's create that aif sends, of many more."""
+GIT_FIELDS = ("branch_name", "base_branch", "existing_branch", "existing_worktree")
+"""The fields of a session's `git` block."""
+SERVER_LABELS = {"omnigent.client_surface": "cli", "omnigent.ui": "terminal"}
+"""The labels the server adds to a session it creates over REST."""
+NO_GIT_HOST = "git worktree creation requires host_id"
 PROMPT_OR_WORKFLOW = "prompt is required unless workflow_id names a saved workflow to run"
 DETAILS_WITHOUT_WORKFLOW = "workflow_details needs a saved workflow; send workflow_id"
 PROMPT_WITH_WORKFLOW = (
@@ -121,6 +127,20 @@ Shell = Callable[[Json, str, int], Json]
 def _not_found() -> httpx.Response:
     """The real server's 404 for a session or task the caller can't see."""
     return _error(404, "not_found", "Not found.")
+
+
+def _listed(session: Json) -> Json:
+    """A session as `GET /v1/sessions` lists it, as 0.24's `SessionListItem`
+    has it: counts and flags where a session read alone has lists, and no
+    `kind`."""
+    row = {
+        k: v
+        for k, v in session.items()
+        if k not in ("kind", "pending_elicitations", "background_task_count")
+    }
+    row["pending_elicitations_count"] = len(session["pending_elicitations"])
+    row["background_work_running"] = session["background_task_count"] > 0
+    return row
 
 
 def _now() -> int:
@@ -202,6 +222,8 @@ class State:
     """The owner's Inbox items, newest first."""
     worktrees: dict[tuple[str, str], list[Json]] = field(default_factory=dict)
     """Each host's repos' worktrees, by host id and the repo's path."""
+    branches: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    """Each host's repos' local branches, by host id and the repo's path."""
 
 
 class FakeOmnigent(FakeServer):
@@ -213,6 +235,8 @@ class FakeOmnigent(FakeServer):
         self.shell: Shell = run_shell
         self.commands: list[str] = []
         """The commands sessions' shells were given."""
+        self.made: set[str] = set()
+        """The worktrees sessions' `git` blocks made on this machine."""
         self.interrupts: list[str] = []
         """The sessions interrupted, in order."""
         self.messages: list[tuple[str, str]] = []
@@ -404,6 +428,7 @@ class FakeOmnigent(FakeServer):
         """A worktree of the repo at `repo` on the host; the first is the main one."""
         trees = self.state.worktrees.setdefault((host_id, repo), [])
         trees.append({"path": path, "branch": branch, "is_main": not trees, "detached": False})
+        self.state.branches.setdefault((host_id, repo), set()).add(branch)
 
     def run_session(self, session_id: str, polls: int | None = None) -> None:
         """The session runs a turn: until it is interrupted, or for the next
@@ -411,6 +436,10 @@ class FakeOmnigent(FakeServer):
         server's do for `waiting` too."""
         self.state.sessions[session_id]["status"] = "running"
         self.running[session_id] = polls
+
+    def stop_session(self, session_id: str) -> None:
+        """The session's turn ends, and it is idle."""
+        self._stop(session_id)
 
     # info and hosts
 
@@ -707,7 +736,8 @@ class FakeOmnigent(FakeServer):
         if params.get("project"):
             ids = {p["id"] for p in self.state.projects.values() if p["name"] == params["project"]}
             sessions = [s for s in sessions if s["project_id"] in ids]
-        return reply(200, {**list_page(request, sessions), "page_boundary": None})
+        listed = [_listed(s) for s in sessions]
+        return reply(200, {**list_page(request, listed), "page_boundary": None})
 
     def _create_session(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
         body = body_of(request) or {}
@@ -716,12 +746,74 @@ class FakeOmnigent(FakeServer):
             return extra
         if "agent_id" not in body:
             return reply(422, {"detail": [{"type": "missing", "loc": ["body", "agent_id"]}]})
+        git = body.get("git")
+        if git is not None:
+            _check_git(git)
         host_id = body.get("host_id")
+        if git is not None and host_id is None:
+            raise _value_error(NO_GIT_HOST)
+        labels = body.get("labels") or {}
+        for key, value in labels.items():
+            if not isinstance(value, str):
+                detail = {
+                    "type": "string_type",
+                    "loc": ["labels", key],
+                    "msg": "Input should be a valid string",
+                }
+                return reply(422, {"detail": [detail]})
+        if host_id is not None and body.get("workspace") is None:
+            raise _invalid("workspace required when host_id is set")
+        project_id = body.get("project_id")
+        if project_id and project_id not in self.state.projects:
+            return _not_found()
         workspace = self._placement(body["agent_id"], None, host_id, body.get("workspace"))
+        if git is not None and host_id is not None and workspace is not None:
+            workspace = self._worktree(host_id, workspace, git)
         session_id = self.add_session(
-            body.get("title") or "", agent_id=body["agent_id"], host_id=host_id, workspace=workspace
+            body.get("title") or "",
+            agent_id=body["agent_id"],
+            host_id=host_id,
+            workspace=workspace,
+            project_id=project_id or None,
+            labels={**labels, **SERVER_LABELS},
         )
         return reply(201, self.state.sessions[session_id])
+
+    def _worktree(self, host_id: str, workspace: str, git: Json) -> str:
+        """The worktree a session's `git` block makes, as `git worktree add`
+        would: at `<clone>-worktrees/<branch with / as ->`, or, with
+        `existing_worktree`, the one `workspace` names. Returns its path."""
+        branch = git["branch_name"]
+        failed = "worktree creation failed: "
+        if git.get("existing_worktree"):
+            for (host, _), listed in self.state.worktrees.items():
+                for tree in listed:
+                    if host == host_id and tree["path"] == workspace and not tree["is_main"]:
+                        if tree["branch"] != branch:
+                            raise _invalid(f"{failed}{workspace} is on '{tree['branch']}'")
+                        return workspace
+            raise _invalid(f"{failed}no worktree at {workspace}")
+        trees = self.state.worktrees.get((host_id, workspace))
+        if trees is None:
+            raise _invalid(f"{failed}not a git repository: {workspace}")
+        branches = self.state.branches.setdefault((host_id, workspace), set())
+        if git.get("existing_branch"):
+            if branch not in branches:
+                raise _invalid(f"{failed}invalid reference: {branch}")
+            used = next((t["path"] for t in trees if t["branch"] == branch), None)
+            if used is not None:
+                raise _invalid(f"{failed}'{branch}' is already used by worktree at '{used}'")
+        elif branch in branches:
+            raise _invalid(f"{failed}a branch named '{branch}' already exists")
+        path = f"{workspace}-worktrees/{branch.replace('/', '-')}"
+        try:
+            os.makedirs(path)
+        except FileExistsError:
+            raise _invalid(f"{failed}'{path}' already exists") from None
+        self.made.add(path)
+        trees.append({"path": path, "branch": branch, "is_main": False, "detached": False})
+        branches.add(branch)
+        return path
 
     def _shell(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         session = self.state.sessions.get(m["id"])
@@ -769,8 +861,23 @@ class FakeOmnigent(FakeServer):
             if body["project_id"]:
                 self._project_or_404(body["project_id"])
             body["project_id"] = body["project_id"] or None
+        if body.get("archived") and body.get("delete_worktree"):
+            self._remove_worktree(session)
         session.update({k: v for k, v in body.items() if k != "delete_worktree"})
         return reply(200, session)
+
+    def _remove_worktree(self, session: Json) -> None:
+        """An archive's `delete_worktree`: the session's worktree goes, if it
+        isn't a repo's main one, and its branch stays."""
+        for (host, _), trees in self.state.worktrees.items():
+            for tree in list(trees):
+                if host == session["host_id"] and tree["path"] == session["workspace"]:
+                    if tree["is_main"]:
+                        return
+                    trees.remove(tree)
+                    if tree["path"] in self.made:
+                        shutil.rmtree(tree["path"], ignore_errors=True)
+                    return
 
     def _delete_session(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         if self.state.sessions.pop(m["id"], None) is None:
@@ -949,6 +1056,23 @@ class FakeOmnigent(FakeServer):
     def _project_or_404(self, project_id: str) -> None:
         if project_id not in self.state.projects:
             raise Refused(_error(404, "not_found", "Project not found"))
+
+
+def _check_git(git: Json) -> None:
+    """The `git` block's own checks, which come before the session's. A field
+    aif doesn't send is refused, as for the session's."""
+    extra = [key for key in git if key not in GIT_FIELDS]
+    if extra:
+        detail = [{"type": "extra_forbidden", "loc": ["git", key]} for key in extra]
+        raise Refused(reply(422, {"detail": detail}))
+    if "branch_name" not in git:
+        detail = [{"type": "missing", "loc": ["git", "branch_name"], "msg": "Field required"}]
+        raise Refused(reply(422, {"detail": detail}))
+    if git.get("existing_branch") and git.get("existing_worktree"):
+        raise _value_error("existing_branch and existing_worktree cannot both be true")
+    for flag in ("existing_branch", "existing_worktree"):
+        if git.get(flag) and git.get("base_branch") is not None:
+            raise _value_error(f"base_branch cannot be set when {flag} is true")
 
 
 def _extra(body: Json, allowed: tuple[str, ...]) -> httpx.Response | None:

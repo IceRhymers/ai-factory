@@ -162,14 +162,21 @@ class GitHubTracker:
             raise StateConflict(number, expect, current.state)
         states = {(self.prefix + name).casefold() for name in STATE_NAMES}
         kept = [name for name in current.labels.names if name.casefold() not in states]
-        return self._relabel(number, [*kept, self.prefix + to])
+        return self._relabel(number, [*kept, self.prefix + to], current)
 
     def set_role(self, number: int, role: str | None) -> Item:
         """`role:<role>` for who holds the claim, in place of any other; None
         takes it off."""
         current = self._fresh(number)
         kept = [n for n in current.labels.names if not n.casefold().startswith(ROLE_PREFIX)]
-        return self._relabel(number, kept + ([ROLE_PREFIX + role] if role else []))
+        return self._relabel(number, kept + ([ROLE_PREFIX + role] if role else []), current)
+
+    def relabel(self, number: int, add: Sequence[str] = (), remove: Sequence[str] = ()) -> Item:
+        """Add and take off labels in one call; the others stay."""
+        current = self._fresh(number)
+        gone = {name.casefold() for name in [*remove, *add]}
+        kept = [name for name in current.labels.names if name.casefold() not in gone]
+        return self._relabel(number, [*kept, *add], current)
 
     def set_modifier(self, number: int, modifier: str, on: bool) -> None:
         if modifier not in MODIFIERS:
@@ -178,6 +185,31 @@ class GitHubTracker:
             self.github.add_labels(self.tracker, number, [self.prefix + modifier])
         else:
             self.github.remove_label(self.tracker, number, self.prefix + modifier)
+
+    # issues
+
+    def create(self, title: str, body: str, labels: Sequence[str]) -> Item:
+        """A new issue, as the App, with its labels."""
+        return self._item(
+            self.github.create_issue(self.tracker, title=title, body=body, labels=labels)
+        )
+
+    def edit(self, number: int, *, body: str) -> Item:
+        return self._item(self.github.update_issue(self.tracker, number, {"body": body}))
+
+    def close(self, number: int, reason: str = "completed") -> Item:
+        """Close the issue, `completed` or `not_planned`."""
+        fields = {"state": "closed", "state_reason": reason}
+        return self._item(self.github.update_issue(self.tracker, number, fields))
+
+    def issues(self) -> list[Item]:
+        """Every issue, open or closed, but PRs and the control issue. The
+        state of each is in `closed` and `reason`."""
+        return [
+            self._item(issue)
+            for issue in self.github.issues(self.tracker, state="all")
+            if not self._is_control(issue)
+        ]
 
     # signed comments
 
@@ -241,7 +273,12 @@ class GitHubTracker:
             raise AifError(f"#{number} isn't an issue in {self.tracker}")
         return item
 
-    def _relabel(self, number: int, names: Sequence[str]) -> Item:
+    def _relabel(self, number: int, names: Sequence[str], current: Item) -> Item:
+        """Set the labels, unless they are already the item's."""
+        if sorted(n.casefold() for n in names) == sorted(
+            n.casefold() for n in current.labels.names
+        ):
+            return current
         issue = self.github.update_issue(self.tracker, number, {"labels": list(names)})
         return self._item(issue)
 
@@ -260,6 +297,8 @@ class GitHubTracker:
             created_at=_time(issue.get("created_at")),
             updated_at=_time(issue.get("updated_at")),
             url=str(issue.get("html_url") or ""),
+            closed=issue.get("state") == "closed",
+            reason=str(issue.get("state_reason") or ""),
         )
 
     def _pull(self, pull: Json) -> PullRequest:
@@ -286,6 +325,7 @@ class GitHubTracker:
             updated_at=_time(pull.get("updated_at")),
             url=str(pull.get("html_url") or ""),
             mergeable=mergeable if isinstance(mergeable := pull.get("mergeable"), bool) else None,
+            open=pull.get("state", "open") == "open",
         )
 
     def _signed(self, comment: Json) -> Signed:

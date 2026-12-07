@@ -7,3 +7,6 @@ build/
 *.egg-info/
 .databricks/
 .DS_Store
+
+# Not committed: a lock made on the factory host can name a private package index
+uv.lock

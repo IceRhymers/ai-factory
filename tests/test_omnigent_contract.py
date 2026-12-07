@@ -355,6 +355,53 @@ def test_an_unknown_hosts_worktrees(omnigent: Omnigent) -> None:
     assert "host not found" in raised.value.detail
 
 
+def test_a_workers_session_create_is_checked(omnigent: Omnigent) -> None:
+    agent = omnigent.upload_agent(bundle_archive(_bundle().files))
+    project = omnigent.create_project("mini Build")
+    fields = {
+        "agent_id": agent["id"],
+        "title": "mini:builder:#7",
+        "project_id": project["id"],
+        "labels": {"aif.factory": "mini", "aif.item": "7"},
+    }
+    created = omnigent.create_session(fields)
+    assert created["project_id"] == project["id"]
+    assert {k: v for k, v in created["labels"].items() if k.startswith("aif.")} == {
+        "aif.factory": "mini",
+        "aif.item": "7",
+    }
+    assert any(key.startswith("omnigent.") for key in created["labels"])
+    [listed] = omnigent.sessions(agent_id=agent["id"])
+    assert (listed["pending_elicitations_count"], listed["background_work_running"]) == (0, False)
+    assert {"pending_elicitations", "background_task_count", "kind"}.isdisjoint(listed)
+    assert (listed["agent_name"], listed["project_id"]) == (agent["name"], project["id"])
+    read = omnigent.session(created["id"])
+    assert read is not None and {"pending_elicitations", "background_task_count"} <= set(read)
+    build = {"branch_name": "factory/7-x", "base_branch": "origin/main"}
+    refusals: dict[str, tuple[dict[str, Any], int, str]] = {
+        "a git block with no host": ({"git": build}, 422, "git worktree creation requires host_id"),
+        "a base for an existing branch": (
+            {"git": {"branch_name": "x", "base_branch": "main", "existing_branch": True}},
+            422,
+            "base_branch cannot be set when existing_branch is true",
+        ),
+        "both existing": (
+            {"git": {"branch_name": "x", "existing_branch": True, "existing_worktree": True}},
+            422,
+            "existing_branch and existing_worktree cannot both be true",
+        ),
+        "a host with no workspace": ({"host_id": "0" * 32}, 400, "workspace required"),
+        "a label that isn't a string": ({"labels": {"aif.item": 7}}, 422, "valid string"),
+    }
+    for case, (extra, status, said) in refusals.items():
+        with pytest.raises(HttpError) as raised:
+            omnigent.create_session({"agent_id": agent["id"], **extra})
+        assert (raised.value.status, said in raised.value.detail) == (status, True), case
+    with pytest.raises(HttpError) as raised:
+        omnigent.create_session({"agent_id": agent["id"], "project_id": "proj_missing"})
+    assert (raised.value.status, raised.value.code) == (404, "not_found")
+
+
 # what only the fake can show: a real server's sessions need a host
 
 
@@ -618,6 +665,51 @@ def test_runs_and_worktrees_on_the_fake() -> None:
         with pytest.raises(HttpError) as raised:
             client.worktrees(host_id, "/elsewhere" if host_id == host else "/clone")
         assert raised.value.status == status
+
+
+def test_a_workers_worktree_on_the_fake(tmp_path: Path) -> None:
+    """As spike T0 found on 0.24: the worktree at `<clone>-worktrees/<branch
+    with / as ->` is the session's workspace; an archive with `delete_worktree`
+    removes it and keeps the branch, which `existing_branch` takes again."""
+    fake = FakeOmnigent()
+    client = Omnigent(fake.base_url, transport=fake.transport)
+    agent = client.upload_agent(bundle_archive(_bundle().files))
+    host = fake.add_host("box")
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    fake.add_worktree(host, str(clone), str(clone), "main")
+    place = {"agent_id": agent["id"], "host_id": host, "workspace": str(clone)}
+    build = {"branch_name": "factory/7-x", "base_branch": "origin/main"}
+
+    session = client.create_session({**place, "git": build})
+    tree = f"{clone}-worktrees/factory-7-x"
+    assert session["workspace"] == tree
+    assert os.path.isdir(tree)
+    [_, made] = client.worktrees(host, str(clone))
+    assert (made["path"], made["branch"]) == (tree, "factory/7-x")
+    with pytest.raises(HttpError) as raised:
+        client.create_session({**place, "git": build})
+    assert raised.value.status == 400
+    assert "a branch named 'factory/7-x' already exists" in raised.value.detail
+    bound = client.create_session(
+        {
+            **place,
+            "workspace": tree,
+            "git": {"branch_name": "factory/7-x", "existing_worktree": True},
+        }
+    )
+    assert bound["workspace"] == tree
+
+    client.update_session(session["id"], {"archived": True, "delete_worktree": True})
+    assert not os.path.exists(tree)
+    assert [t["branch"] for t in client.worktrees(host, str(clone))] == ["main"]
+    again = client.create_session(
+        {**place, "git": {"branch_name": "factory/7-x", "existing_branch": True}}
+    )
+    assert again["workspace"] == tree
+    with pytest.raises(HttpError) as raised:
+        client.create_session({**place, "git": {"branch_name": "nope", "existing_branch": True}})
+    assert raised.value.status == 400
 
 
 def test_lists_are_read_page_by_page() -> None:

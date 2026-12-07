@@ -309,7 +309,8 @@ docs/                   ADRs and roadmap docs the product role reads
   workflows/ci.yml      per-project tests, bundle validate
   workflows/deploy.yml  bundle deploy of one release candidate to one environment;
                         the release agent runs it for staging and prod (Q16)
-.gitignore
+.gitignore              with uv.lock: a lock made on the factory host can name a
+                        private package index CI can't reach
 ```
 
 An adopted repo keeps its layout and its own CI and `.gitignore`. `aif` adds

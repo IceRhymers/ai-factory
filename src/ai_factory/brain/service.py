@@ -19,11 +19,16 @@ import httpx
 from ai_factory.brain import config as brain_config
 from ai_factory.brain.automations import Automations
 from ai_factory.brain.config import Config
+from ai_factory.brain.dispatch import Dispatcher
+from ai_factory.brain.kick import Kicker
 from ai_factory.brain.status import Facts, decide
 from ai_factory.brain.store import Kill, Store
+from ai_factory.brain.surveys import Surveyor
+from ai_factory.brain.view import Viewer
+from ai_factory.brain.work import Work
 from ai_factory.clients.github import GitHub
 from ai_factory.clients.http import HttpError
-from ai_factory.clients.omnigent import Json, Omnigent
+from ai_factory.clients.omnigent import BUSY, Json, Omnigent, asks, background
 from ai_factory.errors import AifError
 from ai_factory.identity import credential
 from ai_factory.provision import host as fh
@@ -71,8 +76,15 @@ class Brain:
         self.store = Store(config.store)
         self.store.create()
         self._lock = threading.Lock()
+        self.work_lock = threading.RLock()
+        """Held by every Factory MCP call that changes something."""
         self.last: Observation | None = None
         self._configure(config)
+        self.viewer = Viewer(self)
+        self.work = Work(self)
+        self.surveyor = Surveyor(self.work)
+        self.dispatcher = Dispatcher(self.work)
+        self.kicker = Kicker(self)
 
     @classmethod
     def open(cls, paths: Paths, **kwargs: Any) -> "Brain":
@@ -104,7 +116,7 @@ class Brain:
     def reload(self) -> None:
         """Read the applied spec, the env file and the registration again."""
         fresh = brain_config.read(self.config.paths)
-        with self._lock:
+        with self._lock, self.work_lock:
             omnigent, tracker = self.omnigent, self.tracker
             self._configure(fresh)
             omnigent.http.close()
@@ -215,7 +227,7 @@ class Brain:
             for session in self.omnigent.sessions(
                 agent_name=agent_name(self.spec, name), children=True
             ):
-                asked = _asked(session)
+                asked = asks(session)
                 questions += asked
                 if _in_turn(session, asked):
                     in_turn += 1
@@ -264,21 +276,10 @@ class Brain:
         ]
 
 
-def _asked(session: Json) -> int:
-    count = session.get("pending_elicitations_count")
-    if isinstance(count, int):
-        return count
-    pending = session.get("pending_elicitations")
-    return len(pending) if isinstance(pending, list) else 0
-
-
 def _in_turn(session: Json, asked: int) -> bool:
-    """In a turn: running and not waiting on an ask, or running a background
-    task (spike-results.md, M2 T0, check 5)."""
-    background = session.get("background_task_count")
-    if isinstance(background, int) and background > 0:
-        return True
-    return session.get("status") == "running" and asked == 0
+    """In a turn: busy and not waiting on an ask, or running background work
+    (spike-results.md, M2 T0, check 5)."""
+    return background(session) or (session.get("status") in BUSY and asked == 0)
 
 
 def _ledger(row: Mapping[str, Any]) -> dict[str, Any]:

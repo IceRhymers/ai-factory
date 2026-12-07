@@ -236,6 +236,10 @@ class GitHub:
 
     # tags and releases
 
+    def tags(self, repo: str) -> list[str]:
+        """The repo's tags' names, newest first."""
+        return [str(tag["name"]) for tag in self._pages(f"/repos/{repo}/tags")]
+
     def tag(self, repo: str, name: str) -> Json | None:
         """A tag's ref, with the `object` it points at; None if there is none."""
         return self._get(f"/repos/{repo}/git/ref/tags/{quote(name, safe='')}")

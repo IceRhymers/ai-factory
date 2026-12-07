@@ -3,8 +3,8 @@ in the server's own event loop, each running its work in a worker thread, as
 the clients are synchronous. A loop that fails logs it and carries on at its
 next turn.
 
-T3 has the status loop only. The Inbox poll, the chain kick's retry, the
-credential checks and the drain watch join it in T4 to T7.
+T4 has the status loop and the chain kick's retry. The Inbox poll, the
+credential checks and the drain watch join them in T5 to T7.
 """
 
 import asyncio

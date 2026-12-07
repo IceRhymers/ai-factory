@@ -2,7 +2,6 @@
 its server, against the fake Omnigent and GitHub."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -10,29 +9,18 @@ from fastapi.testclient import TestClient
 
 from ai_factory.brain.app import create_app
 from ai_factory.brain.automations import M4_KEYS, schedule_text
-from ai_factory.brain.config import Config
 from ai_factory.brain.service import Brain
 from ai_factory.brain.status import Facts, decide
 from ai_factory.cli.status import status_lines
-from ai_factory.clients.tokens import installation_token
-from ai_factory.provision import host as fh
 from ai_factory.provision import registration
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.registration import Registration
-from ai_factory.render.context import agent_name, roles
-from ai_factory.spec import FactorySpec, load
 from ai_factory.spec.resolve import automations
 
 from fakes.brain import FakeBrain, Listener
-from fakes.github import FakeGitHub
-from fakes.omnigent import TASK_DEFAULTS, Agent, FakeOmnigent
+from fakes.world import ACME, BASE, HOST_ID, MONO, World
+from fakes.world import world as make_world
 
-ROOT = Path(__file__).parent.parent
-ACME = ROOT / "examples" / "acme" / "factory.yaml"
-MONO = "acme/acme-monorepo"
-FACTORY = "acme/acme-factory"
-HOST_ID = "0123456789abcdef0123456789abcdef"
-BASE = "http://127.0.0.1:6790"
 CHANGE = {"X-AIF-Request": "1"}
 
 
@@ -87,77 +75,10 @@ def test_schedules_as_the_page_shows_them(rrule: str, text: str) -> None:
 # a Brain against the fakes
 
 
-@dataclass
-class World:
-    spec: FactorySpec
-    paths: Paths
-    omnigent: FakeOmnigent
-    github: FakeGitHub
-    brain: Brain
-    tasks: dict[str, str]
-    """The automations' task ids, by key."""
-    agents: dict[str, str]
-    """The roles' agent ids, by role."""
-
-
-def _spec() -> FactorySpec:
-    spec = load(ACME).spec
-    assert spec is not None
-    return spec
-
-
 @pytest.fixture
 def world(tmp_path: Path) -> Iterator[World]:
-    spec = _spec()
-    paths = Paths("acme", tmp_path / "home", "darwin")
-    path = fh.config_path(paths)
-    path.parent.mkdir(parents=True)
-    path.write_text(fh.config_text(spec, paths, None, HOST_ID))
-    omnigent = FakeOmnigent()
-    omnigent.connect(spec.omnigent.host, HOST_ID)
-    agents = {}
-    for name, role in roles(spec).items():
-        if role.enabled:
-            agent_id = f"agent_{name}"
-            agents[name] = agent_id
-            data = {"id": agent_id, "object": "agent", "name": agent_name(spec, name)}
-            omnigent.state.agents[agent_id] = Agent(data, "")
-    tasks = {}
-    for automation in automations(spec):
-        task_id = f"task_{automation.key}"
-        tasks[automation.key] = task_id
-        omnigent.state.tasks[task_id] = {
-            **TASK_DEFAULTS,
-            "id": task_id,
-            "object": "scheduled_task",
-            "name": f"acme:{automation.key}",
-            "agent_id": agents[automation.role],
-            "rrule": automation.rrule,
-            "state": "paused",
-            "next_run_at": None,
-            "prompt": "run",
-        }
-    github = FakeGitHub()
-    github.add_user("alice")
-    github.add_org("acme", owners=("alice",))
-    github.add_repo(MONO)
-    github.add_repo(FACTORY)
-    app_id, key = github.add_app("acme-factory", "acme")
-    installation = github.install(app_id, "acme", [MONO, FACTORY])
-    token = installation_token(
-        app_id, key, installation, [MONO, FACTORY], transport=github.transport
-    )
-    found = Registration("acme", tmp_path / "acme-factory", BASE)
-    registration.register(paths, found)
-    config = Config(paths, spec, {}, found, f"sqlite:///{tmp_path / 'brain.db'}")
-    transports = {
-        "omnigent": omnigent.transport,
-        "github": github.transport,
-        "brain": FakeBrain(lambda _: None).transport,
-    }
-    brain = Brain(config, transports=transports, token=lambda: token.value)
-    yield World(spec, paths, omnigent, github, brain, tasks, agents)
-    brain.close()
+    with make_world(tmp_path) as made:
+        yield made
 
 
 @pytest.fixture
@@ -212,6 +133,9 @@ def test_sessions_in_a_turn_and_questions(world: World, client: TestClient) -> N
     world.omnigent.state.sessions[busy]["status"] = "idle"
     seen = world.brain.observe()
     assert (seen.status, seen.reason) == ("waiting", "1 question open")
+    world.omnigent.state.sessions[busy]["background_task_count"] = 1
+    seen = world.brain.observe()
+    assert (seen.in_turn, seen.questions) == (1, 1)
 
 
 def test_an_offline_host_is_down_but_healthy(world: World, client: TestClient) -> None:

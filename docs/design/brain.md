@@ -132,7 +132,7 @@ does. An unknown session or task gives `404` with `{"error": {"code":
 | `POST /v1/sessions` `{agent_id, title, host_id, workspace, git, project_id, labels}` | create a worker session in its own worktree, filed in its phase's project (`factory_dispatch`) |
 | `POST /v1/sessions/{id}/events` `{"type": "message", "data": {"role": "user", "content": [{"type": "input_text", "text": …}]}}` | a worker's first message; answers `202` |
 | `POST /v1/sessions/{id}/events` `{"type": "interrupt", "data": {}}` | hard kill |
-| `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions?descendants=true` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations`); walk session trees for the hard kill |
+| `GET /v1/sessions?agent_name=<factory>-<role>&kind=any`, `GET /v1/sessions/{id}`, `GET /v1/sessions/{id}/child_sessions?descendants=true` | find the factory's own sessions (labels can't be filtered on, and `kind=any` adds children); verify MCP callers; find stalls; find pending questions (`pending_elicitations_count` listed, `pending_elicitations` read alone) and background work (`background_work_running` listed, `background_task_count` read alone); walk session trees for the hard kill |
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
 | `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
@@ -202,11 +202,14 @@ The store holds operational state only. Work state stays in the tracker.
 | `credentials` | key, kind, last check, status, error, expiry, owner, last successful login |
 | `spend` | day, live figure, recorded figure, warned, held |
 | `automation_snapshot` | key, task id, state at kill time |
-| `ledger` | every survey, dispatch, claim, unclaim, transition, verdict, escalation, notice, answer, applied default and kick, with item, role, session, claim, SHA, from and to |
-| `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the session it was dispatched to |
+| `ledger` | every survey, join, dispatch, claim, unclaim, transition, verdict, move, escalation, notice, answer, applied default, proposal, ready, archive, repair and kick, with item, role, session, claim, SHA, from and to |
+| `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the check it runs (in the review and test lanes), the session it was dispatched to |
 | `claims` | claim id, item, lane, role, session, claimed, released |
 | `escalations` | id, item, question, options, default, deadline, previous state, route (`ask` or `notice`), asking session, status, answer, answered by |
 | `notices` | id, kind (`escalation`, `gate`, `triage`, `credential`, `budget`), item, escalation, topic, Inbox item id, posted, resolved, chosen option |
+
+On start, the Brain makes the tables and the columns that aren't there yet, so
+a newer Brain opens an older store.
 
 An action is valid for the survey that returned it; `factory_dispatch` refuses
 it with `stale_action` once the item has moved or its head changed.
@@ -252,7 +255,7 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | Omnigent down | No ticks; switches fail and say so. | Nothing to do; Omnigent doesn't replay missed runs, and the survey is safe to re-run. |
 | GitHub down or rate-limited | Surveys return `go: false` with the reason. | Next tick. |
 | Store lost | Claims, attempt counts and escalations gone. | `aif brain rebuild` from signed comments. |
-| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first. On start the Brain finishes or rolls back each half-done one, finding its session by its `aif.claim` label. |
+| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first: the claim is the lock. On start the Brain rolls back each claim with no session, archiving the session it may have made, which it finds by its `aif.claim` label, and restoring the labels. |
 | The foreman doesn't post a notice | The question doesn't reach the owner. | The survey returns the notice again until the Brain sees it in the Inbox. |
 | A worker's ask is lost (its host went down, or 24 h passed). A restart of the Omnigent server alone keeps it ([spike S9](spike-results.md#s9-long-waits)) | The ask is gone from the session's `pending_elicitations`, so the answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |

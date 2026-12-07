@@ -132,6 +132,10 @@ Both factories' sessions need memory: in S10d, four sessions ran out of it in
 sessions of each factory at once, which is about 5 GB by doctor's figures. The
 container's machine may need more memory than M1's run had ([Risks](#risks)).
 
+The tasks' own runs, T4 to T8, use a third throwaway factory in the same
+container, with a review check and a test check with no environment. It is
+retired before T9, so the done-when run's factories start clean.
+
 ## Questions
 
 The [open questions](open-questions.md#open-questions) due by M2, as
@@ -295,6 +299,14 @@ them. The survey returns its writes (moves, released claims, archives, label
 repairs and escalations) beside its actions, and the Brain applies them before
 it hands the actions out.
 
+Until T5, the Brain applies the joins, released claims, moves, archives and
+label repairs, and the survey returns `notices: []` and `applied_defaults:
+[]`. Escalations for spent caps and orphans, gate notices, defaults and
+`/answer` comments come with T5, so an item waits at `ready-to-merge` under a
+`veto` or `approve` merge gate. The view doesn't read a PR's changed files
+yet, so every check applies, nor the heads that only merged the base, so such
+a head is checked again.
+
 A PR's `mergeable` isn't in GitHub's PR list, so the snapshot leaves it unset.
 The Brain reads it per PR for the items that have one, from T4.
 
@@ -318,14 +330,17 @@ triage, and `aif status` counts them.
   ledger first, then the labels, the session with its `git` block, project
   and labels on the factory host, the first message, the binding and the
   signed comment. A failure after the claim rolls it back. On start the Brain
-  finishes or rolls back each half-done dispatch, finding its session by its
-  `aif.claim` label ([brain.md](brain.md#failure-modes)). `GET /v1/sessions`
+  rolls back each half-done dispatch, finding its session by its `aif.claim`
+  label ([brain.md](brain.md#failure-modes)). `GET /v1/sessions`
   has no label filter, so the Brain lists its agents' sessions and reads the
   labels itself.
 - **Worktrees.** A build creates its branch with `base_branch`. The resume
-  and rework lanes take the item's branch again with `existing_branch: true`,
-  since a second create of the branch gives `400`. The worktree is the
-  session's `workspace`, `<clone>-worktrees/<branch with / as ->` (T0).
+  and rework lanes take the item's worktree again with `existing_worktree:
+  true` while it is there, and its branch with `existing_branch: true` once
+  it has gone, since a second create of the branch gives `400`. The worktree
+  is the session's `workspace`, `<clone>-worktrees/<branch with / as ->` (T0).
+  Archiving with `delete_worktree` keeps the branch, so a new branch counts
+  the lane's rolled-back claims too ([protocol.md](protocol.md#claims-and-worktrees)).
 - **Verdicts** bind to the head SHA. With no test checks, `in-review` goes to
   `ready-to-merge`; the test factories have one (D14).
 - **Notices** in M2 are escalations the survey opens (spent caps, orphans),
@@ -337,17 +352,21 @@ triage, and `aif status` counts them.
   answer. Asks work as in [protocol.md](protocol.md#asking-the-owner), with
   the Brain answering a pending ask over REST when the answer comes by comment
   or deadline.
-- **Chain kicks** start the tick when a transition makes work for a tick
-  lane, at most once a minute, with one retry after two minutes.
+- **Chain kicks** start the tick when a move makes work for a tick lane, at
+  most once a minute, with one retry after two minutes. There are none while
+  the factory is killed or draining, with `brain.chain_kick` off, or while the
+  tick is paused.
 
 ### Kill, drain and resume
 
 As in [brain.md](brain.md#kill-switch). The factory's sessions are those of
 its own agents, `<factory>-<role>`, found with `kind=any` so children come
 too. A session is in a turn while it is `running` and has no pending
-elicitation, or while it has a `background_task_count`: Omnigent 0.24 shows a
-wait on an ask as `running`, and a shell left in the background keeps going
-after the turn (T0). The hard kill interrupts children first, found with
+elicitation, or while it has background work: Omnigent 0.24 shows a wait on an
+ask as `running`, and a shell left in the background keeps going after the
+turn (T0). A listed session says so with `pending_elicitations_count` and
+`background_work_running`; one read alone with `pending_elicitations[]` and
+`background_task_count`. The hard kill interrupts children first, found with
 `child_sessions?descendants=true`, as interrupts don't cascade. The Brain
 resumes a drained factory by itself once it sees Omnigent go and come back,
 or when it restarts itself.
@@ -470,7 +489,7 @@ M1's checks, and:
 | Check | Fails when | Task |
 |---|---|---|
 | The Brain | its unit is missing or not running; `/healthz` doesn't answer `200` on `brain.listen`; `GET /api/status` names another factory; its `aif` isn't the venv's. Warns when it is killed or draining, with the reason. Checks nothing until `apply` has made it | T3 |
-| The Brain's `/mcp` | it refuses the `mcp` token, or lists other tools than the bundles name | T4 |
+| The Brain's `/mcp` | the env file has no `mcp` token; `/mcp` refuses it, as the agents send it; or `tools/list` lacks a tool an enabled role calls. Runs once the Brain answers as this factory's | T4 |
 | Names | also when another factory's registration has the Brain's port | T3 |
 
 The sandbox check stays as in M1, and warns with no sandbox (D16).
@@ -501,11 +520,11 @@ Each task is one PR, in this order. Each brings its tests and its docs.
 | T1 | Foundations: the tracker model and the GitHub adapter as the App, the trailer, the store, the Brain's config and the applied spec; the clients' new calls and their fakes; the dependencies (D7) | M | the adapter reads a snapshot of `t2check` for real, as the App |
 | T2 | The survey: `tick`, `release` and `janitor` modes, the checks first, caps, stalls and orphans, with the fixture snapshots | L | the fixture tests pass; the lanes and modes match protocol.md |
 | T3 | Brain v1: the app, the REST API, the page, status and reasons, the loops; step 15 and doctor's Brain check; `aif status` and `list` | L | `t2check`'s Brain runs under launchd, its page loads, and `aif status` and `list` show it |
-| T4 | The Factory MCP tools, dispatch, verdicts and chain kicks | L | on the Linux host a tick dispatches a builder for a test item, filed and labelled, and its verdicts move the item |
+| T4 | The Factory MCP tools, dispatch, verdicts and chain kicks; doctor's `/mcp` check; the tester's no-deploy branch (D2), brought forward from T8 for the run | L | on the Linux host a tick dispatches a builder for a test item, filed and labelled, and its verdicts move the item |
 | T5 | Notices and asks: the queue, the Inbox poll, `/answer` comments, deadlines, answering a pending ask; the merge and prod gates | M | a gate's notice and a worker's ask, each answered by button, comment and deadline, on the Linux host |
 | T6 | Kill, drain and resume; the control issue's halt; `aif drain` and `resume`; `apply` drains before it restarts the host; retire's open work and its stop through the Brain | M | done-when item 5's steps hold on a test factory, and retire lists the Brain's open work |
 | T7 | Credential checks, `aif apply --rotate` and `aif diagnose` | M | `--rotate databricks` and `tokens` work for real; a failed check shows `degraded` and clears |
-| T8 | The catalog for the canary: the tester's no-deploy branch (D2), the profile in the instructions, codex-native's tool names (T0), prompt fixes from T4–T7's runs, `aif first-light` | M | a canary on a test factory reaches `released` |
+| T8 | The catalog for the canary: the profile in the instructions, codex-native's tool names (T0), prompt fixes from T4–T7's runs, `aif first-light` | M | a canary on a test factory reaches `released` |
 | T9 | The done-when run, both factories, and the docs | M | the done-when list at the top holds; the docs match what was built |
 
 **T0's checks.** On the throwaway Omnigent 0.24 server, with a factory host

@@ -187,6 +187,22 @@ def test_sizes_on_claude_native() -> None:
     assert sizes["release"] < 9_500
 
 
+def test_a_tester_with_no_environment_runs_the_tests_in_its_worktree() -> None:
+    spec = _spec()
+    checks = [
+        check.model_copy(update={"environment": None}) if check.kind == "test" else check
+        for check in spec.pipeline.checks
+    ]
+    spec = spec.model_copy(update={"pipeline": spec.pipeline.model_copy(update={"checks": checks})})
+    text, _ = instructions(spec, roles(spec)["tester"], ACME.parent)
+    prompt = text.split("## Principles")[0]
+    assert "You run one PR\nhead's tests in your worktree." in prompt
+    assert "nothing to deploy or tear\n   down" in prompt
+    assert "Put each command you ran and the end of its output in the\n   findings." in prompt
+    assert "databricks bundle" not in prompt and "end-to-end" not in prompt
+    assert "\n4. " not in prompt
+
+
 def test_the_overlay_follows_the_prompt() -> None:
     by_role = _bundles()
     reviewer = by_role["reviewer"]
