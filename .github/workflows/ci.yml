@@ -25,4 +25,4 @@ jobs:
       - name: Types
         run: uv run mypy
       - name: Tests, with a real Omnigent server
-        run: uv run pytest --omnigent
+        run: uv run pytest --omnigent -n auto
