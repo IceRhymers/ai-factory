@@ -657,9 +657,7 @@ class Work:
                 },
                 conn=conn,
             )
-        listed = "\n".join(
-            f"- `{o['key']}`: {o['label']} ({_effect_text(o['effect'])})" for o in chosen
-        )
+        listed = options_text(chosen)
         by_comment = (
             " A directing human can answer with `/answer <option>`."
             if self.spec.escalation.answer_by_comment
@@ -769,7 +767,7 @@ class Work:
         said = f" {note}" if note else ""
         self.comment(
             n,
-            f"Answered `{option}` ({chosen['label']}){_answered_by(by)}: `blocked` → `{to}`."
+            f"Answered `{option}` ({chosen['label']}){answered_by(by)}: `blocked` → `{to}`."
             f"{dropped}{said}",
             event="answer",
             role=role,
@@ -1018,7 +1016,7 @@ def _deadline(value: str, now: datetime) -> datetime:
     return due
 
 
-def _answered_by(by: str) -> str:
+def answered_by(by: str) -> str:
     if by == "inbox":
         return " in the Inbox"
     if by == "default":
@@ -1042,7 +1040,12 @@ def _choice(question: Mapping[str, Any], chosen: Mapping[str, str], place: int) 
     return f"{chosen['key']}: {chosen['label']}"
 
 
-def _effect_text(effect: str) -> str:
+def options_text(options: Sequence[Mapping[str, str]]) -> str:
+    """An escalation's options as a comment's list, each with its effect."""
+    return "\n".join(f"- `{o['key']}`: {o['label']} ({effect_text(o['effect'])})" for o in options)
+
+
+def effect_text(effect: str) -> str:
     return {
         "resume": "carry on",
         "drop": "close it as not planned",

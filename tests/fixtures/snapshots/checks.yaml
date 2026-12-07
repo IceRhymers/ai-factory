@@ -55,7 +55,7 @@ cases:
     view: {kill: {mode: soft, reason: x}, host: {online: false}}
     expect: {go: false, reason: "killed (soft kill): x"}
 
-  - name: defaults due apply first, even when stopped
+  - name: defaults due apply first, even when stopped; one not posted has no deadline yet
     snapshot: {items: [{n: 1, state: blocked}, {n: 2, state: blocked}, {n: 3, state: blocked}]}
     view:
       kill: {mode: soft, reason: x}
@@ -63,6 +63,7 @@ cases:
         - {id: e2, item: 2, default: drop, deadline: 1m}
         - {id: e1, item: 1, default: hold, deadline: 2h}
         - {id: e3, item: 3, default: hold, deadline: +1h}
+        - {id: e4, item: 4, default: drop}
     expect:
       go: false
       reason: "killed (soft kill): x"

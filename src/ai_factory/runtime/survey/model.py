@@ -71,7 +71,8 @@ class OpenEscalation:
     id: str
     item: int
     default: str
-    deadline: datetime
+    deadline: datetime | None
+    """None while its notice waits to be posted."""
 
 
 @dataclass(frozen=True)

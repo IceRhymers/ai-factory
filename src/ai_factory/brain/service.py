@@ -21,6 +21,7 @@ from ai_factory.brain.automations import Automations
 from ai_factory.brain.config import Config
 from ai_factory.brain.dispatch import Dispatcher
 from ai_factory.brain.kick import Kicker
+from ai_factory.brain.notices import Notices
 from ai_factory.brain.status import Facts, decide
 from ai_factory.brain.store import Kill, Store
 from ai_factory.brain.surveys import Surveyor
@@ -82,6 +83,7 @@ class Brain:
         self._configure(config)
         self.viewer = Viewer(self)
         self.work = Work(self)
+        self.notices = Notices(self.work)
         self.surveyor = Surveyor(self.work)
         self.dispatcher = Dispatcher(self.work)
         self.kicker = Kicker(self)

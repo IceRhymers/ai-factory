@@ -29,8 +29,11 @@ CREDENTIALS = {"github": "the GitHub App", "inference": "the identity that runs 
 def defaults_due(view: View, now: datetime) -> tuple[DefaultDue, ...]:
     """Open escalations past their deadline, oldest first: their defaults apply
     before anything else."""
-    due = sorted((e for e in view.escalations if e.deadline <= now), key=lambda e: e.deadline)
-    return tuple(DefaultDue(e.id, e.item, e.default) for e in due)
+    due = sorted(
+        ((e.deadline, e) for e in view.escalations if e.deadline is not None and e.deadline <= now),
+        key=lambda pair: pair[0],
+    )
+    return tuple(DefaultDue(e.id, e.item, e.default) for _, e in due)
 
 
 def stopped(spec: FactorySpec, mode: Mode, snapshot: Snapshot, view: View) -> str | None:

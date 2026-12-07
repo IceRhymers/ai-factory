@@ -3,8 +3,8 @@ in the server's own event loop, each running its work in a worker thread, as
 the clients are synchronous. A loop that fails logs it and carries on at its
 next turn.
 
-T4 has the status loop and the chain kick's retry. The Inbox poll, the
-credential checks and the drain watch join them in T5 to T7.
+The status loop, the chain kick's retry and the Inbox poll (notices.py) run
+now. The credential checks and the drain watch join them in T6 and T7.
 """
 
 import asyncio
@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 
 STATUS_EVERY = 60.0
 """Seconds between the status loop's looks."""
+INBOX_EVERY = 60.0
+"""Seconds between the Inbox poll's looks."""
 
 
 @dataclass(frozen=True)

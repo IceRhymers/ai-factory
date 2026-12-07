@@ -1,16 +1,17 @@
 """`factory_survey`: the survey of the caller's mode, and the Brain applying
 what it returns (m2-plan.md, The survey in M2).
 
-The Brain reads the tracker and builds the view, runs the pure survey, then
-applies, in order: the items that join, the stalled and dead claims it
-releases, the moves that settle an item on its head's verdicts, the idle
-worker sessions it archives and the label repairs. A step that fails is logged
-and left for the next survey. Last it records the survey and its actions,
-which `factory_dispatch` takes by id.
-
-The escalations for spent caps and orphans, the gate notices, the defaults
-due and `/answer` comments come with T5, so `notices` and `applied_defaults`
-are empty for now.
+The Brain reads the tracker, then applies the owner's answers that wait
+(notices.py): the defaults due, even when the factory is killed, and unless it
+is killed, the presses recorded while it was and the `/answer` comments. It
+builds the view, runs the pure survey and applies the defaults it finds. When
+the survey goes, it applies, in order: the items that join, the stalled and
+dead claims it releases, the moves that settle an item on its head's verdicts,
+the idle worker sessions it archives, the label repairs, the questions for
+spent caps and orphans, and the gates' notices. A step that fails is logged
+and left for the next survey. The tick then hands out the queued notices as
+`notices[]`. Last it records the survey and its actions, which
+`factory_dispatch` takes by id.
 """
 
 import logging
@@ -19,7 +20,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from ai_factory.brain.view import with_pulls
-from ai_factory.brain.work import Caller, key
+from ai_factory.brain.work import Caller, ToolError, key
 from ai_factory.clients.http import HttpError
 from ai_factory.errors import AifError
 from ai_factory.runtime.survey import survey
@@ -51,12 +52,22 @@ class Surveyor:
         self.work.mode_of(caller, mode)
         brain = self.brain
         snapshot = brain.tracker.snapshot()
+        defaulted, changed = brain.notices.before(snapshot)
+        if changed:
+            snapshot = brain.tracker.snapshot()
         view = brain.viewer.view(snapshot, cast(Mode, mode))
         snapshot = with_pulls(snapshot, view, brain.tracker.pull)
         found = survey(cast(Mode, mode), brain.spec, snapshot, view, brain.now())
+        for due in found.defaults:
+            applied_default = brain.notices.default(due)
+            if applied_default is not None:
+                defaulted.append(applied_default)
         applied: dict[str, int] = {}
+        notices: list[dict[str, Any]] = []
         if found.go:
             applied = self.apply(found, snapshot)
+            if mode == "tick":
+                notices = brain.notices.hand_out(snapshot)
         survey_id = brain.store.record(
             "survey",
             role=caller.role,
@@ -68,28 +79,33 @@ class Surveyor:
                 "actions": len(found.actions),
                 "applied": applied,
                 "held": dict(found.held),
+                "notices": [n["topic"] for n in notices],
+                "applied_defaults": defaulted,
             },
         )
         ids = brain.store.save_actions(survey_id, [_row(a) for a in found.actions])
         return {
             "go": found.go,
             "reason": found.reason,
-            "notices": [],
+            "notices": notices,
             "actions": [_action(i, a) for i, a in zip(ids, found.actions, strict=True)],
             "counts": dict(found.counts),
-            "applied_defaults": [],
+            "applied_defaults": defaulted,
         }
 
     def apply(self, found: Survey, snapshot: Snapshot) -> dict[str, int]:
-        """Apply the survey's joins, unclaims, moves, archives and repairs;
-        returns how many of each it applied."""
+        """Apply the survey's joins, unclaims, moves, archives, repairs,
+        escalations and gate notices; returns how many of each it applied."""
         counts: Counter[str] = Counter()
         mode = found.mode
+        notices = self.brain.notices
         self._each(mode, counts, "joins", found.joins, lambda n: self._join(n, snapshot))
         self._each(mode, counts, "unclaims", found.unclaims, self._unclaim)
         self._each(mode, counts, "moves", found.moves, self._move)
         self._each(mode, counts, "archives", found.archives, self._archive)
         self._each(mode, counts, "repairs", found.repairs, self._repair)
+        self._each(mode, counts, "escalations", found.escalations, notices.escalate)
+        self._each(mode, counts, "gate_notices", found.gate_notices, notices.gate)
         return dict(counts)
 
     def _each(
@@ -104,7 +120,7 @@ class Surveyor:
             try:
                 if step(entry):
                     counts[name] += 1
-            except (HttpError, AifError) as error:
+            except (HttpError, AifError, ToolError) as error:
                 log.warning("the %s survey couldn't apply %s: %s", mode, entry, error)
 
     def _join(self, n: int, snapshot: Snapshot) -> bool:
