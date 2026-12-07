@@ -28,6 +28,7 @@ from ai_factory.clients.http import HttpError
 from ai_factory.errors import AifError
 from ai_factory.identity.credential import APP_ID, APP_KEY, INSTALLATION_ID, REPOS
 from ai_factory.provision import app as fa
+from ai_factory.provision import brain as fb
 from ai_factory.provision import databricks as fd
 from ai_factory.provision import envfile, registration
 from ai_factory.provision import github as gh
@@ -479,8 +480,9 @@ def _machine(ctx: Context) -> list[Row]:
     live = fh.HostLive(ctx, shutil.which)
     worktrees = paths.worktrees(ctx.spec.workspace.clone)
     rows = []
-    if paths.unit.exists():
-        rows.append(Row("unit", paths.unit_name, _tilde(ctx, paths.unit)))
+    for label, unit in ((paths.brain_unit_name, paths.brain_unit), (paths.unit_name, paths.unit)):
+        if unit.exists():
+            rows.append(Row("unit", label, _tilde(ctx, unit)))
     for kind, path in (("config", paths.config), ("data", paths.share)):
         entries = _entries(path, {live.clone, worktrees})
         if entries is not None:
@@ -745,11 +747,13 @@ def drain(ctx: Context, timeout: float = DRAIN, poll: float = DRAIN_POLL) -> Non
 
 
 def remove_machine(ctx: Context, keep: frozenset[str] = frozenset()) -> list[str]:
-    """Step 7: the factory host and its files, then the rest of the
+    """Step 7: the Brain, its unit and the applied spec; the factory host and
+    its files, with the Brain's store and log; then the rest of the
     factory's files on this machine, but for what `keep` names of
     MACHINE_KEEPS. Returns what it removed."""
     paths = ctx.paths
-    done = fh.retire(ctx, keep & HOST_KEEPS)
+    done = fb.retire(ctx)
+    done += fh.retire(ctx, keep & HOST_KEEPS)
     if "app_key" in keep:
         have = envfile.read(paths.env)
         if envfile.update(paths.env, {key: None for key in have if key not in APP_LINES}):

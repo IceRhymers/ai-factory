@@ -24,6 +24,7 @@ from ai_factory.errors import AifError
 from ai_factory.provision import envfile, retire
 from ai_factory.provision import host as fh
 from ai_factory.provision.app import AppProvider
+from ai_factory.provision.brain import BrainProvider
 from ai_factory.provision.context import Clients, Provider
 from ai_factory.provision.databricks import DatabricksProvider
 from ai_factory.provision.github import GitHubProvider
@@ -36,6 +37,7 @@ from ai_factory.provision.state import FILE
 from ai_factory.spec.load import load
 from ai_factory.spec.model import FactorySpec
 
+from fakes.brain import FakeBrain, Listener
 from fakes.browser import Browser
 from fakes.commands import Commands, Unit, databricks_file, plaintext, token_cache
 from fakes.databricks import FakeDatabricks, rule_set_name
@@ -50,6 +52,7 @@ ACME = ROOT / "examples" / "acme"
 VALID = ROOT / "tests" / "fixtures" / "specs" / "valid"
 GOLDEN = ROOT / "tests" / "golden" / "plans"
 M1_PLAN = ROOT / "docs" / "design" / "m1-plan.md"
+M2_PLAN = ROOT / "docs" / "design" / "m2-plan.md"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 SOURCE = f"https://github.com/example-org/ai-factory@{SHA}"
 SCOPES = ("repo", "read:org", "workflow")
@@ -180,8 +183,14 @@ class World:
     poll: float = 0.05
     sleeps: list[float] = field(default_factory=list)
     """What aif slept, in seconds: the clients' sleeps, which return at once."""
+    brains: dict[str, Listener] = field(default_factory=dict)
+    """The Brains that have answered, by `host:port`."""
+    squatters: dict[str, Listener] = field(default_factory=dict)
+    """What else listens, by `host:port`."""
+    brain: FakeBrain = field(init=False)
 
     def __post_init__(self) -> None:
+        self.brain = FakeBrain(self.brain_listener)
         self.commands.on_start = self._started
         self.commands.on_stop = self._stopped
         self.tools.mkdir(exist_ok=True)
@@ -226,9 +235,24 @@ class World:
     def paths_of(self, name: str) -> Paths:
         return Paths(name, self.home, self.platform)
 
+    def brain_listener(self, where: str) -> Listener | None:
+        """A factory's Brain answers on its `brain.listen` while its unit runs."""
+        for factory in self.factories.values():
+            paths = self.paths(factory)
+            unit = self.commands.units.get(paths.brain_unit_name)
+            if unit is None or not unit.running:
+                continue
+            listen = load(factory.spec).spec
+            if listen is not None and listen.brain.listen == where:
+                return self.brains.setdefault(where, Listener(factory.name, paths.venv))
+        return self.squatters.get(where)
+
     def _started(self, label: str) -> None:
         """The host signs in as its config names it."""
-        (factory,) = [f for f in self.factories.values() if self.paths(f).unit_name == label]
+        found = [f for f in self.factories.values() if self.paths(f).unit_name == label]
+        if not found:
+            return
+        (factory,) = found
         config = fh.load_config(self.paths(factory))
         host_id = fh.config_host_id(config)
         if config is not None and host_id is not None:
@@ -236,7 +260,10 @@ class World:
 
     def _stopped(self, label: str) -> None:
         """The host goes offline."""
-        (factory,) = [f for f in self.factories.values() if self.paths(f).unit_name == label]
+        found = [f for f in self.factories.values() if self.paths(f).unit_name == label]
+        if not found:
+            return
+        (factory,) = found
         config = fh.load_config(self.paths(factory))
         host_id = fh.config_host_id(config)
         if config is not None and host_id is not None:
@@ -254,6 +281,7 @@ class World:
                 "github": self.github.transport,
                 "databricks": self.databricks.transport,
                 "omnigent": self.omnigent.transport,
+                "brain": self.brain.transport,
             },
             github_token=lambda: self.github_token,
             databricks_token=lambda: self.databricks_token,
@@ -268,12 +296,19 @@ class World:
             DatabricksProvider(),
             HostProvider(login=self.login, which=self.which, timeout=self.timeout, poll=self.poll),
             OmnigentProvider(),
+            BrainProvider(timeout=self.timeout, poll=self.poll),
         ]
 
     def machine(self) -> Machine:
         system = System(self.tmp, "alice", self.commands)
         return Machine(
-            self.home, self.platform, self.providers(), self.clients, system, lambda: None
+            self.home,
+            self.platform,
+            self.providers(),
+            self.clients,
+            system,
+            lambda: None,
+            {"brain": self.brain.transport},
         )
 
     def aif(self, factory: Factory, *args: str) -> Result:
@@ -383,8 +418,8 @@ def _owned(world: World, factory: Factory, *snapshots: dict[Thing, Any]) -> set[
             if kind == "session" and value["agent_id"] in agents:
                 owned.add((kind, thing_id))
     paths = world.paths(factory)
-    owned.add(("unit", paths.unit_name))
-    mine = (*paths.private_dirs(), paths.unit, factory.root)
+    owned |= {("unit", paths.unit_name), ("unit", paths.brain_unit_name)}
+    mine = (*paths.private_dirs(), paths.unit, paths.brain_unit, factory.root)
     for snapshot in snapshots:
         for kind, path in snapshot:
             if kind == "file" and any(Path(path).is_relative_to(top) for top in mine):
@@ -402,7 +437,8 @@ def _applied_alone(world: World, factory: Factory, *args: str) -> Result:
     others = (before.keys() | after.keys()) - owned
     touched = sorted(thing for thing in others if before.get(thing) != after.get(thing))
     assert touched == []
-    assert set(world.commands.starts[starts:]) <= {world.paths(factory).unit_name}
+    paths = world.paths(factory)
+    assert set(world.commands.starts[starts:]) <= {paths.unit_name, paths.brain_unit_name}
     return result
 
 
@@ -464,13 +500,13 @@ def test_the_golden_plans(world: World, name: str, update_golden: bool) -> None:
     )
 
 
-def test_the_m1_plans_sample(world: World) -> None:
-    """The M1 plan's sample is acme's plan on a Mac, from nothing, as a
+def test_the_m2_plans_sample(world: World) -> None:
+    """The M2 plan's sample is acme's plan on a Mac, from nothing, as a
     workspace user who isn't an admin."""
     found = re.search(
         r"`aif plan` for the acme example, from nothing, as a workspace user who isn't\s+"
         r"an admin:\n\n```\n(.*?)```\n",
-        M1_PLAN.read_text(encoding="utf-8"),
+        M2_PLAN.read_text(encoding="utf-8"),
         re.DOTALL,
     )
     assert found is not None
@@ -526,6 +562,12 @@ def test_the_first_apply_makes_everything(world: World, name: str) -> None:
         f"{sample.prefix} · {phase}" for phase in PHASES
     )
     assert omnigent.tasks and {t["state"] for t in omnigent.tasks.values()} == {"paused"}
+
+    # the Brain, on the applied spec, under launchd
+    assert paths.brain_unit.name == f"ai-factory-{name}.plist"
+    assert world.commands.unit(paths.brain_unit_name) == Unit(loaded=True, running=True)
+    assert paths.brain_spec.read_bytes() == factory.spec.read_bytes()
+    assert state["brain"]["service"][paths.brain_unit_name]["listen"] == "127.0.0.1:6790"
 
 
 @pytest.mark.parametrize("name", SAMPLES)
@@ -697,15 +739,19 @@ def test_prune_deletes_only_what_the_spec_dropped(world: World) -> None:
     }
     acme.drop("janitor")
     plan = world.plan(acme, "--detailed-exitcode")
-    assert plan.exit_code == 0, plan.output
-    assert plan.stdout.splitlines()[0] == "acme: 3 to delete with --prune, 6 later (M4)"
+    assert plan.exit_code == 2, plan.output
+    first = "acme: 1 to update, 3 to delete with --prune, 7 later (M4)"
+    assert plan.stdout.splitlines()[0] == first
 
-    # nothing is deleted without --prune
+    # nothing is deleted without --prune: the Brain reloads the applied spec
     before = _things(world)
     result = world.applied(acme)
-    assert result.stdout.splitlines()[-1] == "Nothing to do."
+    assert _ran(result) == ["brain: ~ service ai-factory-acme"]
+    assert world.brain.reloads == ["127.0.0.1:6790"]
     after = _things(world)
-    assert sorted(t for t in before.keys() | after.keys() if before.get(t) != after.get(t)) == []
+    brain = world.paths(acme).brain_spec.parent
+    changed = {t for t in before.keys() | after.keys() if before.get(t) != after.get(t)}
+    assert changed and all(Path(path).is_relative_to(brain) for _, path in changed)
 
     result = world.applied(acme, "--prune")
     assert _ran(result) == [
@@ -720,6 +766,126 @@ def test_prune_deletes_only_what_the_spec_dropped(world: World) -> None:
     labels = world.github.repos["acme/acme-monorepo"].labels
     assert len(labels) == 34 and "role:janitor" not in {label["name"] for label in labels.values()}
     assert world.plan(acme, "--detailed-exitcode").exit_code == 0
+
+
+# the Brain
+
+
+def _brain_rows(result: Result) -> list[str]:
+    lines = result.stdout.splitlines()
+    return lines[lines.index("brain") + 1 :] if "brain" in lines else []
+
+
+def test_aif_status_and_list_ask_the_brain(world: World) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    status = world.aif(acme, "status")
+    assert status.exit_code == 0, status.output
+    lines = status.stdout.splitlines()
+    assert lines[0] == "acme: idle: no ready items"
+    assert "  spend         not measured until M4" in lines
+    assert "  brain         http://127.0.0.1:6790" in lines
+    said = json.loads(world.aif(acme, "status", "--json").stdout)
+    assert (said["factory"], said["status"]) == ("acme", "idle")
+
+    listed = runner.invoke(cli, ["list"], obj=world.machine())
+    assert listed.exit_code == 0, listed.output
+    (row,) = listed.stdout.splitlines()
+    assert row.split() == [
+        "acme",
+        f"{acme.root}",
+        "http://127.0.0.1:6790",
+        "idle:",
+        "no",
+        "ready",
+        "items",
+    ]
+
+    # a Brain that doesn't answer is down, and status fails
+    world.commands.unit(world.paths(acme).brain_unit_name).running = False
+    (row,) = json.loads(runner.invoke(cli, ["list", "--json"], obj=world.machine()).stdout)
+    assert row["status"] == "down"
+    assert row["reason"].startswith("the Brain can't be reached: ")
+    failed = world.aif(acme, "status")
+    assert failed.exit_code == 1
+    assert failed.stderr.startswith(
+        "error: acme's Brain at http://127.0.0.1:6790 can't be reached: "
+    )
+    by_name = runner.invoke(cli, ["status", "--factory", "nope"], obj=world.machine())
+    assert by_name.exit_code == 1
+    assert by_name.stderr.startswith("error: nope isn't registered on this machine")
+
+
+def test_a_stopped_brain_is_started_and_a_moved_one_restarted(world: World) -> None:
+    acme = world.add("acme")
+    world.applied(acme)
+    label = world.paths(acme).brain_unit_name
+    world.commands.unit(label).running = False
+    assert _brain_rows(world.plan(acme))[0].split(None, 3)[3] == "starts the Brain"
+    starts = len(world.commands.starts)
+    world.applied(acme)
+    assert world.commands.starts[starts:] == [label]
+
+    text = acme.spec.read_text()
+    acme.spec.write_text(text.replace("listen: 127.0.0.1:6790", "listen: 127.0.0.1:6795"))
+    row = _brain_rows(world.plan(acme))[0]
+    assert row.split(None, 3)[3] == "the applied spec, brain.listen; restarts the Brain"
+    starts = len(world.commands.starts)
+    world.applied(acme)
+    assert world.commands.starts[starts:] == [label]
+    assert world.plan(acme, "--detailed-exitcode").exit_code == 0
+
+
+def test_the_brains_port_must_be_its_own(world: World) -> None:
+    acme, solo = world.add("acme"), world.add("solo")
+    world.applied(acme)
+    failed = world.plan(solo)
+    assert failed.exit_code == 1
+    assert "error: acme's Brain has port 6790 already (http://127.0.0.1:6790)" in failed.stderr
+
+    world.squatters["127.0.0.1:6791"] = Listener(None)
+    with solo.spec.open("a") as spec:
+        spec.write("brain:\n  listen: 127.0.0.1:6791\n")
+    failed = world.plan(solo)
+    assert failed.exit_code == 1
+    assert "error: something else listens on 127.0.0.1:6791, not solo's Brain" in failed.stderr
+    world.squatters["127.0.0.1:6791"] = Listener("acme")
+    assert world.plan(solo).exit_code == 1
+    del world.squatters["127.0.0.1:6791"]
+    world.applied(solo)
+
+
+def test_apply_waits_for_the_brains_health(world: World) -> None:
+    acme = world.add("acme")
+    world.brains["127.0.0.1:6790"] = Listener("acme", world.paths(acme).venv, healthy=False)
+    failed = world.apply(acme)
+    assert failed.exit_code == 1
+    assert "error: the Brain didn't answer /healthz with 200 within 2 seconds" in failed.stderr
+    world.brains["127.0.0.1:6790"].healthy = True
+    world.applied(acme)
+
+
+def test_the_brain_under_systemd(world: World) -> None:
+    world.platform = "linux"
+    acme = world.add("acme")
+    world.applied(acme)
+    paths = world.paths(acme)
+    assert paths.brain_unit.name == "ai-factory-acme.service"
+    unit = paths.brain_unit.read_text()
+    assert "Description=ai-factory: acme's Brain\n" in unit
+    assert "brain serve --factory acme" in unit
+    assert world.commands.unit(paths.brain_unit_name) == Unit(loaded=True, running=True)
+    assert world.plan(acme, "--detailed-exitcode").exit_code == 0
+
+    _listed(world, acme)
+    done = _carried_out(_retired(world, acme))
+    machine = done[done.index("7. machine") + 1 : done.index("8. github")]
+    assert machine[:2] == [
+        "  the Brain's systemd unit, ~/.config/systemd/user/ai-factory-acme.service",
+        "  ~/.config/ai-factory/acme/brain",
+    ]
+    assert world.commands.unit(paths.brain_unit_name) == Unit(loaded=False, running=False)
+    assert not paths.brain_unit.exists() and not paths.brain_spec.exists()
 
 
 # retire
@@ -913,7 +1079,8 @@ def test_retire_takes_the_factory_down_to_what_stays(world: World, name: str) ->
     left = {(kind, thing_id) for kind, thing_id in owned & after.keys() if kind != "file"}
     assert {kind for kind, _ in left} == {"repo", "app", "host", "unit"}
     assert after["host", host_id]["status"] == "offline"
-    assert world.commands.unit(world.paths(factory).unit_name) == Unit(loaded=False, running=False)
+    for label in (world.paths(factory).unit_name, world.paths(factory).brain_unit_name):
+        assert world.commands.unit(label) == Unit(loaded=False, running=False)
     assert world.commands.starts[starts:] == []
     assert [path for path in world.home.rglob("*") if path.is_file()] == []
     assert not any(i.app_id == app.id for i in world.github.installations.values())
@@ -1324,6 +1491,8 @@ def test_two_factories_and_your_own_things(world: World) -> None:
     other's things, or yours: retire only unfiles your chat from the
     factory's project."""
     acme, solo = world.add("acme"), world.add("solo")
+    with solo.spec.open("a") as spec:
+        spec.write("brain:\n  listen: 127.0.0.1:6791\n")
     yours = _yours(world)
     _applied_alone(world, acme)
 

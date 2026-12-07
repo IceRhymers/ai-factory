@@ -229,7 +229,7 @@ provider `brain` for `--only`, last, after `omnigent`.
 
 ```
 acme: running: 1 building, 1 in review
-  automations   tick on (every 15 min, 10:45 ok) · release on · janitor on · intake later (M4)
+  automations   tick on (every 15 min, 10:45 ok) · intake later (M4) · clarify later (M4) · release on · janitor on
   items         ready 2 · building 1 · in-review 1 · blocked 1
   waiting       1 notice · 0 questions
   credentials   github ok · databricks ok (expires 2028-11-30)
@@ -247,12 +247,18 @@ As [brain.md](brain.md) has it, with these limits:
   switch them on.
 - **Auth.** `/mcp` needs the `mcp` token. The page and the REST API need no
   token in M2: they listen on `127.0.0.1`, and an agent on the same Unix user
-  can read the `control` token anyway (D8).
+  can read the `control` token anyway (D8). Two guards keep a web page in the
+  browser from using them: a request whose `Host` isn't `brain.listen`,
+  `localhost` or `127.0.0.1` gets `400`, and a change without the header
+  `X-AIF-Request: 1` gets `403`.
 - **The store** has brain.md's tables but `spend`. Ledger rows that touch an
   item also post the signed comment with its trailer, so a later `aif brain
   rebuild` can work from them (D15).
 - **The loops**: the Inbox poll, the chain kick's retry, the credential
-  checks and the drain watch. The spend reconcile is M4's.
+  checks, the drain watch and the status, each with the task that brings its
+  calls: the status in T3, the chain kick's retry in T4, the Inbox poll in T5,
+  the drain watch in T6 and the credential checks in T7. The spend reconcile
+  is M4's.
 - **What it reads** is the spec as last applied, which `apply` writes beside
   the registration, not the checkout's `factory.yaml` (D6). `POST
   /api/reload` reads it again.
@@ -379,17 +385,49 @@ other step is as M1 built it.
 | 14 | Automations | as in M1; created paused, and while the factory is killed, added to the Brain's snapshot. M4's modes stay paused | as in M1 | T3 |
 | 15 | Brain | the applied spec, `~/.config/ai-factory/<factory>/brain/spec.yaml`, with the factory repo's roles it names; the unit `ai-factory-<factory>`, running `<venv>/bin/aif brain serve --factory <factory>` with the host's environment; then start it and wait up to 60 seconds for `/healthz`. A changed spec is `POST /api/reload`. A changed venv or unit restarts the Brain, which needs no drain: the factory host is a service of its own. The plan stops on a port another factory uses or something else listens on | 6: the tokens; 7: the unit, the applied spec and the store | T3 |
 
-`plan` shows step 15 and the budget, which is M4's (D5). For acme, from
-nothing, the sample in [M1's plan](m1-plan.md#commands) gains:
+`plan` shows step 15 and the budget, which is M4's (D5). Every other row is
+M1's.
+
+`aif plan` for the acme example, from nothing, as a workspace user who isn't
+an admin:
 
 ```
+acme: 34 to create, 1 waiting on someone else, 7 later (M4)
+
+github
+  + repo          acme/acme-factory        private; factory.yaml and the rendered tree
+  + repo          acme/acme-monorepo       from dab-python, databricks-app-fastapi
+  + labels        acme/acme-monorepo       35 labels
+  + issue         acme/acme-monorepo       the control issue, pinned
+  + rulesets      acme/acme-factory        ai-factory (main)
+  + rulesets      acme/acme-monorepo       ai-factory (main), ai-factory-tags (v*)
+  + settings      acme/acme-monorepo       squash only; delete branches on merge
+  · environments  staging, prod            later (M4)
+  · workflow      deploy.yml               later (M4)
+app
+  + github app    acme-factory             in the browser, as an owner of acme or an App manager
+  + installation  acme-factory             on acme-factory and acme-monorepo only
+databricks
+  ! principal     acme-factory             needs a workspace admin (below)
+  + secret        acme-factory             for 730 days, in the profile acme-factory
+  · principals    acme-staging, acme-prod  later (M4)
+  · grants        dev catalog, usage view  later (M4)
+  · rate limits   strong, fast             later (M4)
+  · connections   slack, jira, glean       later (M4)
+host
+  + host          acme                     clone, HOME, host.env, Omnigent config, launchd unit
+omnigent
+  + agents        acme-foreman             and 12 more
+  + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
+  + automations   acme:tick                and 4 more; paused
 brain
   + service       ai-factory-acme          127.0.0.1:6790; the applied spec; launchd unit
   · budget        limits.budget            later (M4)
-```
 
-and its summary becomes `acme: 34 to create, 1 waiting on someone else, 7
-later (M4)`. T3 moves the test that checks the sample to this plan.
+Waiting on someone else:
+  principal acme-factory: ask a workspace admin to create the service principal acme-factory, with the workspace-consume entitlement, and to make you its manager
+    https://acme.cloud.databricks.com/settings/workspace/identity-and-access/service-principals
+```
 
 ## Machine paths
 
@@ -431,7 +469,8 @@ M1's checks, and:
 
 | Check | Fails when | Task |
 |---|---|---|
-| The Brain | its unit is missing or not running; `/healthz` doesn't answer `200` on `brain.listen`; `GET /api/status` names another factory; its `aif` isn't the venv's; `/mcp` refuses the `mcp` token, or lists other tools than the bundles name. Warns when it is killed or draining, with the reason. Checks nothing until `apply` has made it | T3 |
+| The Brain | its unit is missing or not running; `/healthz` doesn't answer `200` on `brain.listen`; `GET /api/status` names another factory; its `aif` isn't the venv's. Warns when it is killed or draining, with the reason. Checks nothing until `apply` has made it | T3 |
+| The Brain's `/mcp` | it refuses the `mcp` token, or lists other tools than the bundles name | T4 |
 | Names | also when another factory's registration has the Brain's port | T3 |
 
 The sandbox check stays as in M1, and warns with no sandbox (D16).

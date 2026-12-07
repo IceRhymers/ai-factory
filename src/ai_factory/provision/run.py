@@ -23,6 +23,7 @@ from ai_factory.doctor.system import System
 from ai_factory.errors import AifError
 from ai_factory.provision import registration
 from ai_factory.provision.app import AppProvider
+from ai_factory.provision.brain import BrainProvider
 from ai_factory.provision.context import Clients, Context, Provider, Waiting
 from ai_factory.provision.databricks import DatabricksProvider
 from ai_factory.provision.github import GitHubProvider
@@ -43,13 +44,14 @@ WAITING = 3
 
 
 def providers() -> list[Provider]:
-    """The providers this aif has. Each M1 task adds its own."""
+    """The providers this aif has, in apply order."""
     return [
         GitHubProvider(),
         AppProvider(),
         DatabricksProvider(),
         HostProvider(),
         OmnigentProvider(),
+        BrainProvider(),
     ]
 
 

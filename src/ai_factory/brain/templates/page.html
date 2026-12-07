@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ display }}: {{ s.status }}</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #ddd; }
+  h1 { font-size: 1.3rem; margin: 0 0 .4rem; }
+  .status { font-weight: 600; padding: .1rem .5rem; border-radius: .3rem; background: #eee; }
+  .running { background: #d8f5d8; } .idle { background: #eee; } .waiting { background: #fff3c4; }
+  .held, .degraded, .draining { background: #ffe0b8; } .down, .killed { background: #ffd0d0; }
+  .reason { margin: .5rem 0 1.2rem; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 1.2rem; }
+  th, td { text-align: left; padding: .25rem .5rem; border-bottom: 1px solid #f0f0f0; }
+  th { font-weight: 600; color: #555; }
+  dl { display: grid; grid-template-columns: 9rem 1fr; gap: .3rem .8rem; }
+  dt { color: #555; } dd { margin: 0; }
+  button { font: inherit; }
+  .later { color: #888; }
+  #error { color: #a00; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ display }}</h1>
+  <span class="status {{ s.status }}">{{ s.status }}</span>
+</header>
+<p class="reason">{{ s.reason }}</p>
+{% if s.killed %}
+<p>Killed ({{ s.killed.mode }}) at {{ clock(s.killed.at) }} by {{ s.killed.source }}: {{ s.killed.reason }}</p>
+{% endif %}
+<p id="error" role="alert"></p>
+
+<table>
+  <thead><tr><th>Automation</th><th>Schedule</th><th>Last run</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {% for a in s.automations %}
+    <tr>
+      <td>{{ a.key }}</td>
+      <td>{{ a.schedule }}</td>
+      <td>{% if a.last_run %}{{ clock(a.last_run.at) }} {{ a.last_run.status }}{% endif %}</td>
+      {% if a.later %}
+      <td class="later" colspan="2">{{ a.later }}</td>
+      {% elif not a.task_id %}
+      <td class="later" colspan="2">not applied</td>
+      {% else %}
+      <td><button data-key="{{ a.key }}" data-state="{{ 'paused' if a.state == 'active' else 'active' }}" class="switch">{{ 'on' if a.state == 'active' else 'off' }}</button></td>
+      <td><button data-key="{{ a.key }}" class="run" title="Run now"{% if s.killed %} disabled{% endif %}>&#9654;</button></td>
+      {% endif %}
+    </tr>
+  {% else %}
+    <tr><td colspan="5">Omnigent can't be reached, so the automations aren't shown.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<dl>
+  <dt>Items</dt>
+  <dd>{% for state, n in items %}{{ state }} {{ n }}{% if not loop.last %} · {% endif %}{% else %}none{% endfor %}</dd>
+  <dt>Waiting on you</dt>
+  <dd>{{ s.waiting.notices }} notice{{ '' if s.waiting.notices == 1 else 's' }} · {{ s.waiting.questions }} question{{ '' if s.waiting.questions == 1 else 's' }}</dd>
+  <dt>Spend today</dt>
+  <dd>not measured until M4</dd>
+  <dt>Credentials</dt>
+  <dd>{% for c in s.credentials %}{{ c.key }} {{ c.status }}{% if c.expires_at %} ({{ c.expires_at[:10] }}){% endif %}{% if c.owner %} ({{ c.owner }}){% endif %}{% if not loop.last %} · {% endif %}{% else %}not checked until T7's checks run{% endfor %}</dd>
+  <dt>Recent</dt>
+  <dd>{% for r in s.recent[:5] %}{{ clock(r.at) }} {{ r.event }}{% if r.item %} #{{ r.item }}{% endif %}{% if r.role %} {{ r.role }}{% endif %}{% if not loop.last %} · {% endif %}{% else %}nothing yet{% endfor %}</dd>
+  {% if others %}
+  <dt>Other factories here</dt>
+  <dd>{% for o in others %}<a href="{{ o.brain }}">{{ o.factory }}</a> {{ o.status }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+  {% endif %}
+</dl>
+
+<script>
+  async function send(method, path, body) {
+    const response = await fetch(path, {
+      method,
+      headers: {"Content-Type": "application/json", "{{ header }}": "1"},
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const said = await response.json().catch(() => ({}));
+      document.getElementById("error").textContent = said.detail || `${method} ${path}: ${response.status}`;
+      return;
+    }
+    location.reload();
+  }
+  for (const button of document.querySelectorAll("button.switch")) {
+    button.addEventListener("click", () =>
+      send("PUT", `/api/automations/${button.dataset.key}/state`, {state: button.dataset.state}));
+  }
+  for (const button of document.querySelectorAll("button.run")) {
+    button.addEventListener("click", () => send("POST", `/api/automations/${button.dataset.key}/run`));
+  }
+  setTimeout(() => location.reload(), 60000);
+</script>
+</body>
+</html>

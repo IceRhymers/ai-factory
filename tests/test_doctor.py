@@ -27,6 +27,7 @@ from ai_factory.provision.state import State
 from ai_factory.spec.load import load
 from ai_factory.spec.model import FactorySpec
 
+from fakes.brain import FakeBrain, Listener
 from fakes.databricks import WORKSPACE, FakeDatabricks
 from fakes.github import FakeGitHub
 from fakes.omnigent import Agent, FakeOmnigent
@@ -81,6 +82,8 @@ class World:
     commands: dict[tuple[str, ...], command.Result] = field(default_factory=dict)
     real_omnigent: bool = False
     """Whether to call the spec's Omnigent server, not the fake."""
+    brains: dict[str, Listener] = field(default_factory=dict)
+    """What answers on each `host:port` as the Brain fake has it."""
 
     @property
     def spec(self) -> Path:
@@ -118,6 +121,7 @@ class World:
                 "github": self.github.transport,
                 "databricks": self.databricks.transport,
                 **({} if self.real_omnigent else {"omnigent": self.omnigent.transport}),
+                "brain": FakeBrain(self.brains.get).transport,
             },
             run=self.run,
             databricks_config=self.home / ".databrickscfg",
@@ -174,7 +178,9 @@ class World:
             text = re.sub(r"^  owner: \S+$", f"  owner: {owner}", text, count=1, flags=re.M)
         (repo / "factory.yaml").write_text(text + extra)
         paths = Paths(name, self.home, self.platform)
-        registration.register(paths, Registration(name, repo, "http://127.0.0.1:6790"))
+        listen = re.search(r"^  listen: (\S+)$", extra, re.M)
+        brain = f"http://{listen[1] if listen else '127.0.0.1:6790'}"
+        registration.register(paths, Registration(name, repo, brain))
         return repo
 
 
@@ -1128,3 +1134,95 @@ def test_system_memory(tmp_path: Path) -> None:
     limit.write_text(f"{2 * GB}\n")
     assert system.memory() == 2 * GB
     assert System(tmp_path, "alice", physical_memory=lambda: None).memory() == 2 * GB
+
+
+# the Brain
+
+
+def _brain_up(world: World) -> Paths:
+    """The Brain's unit, enabled and active, and the Brain answering."""
+    paths = Paths("mini", world.home, world.platform)
+    paths.brain_unit.parent.mkdir(parents=True, exist_ok=True)
+    paths.brain_unit.write_text("[Unit]\n")
+    unit = "ai-factory-mini.service"
+    world.say(("systemctl", "--user", "is-enabled", unit), "enabled\n")
+    world.say(("systemctl", "--user", "is-active", unit), "active\n")
+    world.brains["127.0.0.1:6790"] = Listener("mini", paths.venv)
+    world.listening = {6790}
+    return paths
+
+
+def test_no_brain_until_apply_makes_it(world: World) -> None:
+    assert world.found("brain") == []
+
+
+def test_a_running_brain(world: World) -> None:
+    _brain_up(world)
+    assert world.found("brain") == [
+        ("pass", "the Brain answers on http://127.0.0.1:6790: idle: no ready items")
+    ]
+    assert world.found("names")[0] == (
+        "pass",
+        "no other factory on this machine uses mini's project prefix, host or port, "
+        "and only its own Brain listens on port 6790",
+    )
+
+
+def test_a_killed_or_draining_brain_warns(world: World) -> None:
+    _brain_up(world)
+    listener = world.brains["127.0.0.1:6790"]
+    listener.killed = {"mode": "soft", "reason": "spend", "source": "aif"}
+    assert world.found("brain")[0] == ("warn", "the factory is killed (soft): spend")
+    listener.killed = None
+    listener.status, listener.reason = "draining", "1 session still running"
+    assert world.found("brain")[0] == ("warn", "the factory is draining: 1 session still running")
+
+
+def test_a_brain_that_isnt_running(world: World) -> None:
+    paths = _brain_up(world)
+    world.say(("systemctl", "--user", "is-active", "ai-factory-mini.service"), "inactive\n", 3)
+    assert world.found("brain") == [
+        ("fail", "systemd has the Brain's unit, ai-factory-mini, but the Brain isn't running")
+    ]
+    world.say(("systemctl", "--user", "is-enabled", "ai-factory-mini.service"), "disabled\n", 1)
+    assert world.found("brain") == [
+        ("fail", "systemd doesn't enable the Brain's unit, ai-factory-mini")
+    ]
+    paths.brain_unit.unlink()
+    paths.brain_spec.parent.mkdir(parents=True)
+    paths.brain_spec.write_text("")
+    assert world.found("brain") == [("fail", f"the Brain has no systemd unit, {paths.brain_unit}")]
+
+
+def test_a_brain_that_doesnt_answer_as_its_own(world: World) -> None:
+    paths = _brain_up(world)
+    del world.brains["127.0.0.1:6790"]
+    (found,) = world.found("brain")
+    assert found[0] == "fail"
+    assert found[1].startswith("the Brain doesn't answer on http://127.0.0.1:6790: ")
+    world.brains["127.0.0.1:6790"] = Listener("other", paths.venv)
+    assert world.found("brain") == [
+        ("fail", "the Brain on http://127.0.0.1:6790 is 'other''s, not mini's")
+    ]
+    assert world.found("names")[0][0] == "fail"
+
+
+def test_an_unhealthy_brain_from_another_venv(world: World) -> None:
+    _brain_up(world)
+    listener = world.brains["127.0.0.1:6790"]
+    listener.healthy, listener.prefix = False, world.home / "elsewhere"
+    assert world.found("brain") == [
+        ("fail", "the Brain's /healthz answers 503: Omnigent: connection refused"),
+        (
+            "fail",
+            f"the Brain runs from {world.home / 'elsewhere'}, not the factory host's venv, "
+            f"{Paths('mini', world.home, world.platform).venv}",
+        ),
+    ]
+
+
+def test_another_registration_on_the_brains_port(world: World) -> None:
+    repo = world.register("other", "minimal", "omnigent:\n  project_prefix: x\n  host: x\n")
+    (repo / "factory.yaml").write_text("spec_version: 1\n")
+    found = world.found("names")
+    assert found[1] == ("fail", "other's Brain uses port 6790 too")

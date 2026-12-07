@@ -1,5 +1,5 @@
 $ aif plan
-acme: 34 to create, 6 later (M4)
+acme: 35 to create, 7 later (M4)
 
 github
   + repo          acme/acme-factory        private; factory.yaml and the rendered tree
@@ -27,6 +27,9 @@ omnigent
   + agents        acme-foreman             and 12 more
   + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
   + automations   acme:tick                and 4 more; paused
+brain
+  + service       ai-factory-acme          127.0.0.1:6790; the applied spec; launchd unit
+  · budget        limits.budget            later (M4)
 
 $ aif plan --only github
 acme: 7 to create, 2 later (M4)
@@ -75,10 +78,17 @@ omnigent
   ! projects     Acme · Build  and 2 more; waiting on github
   ! automations  acme:tick     and 4 more; paused; waiting on github
 
+$ aif plan --only brain
+acme: 1 waiting on github, 1 later (M4)
+
+brain
+  ! service  ai-factory-acme  127.0.0.1:6790; the applied spec; launchd unit; waiting on github
+  · budget   limits.budget    later (M4)
+
 $ aif plan --json
 {
   "factory": "acme",
-  "summary": "acme: 34 to create, 6 later (M4)",
+  "summary": "acme: 35 to create, 7 later (M4)",
   "has_changes": true,
   "changes": [
     {
@@ -520,12 +530,34 @@ $ aif plan --json
       "link": null,
       "after": null,
       "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "service",
+      "name": "ai-factory-acme",
+      "action": "create",
+      "detail": "127.0.0.1:6790; the applied spec; launchd unit",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "budget",
+      "name": "limits.budget",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
     }
   ]
 }
 
 $ aif apply --yes
-acme: 34 to create, 6 later (M4)
+acme: 35 to create, 7 later (M4)
 
 github
   + repo          acme/acme-factory        private; factory.yaml and the rendered tree
@@ -553,6 +585,9 @@ omnigent
   + agents        acme-foreman             and 12 more
   + projects      Acme · Plan              and 3 more; "+" in Plan starts acme-intake in the clone
   + automations   acme:tick                and 4 more; paused
+brain
+  + service       ai-factory-acme          127.0.0.1:6790; the applied spec; launchd unit
+  · budget        limits.budget            later (M4)
 github: + repo acme/acme-factory
 github: + repo acme/acme-monorepo
 github: + labels acme/acme-monorepo
@@ -589,10 +624,11 @@ omnigent: + automation acme:intake
 omnigent: + automation acme:clarify
 omnigent: + automation acme:release
 omnigent: + automation acme:janitor
-Applied 34 changes to acme.
+brain: + service ai-factory-acme
+Applied 35 changes to acme.
 
 $ aif plan
-acme: 6 later (M4)
+acme: 7 later (M4)
 
 github
   · environments  staging, prod            later (M4)
@@ -602,6 +638,8 @@ databricks
   · grants        dev catalog, usage view  later (M4)
   · rate limits   strong, fast             later (M4)
   · connections   slack, jira, glean       later (M4)
+brain
+  · budget        limits.budget            later (M4)
 
 $ aif plan --only github
 acme: 2 later (M4)
@@ -628,10 +666,16 @@ acme: no changes
 $ aif plan --only omnigent
 acme: no changes
 
+$ aif plan --only brain
+acme: 1 later (M4)
+
+brain
+  · budget  limits.budget  later (M4)
+
 $ aif plan --json
 {
   "factory": "acme",
-  "summary": "acme: 6 later (M4)",
+  "summary": "acme: 7 later (M4)",
   "has_changes": false,
   "changes": [
     {
@@ -1073,6 +1117,28 @@ $ aif plan --json
       "link": null,
       "after": null,
       "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "service",
+      "name": "ai-factory-acme",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "budget",
+      "name": "limits.budget",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
     }
   ]
 }

@@ -1,5 +1,5 @@
 $ aif plan
-solo: 26 to create, 1 to update
+solo: 27 to create, 1 to update, 1 later (M4)
 
 github
   + repo          dana/solo-factory  public; factory.yaml and the rendered tree
@@ -21,6 +21,9 @@ omnigent
   + agents        solo-foreman       and 6 more
   + projects      solo · Plan        and 3 more
   + automations   solo:tick          and 3 more; paused
+brain
+  + service       ai-factory-solo    127.0.0.1:6790; the applied spec; launchd unit
+  · budget        limits.budget      later (M4)
 
 $ aif plan --only github
 solo: 6 to create, 1 to update
@@ -62,10 +65,17 @@ omnigent
   ! projects     solo · Plan   and 3 more; waiting on github
   ! automations  solo:tick     and 3 more; paused; waiting on github
 
+$ aif plan --only brain
+solo: 1 waiting on github, 1 later (M4)
+
+brain
+  ! service  ai-factory-solo  127.0.0.1:6790; the applied spec; launchd unit; waiting on github
+  · budget   limits.budget    later (M4)
+
 $ aif plan --json
 {
   "factory": "solo",
-  "summary": "solo: 26 to create, 1 to update",
+  "summary": "solo: 27 to create, 1 to update, 1 later (M4)",
   "has_changes": true,
   "changes": [
     {
@@ -375,12 +385,34 @@ $ aif plan --json
       "link": null,
       "after": null,
       "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "service",
+      "name": "ai-factory-solo",
+      "action": "create",
+      "detail": "127.0.0.1:6790; the applied spec; launchd unit",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "budget",
+      "name": "limits.budget",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
     }
   ]
 }
 
 $ aif apply --yes
-solo: 26 to create, 1 to update
+solo: 27 to create, 1 to update, 1 later (M4)
 
 github
   + repo          dana/solo-factory  public; factory.yaml and the rendered tree
@@ -402,6 +434,9 @@ omnigent
   + agents        solo-foreman       and 6 more
   + projects      solo · Plan        and 3 more
   + automations   solo:tick          and 3 more; paused
+brain
+  + service       ai-factory-solo    127.0.0.1:6790; the applied spec; launchd unit
+  · budget        limits.budget      later (M4)
 github: + repo dana/solo-factory
 github: + pull request dana/solo-app
 github: + labels dana/solo-app
@@ -432,10 +467,14 @@ omnigent: + automation solo:tick
 omnigent: + automation solo:clarify
 omnigent: + automation solo:release
 omnigent: + automation solo:janitor
-Applied 27 changes to solo.
+brain: + service ai-factory-solo
+Applied 28 changes to solo.
 
 $ aif plan
-solo: no changes
+solo: 1 later (M4)
+
+brain
+  · budget  limits.budget  later (M4)
 
 $ aif plan --only github
 solo: no changes
@@ -452,10 +491,16 @@ solo: no changes
 $ aif plan --only omnigent
 solo: no changes
 
+$ aif plan --only brain
+solo: 1 later (M4)
+
+brain
+  · budget  limits.budget  later (M4)
+
 $ aif plan --json
 {
   "factory": "solo",
-  "summary": "solo: no changes",
+  "summary": "solo: 1 later (M4)",
   "has_changes": false,
   "changes": [
     {
@@ -765,6 +810,28 @@ $ aif plan --json
       "link": null,
       "after": null,
       "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "service",
+      "name": "ai-factory-solo",
+      "action": "no-op",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": null
+    },
+    {
+      "provider": "brain",
+      "kind": "budget",
+      "name": "limits.budget",
+      "action": "later",
+      "detail": "",
+      "request": null,
+      "link": null,
+      "after": null,
+      "later": "M4"
     }
   ]
 }

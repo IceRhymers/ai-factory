@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from ai_factory.clients.http import Client, TokenSource, json_object, json_objects
+from ai_factory.clients.http import RETRIES, Client, TokenSource, json_object, json_objects
 
 ORIGIN = "omnigent://internal"
 PAGE = 100
@@ -51,6 +51,7 @@ class Omnigent:
         token: TokenSource | None = None,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        retries: int = RETRIES,
     ) -> None:
         self.server = server.rstrip("/")
         self.http = Client(
@@ -59,6 +60,7 @@ class Omnigent:
             token=token,
             headers={"Origin": ORIGIN, "User-Agent": "ai-factory"},
             transport=transport,
+            retries=retries,
             sleep=sleep,
         )
 

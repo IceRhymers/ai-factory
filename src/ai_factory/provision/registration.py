@@ -90,6 +90,25 @@ def register(paths: Paths, mine: Registration) -> bool:
     return True
 
 
+def registrations(home: Path, platform: str) -> list[Registration | AifError]:
+    """Every factory registered on this machine, by name; an AifError for a
+    registration that doesn't read."""
+    out: list[Registration | AifError] = []
+    root = home / ".config" / "ai-factory"
+    for path in sorted(root.glob(f"*/{Paths('x', home, platform).registration.name}")):
+        name = path.parent.name
+        if not re.match(SLUG_PATTERN, name):
+            continue
+        try:
+            found = read(Paths(name, home, platform))
+        except AifError as error:
+            out.append(error)
+            continue
+        if found is not None:
+            out.append(found)
+    return out
+
+
 def spec_path(factory: str, home: Path, platform: str) -> Path:
     """`--factory <name>`: the `factory.yaml` of the repo registered under that name."""
     if not re.match(SLUG_PATTERN, factory):

@@ -375,11 +375,11 @@ def test_providers_run_in_order() -> None:
     with pytest.raises(ValueError, match="distinct"):
         run.ordered([github, Listed("github", "repo")])
     with pytest.raises(ValueError, match="distinct"):
-        run.ordered([Listed("brain", "brain")])
+        run.ordered([Listed("pond", "pond")])
     with pytest.raises(ValueError, match="only the providers before it"):
         run.ordered([Listed("github", "repo", needs=("omnigent",))])
     assert tuple(p.name for p in run.providers()) == PROVIDERS
-    assert PROVIDERS == ("github", "app", "databricks", "host", "omnigent")
+    assert PROVIDERS == ("github", "app", "databricks", "host", "omnigent", "brain")
 
 
 def test_plan_writes_only_the_state(tmp_path: Path) -> None:
