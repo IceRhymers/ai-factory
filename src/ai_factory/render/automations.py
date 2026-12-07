@@ -22,7 +22,8 @@ from ai_factory.spec.resolve import ResolvedAutomation, automations, resolve_mod
 DIRECTORY = "automations"
 
 WORKTREE_KEYS = frozenset({"release"})
-"""Automations whose runs each get a fresh worktree of the base branch (spike S7)."""
+"""Automations whose runs each get a fresh worktree of the base branch (spike S7),
+as the remote has it: the clone is fetched, but its own branch isn't moved."""
 
 
 def automation_path(key: str) -> str:
@@ -54,7 +55,7 @@ def automation_data(
         "session_mode": "new",
     }
     if automation.key in WORKTREE_KEYS:
-        data["base_branch"] = spec.pipeline.base_branch
+        data["base_branch"] = f"origin/{spec.pipeline.base_branch}"
     if settings.max_cost_usd is not None:
         data["max_cost_usd"] = settings.max_cost_usd
     if settings.model is not None:

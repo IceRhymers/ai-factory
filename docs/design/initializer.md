@@ -175,8 +175,10 @@ always confirms the first three topics.
 `aif plan` renders the factory repo from the spec and the catalog, reads the
 live state of each resource, and prints create/update/no-op per resource.
 `aif apply` executes it in the order below. Resources are found by
-deterministic names; `.aif/state.json` (git-ignored) caches their ids, and
-losing it costs one slower plan.
+deterministic names; `.aif/state.json` (git-ignored) records their ids, so
+that a name it doesn't know is a clash. Losing it stops the next plan on what
+the factory made on the Omnigent server, and on a monorepo it created
+([M1's plan](m1-plan.md#resources)).
 
 | # | Resource | Identity | Create | Update | Delete |
 |---|---|---|---|---|---|

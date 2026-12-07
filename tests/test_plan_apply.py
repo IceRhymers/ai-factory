@@ -251,7 +251,9 @@ def test_a_state_it_cant_read(world: World) -> None:
     assert result.exit_code == 1
     lines = result.stderr.splitlines()
     assert lines[0].startswith(f"error: {world.root / '.aif' / 'state.json'} isn't valid JSON")
-    assert lines[1] == "  fix: delete it: the next plan reads the live state again"
+    assert lines[1] == (
+        "  fix: delete it: the next plan finds what it can again, and stops on what it can't"
+    )
 
 
 def test_a_failed_call(world: World) -> None:

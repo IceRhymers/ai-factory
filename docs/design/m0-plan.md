@@ -240,7 +240,7 @@ the file has no on/off state, since every task is created paused:
 | `rrule` | the spec's, or the key's default |
 | `timezone` | `factory.timezone` |
 | `session_mode` | `new` |
-| `base_branch` | `pipeline.base_branch`, for `release` only: a fresh worktree per run (S7) |
+| `base_branch` | `origin/<pipeline.base_branch>`, for `release` only: a fresh worktree per run from the remote's branch (S7) |
 | `max_cost_usd`, `model` | only when the spec sets them; `model` resolved from its alias |
 | `prompt` | a literal block. An automation prompt the spec names is rendered like an overlay, so it can use `tool()` |
 
