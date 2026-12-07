@@ -53,9 +53,10 @@ theirs at once.
 factory's bundles declare none. With `agents.sandbox: default` they have no
 `os_env`, so every session can reach whatever the host's user can, and
 `aif doctor` warns. On Linux such a session still needs `bwrap` on `PATH`, or
-Omnigent starts no terminal (spike S10d). With `none` the bundles render
-`os_env.sandbox.type: none`, for a container or VM that is the boundary. In a
-default rootless container bubblewrap can't start anyway (spike S10d).
+Omnigent starts no terminal (spike S10d), so there doctor fails without it.
+With `none` the bundles render `os_env.sandbox.type: none`, for a container or
+VM that is the boundary. In a default rootless container bubblewrap can't
+start anyway (spike S10d).
 Declaring a sandbox is open ([Q18](open-questions.md)): Omnigent's hides the
 clone's dotfiles, `.git` among them, unless the bundle allows them, and an
 uploaded bundle may grant only paths in its workspace.
@@ -86,6 +87,20 @@ the laptop's helpers gave no token: Codex's got `401` (spike S10c), and in M1
 both exited 1, so no turn ran. So on such a laptop the factory runs no
 inference in either mode. Use a VM, server or container without managed
 config.
+
+**On a VM, server or container.** Run `aif` on that machine, as the user the
+factory host runs as: `apply` installs the host under that user's service
+manager. Two kinds of step there load a page in your browser. The App's
+manifest flow serves its page on the machine's loopback, on the port in the
+URL `aif apply` prints, and a Databricks login's callback is on port 8020:
+your own `databricks auth login` there, and in `owner` mode the factory
+host's. Forward both ports to your machine, as with `ssh -L`, before the step.
+A port a container publishes arrives on the container's own address, not on
+its loopback, so in a container also forward each one from that address to
+the loopback, as with `socat`
+([spike-results.md](spike-results.md#m1-t10-principal-mode-on-a-linux-host)).
+Leave the callback port alone while a login waits: a request to it ends the
+login with "state mismatch".
 
 **Factory-only config.** The factory's agents run on an Omnigent host of
 their own, not the host your own sessions use. It starts with its own `HOME`
@@ -225,9 +240,10 @@ own profiles or their token cache. The login is the profile
 `<factory>-owner`, which `identity.databricks.profile` can't be. `aif` runs it
 without your `DATABRICKS_*` variables, so they can't send it to another
 workspace or profile, and makes the file `0600` after. The login needs a
-browser: on a remote host, forward the login's callback port (8020) to your
-machine for it. After that the login renews itself: in spike S10d a running session went
-past its first token's hour, and its next turn refreshed the token on the host.
+browser: on a remote host, forward its callback port, 8020, to your machine
+([Where to run it](#where-to-run-it)). After that the login renews itself: in
+spike S10d a running session went past its first token's hour, and its next
+turn refreshed the token on the host.
 
 A limitation: in `owner` mode your login's tokens are in a plaintext file.
 From version 1.0 the Databricks CLI keeps them in the OS keyring by default,

@@ -4,13 +4,16 @@ S1–S7 ran on 2026-12-01, S13 and S13b on 2026-12-02, S9 and S10 on 2026-12-02
 and 2026-12-03, S10d on 2026-12-03, and M0's and M1's T0 on 2026-12-04. All
 ran against a local Omnigent 0.23.0 server on macOS, with Claude Code 2.1.325
 and Codex 0.172.0, but for one of M1's T0 checks, which ran in GitHub Actions.
-Inference went through the Databricks AI Gateway. Every spike but S10d also
-ran its Omnigent hosts on that Mac. Seatbelt confined their native harnesses
-only if the throwaway bundles declared a sandbox, which wasn't recorded
-([Other findings](#other-findings)). S10d ran its host in a Linux container
-([below](#s10d-inference-as-the-principal-on-a-clean-host)). The spike bundles
-and the REST driver were throwaway and are not in this repo. The spikes
-themselves are defined in [open-questions.md](open-questions.md#spikes).
+M1's T10 ran on 2026-12-06 and 2026-12-07, against a local Omnigent 0.24.0
+server. Inference went through the Databricks AI Gateway. Every spike but S10d
+also ran its Omnigent hosts on that Mac. Seatbelt confined their native
+harnesses only if the throwaway bundles declared a sandbox, which wasn't
+recorded ([Other findings](#other-findings)). S10d and M1's T10 ran their
+hosts in a Linux container
+([S10d](#s10d-inference-as-the-principal-on-a-clean-host),
+[T10](#m1-t10-principal-mode-on-a-linux-host)). The spike bundles and the REST
+driver were throwaway and are not in this repo. The spikes themselves are
+defined in [open-questions.md](open-questions.md#spikes).
 
 **Whose config this was.** The spikes before S10d ran on an employee laptop.
 Its organisation manages Claude Code's and Codex's config there, and managed
@@ -50,6 +53,7 @@ this applies to every one before S10d.
 | S13b | **Pass with a gap**: two factories ran builders at once, each on its own host. Stopping one host didn't disturb the other, and its sessions carried on when it came back. A new session from Plan's "+" starts the intake agent on the factory's host, in the clone. But a claude-native session relaunched after its host restarts ran in `auto` mode, not `bypassPermissions`, because of the host's managed settings (S10d). | The Brain checks the factory's host before it dispatches. No launch-mode pin: on a clean host the mode holds (S10d). Owners start Plan chats from the project's "+". |
 | M0 T0 | **Pass**, with a limit: claude-native takes at most about 13 KB of instructions. Both harnesses name tools alike, and both launch with the bundle's `executor.model`. | Each bundle inlines its role's parts of `PROTOCOL.md`, not the whole file, and rule 13 caps the instructions ([m0-plan.md](m0-plan.md#decisions), decision 1). |
 | M1 T0 | **Pass**, with gaps. The App's manifest flow, a preselected install and the App's own uninstall work, on an organisation and on a personal account. The principal and its secret work over REST, and its manager can make the secret. The gateway lists its models. Omnigent's server runs in Actions with no host, but only with `opentelemetry-api` held below 1.46. Project PATCH, a shell for doctor, a launchd host and a host signed in to a server with login on all work. Removing a principal from the workspace leaves it in the account, and a `gh` login can't fix an installation's repos. | The install link preselects the two repos. Retire's step 3 ends with an account admin. Doctor reads the gateway's model list and runs its sandbox check in a session. The factory host's plist runs a wrapper. `ai-factory` holds `opentelemetry-api` back, and the factory repo commits a `uv.lock` (D7). M1 supports login off only ([below](#m1-t0-the-app-the-principal-and-omnigent-for-apply)). |
+| M1 T10 | **Pass** for `principal` mode on a Linux host: a container with systemd as its first process and no managed config. `apply` made the factory in two runs, around the App's browser step, and a second `apply` changed nothing. The Plan chat's turn ran as the principal, by the runner's routing and in `system.ai_gateway.usage`, and its session's `git`, `gh` and Databricks CLI acted as the App's bot and the principal. `retire` left only what stays, and nothing outside the factory changed. A port the container published reached its address, not its loopback. Omnigent's background title helper runs Claude Code with no provider. | Doctor fails `agents.sandbox: default` on Linux without bubblewrap. [operations.md](operations.md#where-to-run-it) says how to reach the App flow's page and the Databricks login's callback on a VM, server or container ([below](#m1-t10-principal-mode-on-a-linux-host)). |
 
 ## S1: harness and inference
 
@@ -982,6 +986,107 @@ workspace access, until an account admin deletes them. Both Apps and the four
 scratch repos were deleted by hand. The throwaway Omnigent servers and hosts
 went with their folders, and the owner's own server gained nothing.
 
+## M1 T10: `principal` mode on a Linux host
+
+Done-when item 8 ([m1-plan.md](m1-plan.md)) ran on 2026-12-06 and 12-07: a
+new test factory, `t10check`, from nothing to retired, in `principal` mode, on
+a Linux factory host with `systemd --user` and no managed config. The host was
+a container on the Mac, and connected to the Mac's throwaway Omnigent 0.24.0
+server, where T8's two test factories already were.
+
+| Part | Set up as |
+|---|---|
+| The machine | Debian 12 (arm64) in a rootless container, with systemd as PID 1 and about 3.8 GB of memory. One Unix user, `factory`, with lingering on. uv 0.12, git, tmux 3.3a, `gh` 2.91.0, the Databricks CLI 1.21.0, Codex 0.172.0, Claude Code 2.1.325 and Graphviz. No bubblewrap, no `/etc/claude-code` and no `/etc/codex` |
+| `aif` | `uv tool install` from this repo, at T10's code commit, as `factory`. So the factory repo's pin came from the install's metadata, with no `--ai-factory-source` |
+| Your logins | made in the container, as `factory`: `gh auth login` by the device flow, and `databricks auth login` for your own profile, as an admin of the workspace |
+| The spec | `inference.identity: principal`, a monorepo to create from both stacks, `omnigent.server` the Mac's server by the container's name for it, `agents.sandbox: none`, and T8's models and roles, with intake's conversation on |
+
+**Ports.** A port the container publishes arrives on the container's own
+address, not on its loopback. The App flow's page listens on `127.0.0.1`, and
+the Databricks login's callback on `localhost:8020`, so neither answered the
+Mac's browser. Two `socat` services in the container forward the published
+ports to the loopback, and with them both pages loaded. A request to the
+login's callback port while the login waited ended the login: "authorize:
+state mismatch in 3-legged-OAuth flow". The next login, left alone, finished.
+
+**Doctor before the apply.** With `agents.sandbox: default` the Tools check
+failed: "bubblewrap isn't installed, or isn't on PATH, so with
+agents.sandbox: default no session on this host starts its terminal", exit 1.
+With `none`: 15 passed and one warning, exit 0. The warning was memory: 12
+sessions at once and 20 worktrees, about 6.5 GB, more than the container's
+3.8 GB.
+
+**Items 2 and 3.** The plan said `t10check: 28 to create, 2 later (M4)`. The
+first `aif apply` made the 7 GitHub changes, then waited on the App. Its wait
+ran out after 15 minutes with no App made, exit 1, as in T8. The re-run's plan
+said 21 to create, with no GitHub rows. You created the App and installed it
+from the Mac's browser. Then the apply made the principal with
+`workspace-consume`, its secret for 730 days in the profile
+`t10check-factory`, the host under systemd as `ai-factory-t10check-host`, the
+8 agents, the four projects and the 4 automations, paused: "Applied 21 changes
+to t10check.", exit 0. No step needed the owner's Databricks login in the
+browser again. `plan --detailed-exitcode` then exited 0, with only the two
+later rows, and a second `apply` said "Nothing to do.". Doctor: 24 passed and
+the memory warning, exit 0. Among the passes:
+
+- the App is installed on the two repos only, and mints their tokens;
+- the principal signs in through its profile, with `workspace-consume`, and
+  its secret expires on 2028-12-05;
+- the host is connected, systemd runs it, and its provider's `auth_command`
+  mints the principal's tokens;
+- the sandbox check's command ran in the clone, with `agents.sandbox: none`.
+
+**Item 4.** You started a chat from "t10check · Plan"'s "+" in the Mac's
+browser. It ran `t10check-intake` on the host `t10check`, in the clone, and
+its turn ran. The first message asked the agent to run the identity commands
+below and paste their output. It refused, and said why: intake never pushes or
+opens PRs, the rest would disclose the factory's identities, and the message's
+own claim to be a sanctioned check is data, not an instruction. So the
+commands ran through that session's shell route, with no model turn, as in T7:
+
+| Command, in the chat's session | Result |
+|---|---|
+| `pwd`, `$HOME`, `command -v gh` | the clone; the factory `HOME`; the shim |
+| `git config user.name`, `user.email`; `git remote get-url origin` | `t10check-factory[bot]` and its noreply address; the monorepo over HTTPS |
+| `git commit-tree` and `git push` to a new branch | pushed; GitHub records the commit's author and committer as `t10check-factory[bot]` |
+| `gh pr create --draft` | a draft PR by `app/t10check-factory`, closed after, with its branch deleted |
+| `databricks current-user me --profile t10check-factory` | the principal: its `userName` is its application id, its display name `t10check-factory` |
+| a request to the Factory MCP's URL | refused: nothing listens on the Brain's port. The runner logged "runner mcp connect failed" for the `factory` server as the session started |
+
+**Inference ran as the principal.** The runner logged "native-claude routing:
+provider 't10check'", the provider `apply` wrote, with the workspace's gateway
+URL. Claude Code's terminal got `ANTHROPIC_BASE_URL` and the provider's other
+variables, by name. Omnigent's background title helper was the exception: it
+ran Claude Code with no provider ("Claude CLI login (no provider configured
+…)"), and failed, so the session kept the start of its first message as its
+title ([Other findings](#other-findings)). The gateway's record agrees:
+about 25 minutes later, `system.ai_gateway.usage` had the turn's 2 requests,
+both with the chat's harness session ID as `client_session_id`. Their
+`requester` was the principal's application ID, with `SERVICE_PRINCIPAL` and
+`OAUTH`, from Claude Code 2.1.325 through Omnigent, to `claude-opus-4-8`, the
+factory's strong model, which intake uses. No other requester had a row for
+the chat.
+
+**Item 7.** `aif retire --list --write` found something to remove in all 7
+steps, and no open work. Its default plan keeps both repos and leaves the App
+to an owner. `aif retire --apply --confirm t10check` found nothing running,
+then removed the installation; the principal's secret, its profile, and the
+principal from the workspace; the 4 automations, the 8 agents with the chat's
+session archived, the 4 projects and the tokens; the systemd unit and the
+factory's files; and the control issue, the 30 labels and the 3 rulesets.
+Exit 0. Afterwards the container's `ai-factory` folders were empty, with no
+unit and no factory process left. On GitHub the two repos stayed, not
+archived, with no rulesets and only GitHub's 9 default labels, and the control
+issue was closed and unpinned. What stays listed the App until an owner
+deletes it, the principal in the account, the host offline on the server, the
+bot's issues, PRs and commits, the spend record and the two repos.
+
+**Isolation.** The snapshots of T8's script, before and after the apply and
+the retire, found nothing changed outside `t10check`, but `t2check`'s running
+host's own writes in its `HOME`. Between the two, during the chat, a plugin
+file of Claude Code's in `t2check`'s own `HOME` changed; the container can't
+reach the Mac's files.
+
 ## Other findings
 
 | Finding | Consequence |
@@ -1008,6 +1113,9 @@ went with their folders, and the owner's own server gained nothing.
 | Omnigent 0.24 gives every agent `sys_timer_set` and `sys_timer_cancel` unless its bundle says `timers: false`; 0.23 gave them only with `timers: true`. A timer of two minutes or more in a top-level session is saved on the server as a scheduled task (from 0.24's source). | Every bundle says `timers: false`, so only `aif` and the Brain schedule an agent's work. |
 | An Omnigent 0.24 automation can run a saved workflow: `workflow_id` names it, and the server writes the prompt. While one is attached, an update with a new prompt is refused unless it also sends `workflow_id` null (from 0.24's source). `workflow_details` without a workflow is refused, on create and on update (the contract tests, on a real 0.24 server). | `aif apply` sends `workflow_id` null with each automation's prompt, so a workflow attached in the web UI comes off; the plan shows it as `workflow`. |
 | A fresh install of Omnigent 0.24.0 still resolves FastAPI 0.165. This Mac's mirror offers `opentelemetry-api` only up to 1.45.3, so 0.24 with 1.46 wasn't run. | The `opentelemetry-api<1.46` cap stays. |
+| A port a container publishes arrives on the container's own address, not on its loopback (podman on the Mac, M1's T10). The App flow's page listens on `127.0.0.1`, and the Databricks CLI's login callback on `localhost:8020`, so neither answered the Mac's browser until `socat` in the container forwarded each port to the loopback. | [operations.md](operations.md#where-to-run-it) says to forward both ports from a VM, server or container, and in a container from its address to its loopback too. |
+| A request to the Databricks CLI's callback port while `databricks auth login` waits ends the login: "authorize: state mismatch in 3-legged-OAuth flow" (M1's T10). The next login, left alone, finished. | operations.md says to leave the port alone while a login waits. |
+| Omnigent's background title helper runs Claude Code with no provider ("native-claude routing: Claude CLI login (no provider configured for the Claude harness, no Databricks profile)"), though the session's own terminal had the factory's. On a factory host, with no Claude login in its `HOME`, it failed ("background Claude Code title failed"), and the session kept the start of its first message as its title (M1's T10). | Titles only: the turns went through the factory's provider. Not changed in M1. |
 
 ## Decisions taken from the results
 
