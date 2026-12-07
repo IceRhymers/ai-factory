@@ -172,7 +172,7 @@ escalations = Table(
     Column("question", Text, nullable=False),
     Column("options", JSON, nullable=False),
     Column("default", String, nullable=False),
-    Column("deadline", UtcDateTime(), nullable=False),
+    Column("deadline", UtcDateTime(), comment="None until its notice is posted (route `notice`)."),
     Column("previous_state", String),
     Column("route", String, nullable=False, comment="`ask` or `notice`."),
     Column("session", String),
@@ -200,6 +200,16 @@ notices = Table(
     Column("posted_at", UtcDateTime()),
     Column("resolved_at", UtcDateTime()),
     Column("option", Integer, comment="The button pressed, by its index."),
+    Column("options", JSON, comment="Each option's key, label and effect, in button order."),
+    Column("default", String),
+    Column("wait", String, comment="From posting to the deadline; None: no deadline."),
+    Column("deadline", UtcDateTime(), comment="Set once the Inbox poll sees the post."),
+    Column("gate", String, comment="`merge` or `prod`, for a gate's notice."),
+    Column("sha", String, comment="The merge gate: the head it asks about."),
+    Column("items", JSON, comment="The prod gate: the release candidate's items."),
+    Column("reminder_of", String, comment="The notice an `approve` gate's reminder follows."),
+    Column("queued_at", UtcDateTime()),
+    Column("note", Text, comment="A press's feedback text, until the press is applied."),
 )
 
 TABLES = (
@@ -252,6 +262,7 @@ class Store:
         with self.write() as conn:
             metadata.create_all(conn)
             _add_columns(conn)
+            _relax_columns(conn)
             found = conn.execute(select(meta.c.value).where(meta.c.key == "schema")).scalar()
             if found is None:
                 conn.execute(insert(meta).values(key="schema", value=str(SCHEMA_VERSION)))
@@ -562,12 +573,14 @@ class Store:
         question: str,
         options: Sequence[Mapping[str, str]],
         default: str,
-        deadline: datetime,
+        deadline: datetime | None,
         previous_state: str | None,
         route: str,
         session: str | None,
         conn: Connection | None = None,
     ) -> str:
+        """An open escalation. One routed to a notice has no deadline until the
+        notice is posted."""
         escalation_id = _new_id("esc")
         row = {
             "id": escalation_id,
@@ -618,6 +631,138 @@ class Store:
         )
         return bool(self._execute(statement, conn).rowcount)
 
+    def expire(self, escalation_id: str, conn: Connection | None = None) -> bool:
+        """Close an open escalation with no answer; returns whether it was open."""
+        statement = (
+            update(escalations)
+            .where(escalations.c.id == escalation_id, escalations.c.status == "open")
+            .values(status="expired", answered_at=_now())
+        )
+        return bool(self._execute(statement, conn).rowcount)
+
+    # notices
+
+    def queue_notice(
+        self,
+        *,
+        factory: str,
+        kind: str,
+        item: int | None,
+        options: Sequence[Mapping[str, str]],
+        default: str | None,
+        wait: str | None,
+        escalation: str | None = None,
+        gate: str | None = None,
+        sha: str | None = None,
+        items: Sequence[int] = (),
+        reminder_of: str | None = None,
+        conn: Connection | None = None,
+    ) -> str:
+        """A notice for the foreman to post; its topic is `<factory>:<id>`."""
+        notice_id = _new_id("ntc")
+        row = {
+            "id": notice_id,
+            "kind": kind,
+            "item": item,
+            "escalation": escalation,
+            "topic": f"{factory}:{notice_id}",
+            "options": [dict(option) for option in options],
+            "default": default,
+            "wait": wait,
+            "gate": gate,
+            "sha": sha,
+            "items": list(items),
+            "reminder_of": reminder_of,
+            "queued_at": _now(),
+        }
+        self._execute(insert(notices).values(row), conn)
+        return notice_id
+
+    def notice(self, notice_id: str) -> dict[str, Any] | None:
+        query = select(notices).where(notices.c.id == notice_id)
+        with self.read() as conn:
+            row = conn.execute(query).mappings().first()
+        return None if row is None else dict(row)
+
+    def notices(
+        self, *, unresolved: bool = False, resolved_since: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """Notices, oldest first: every one, the unresolved, or those and the
+        ones resolved since a time."""
+        query = select(notices).order_by(notices.c.queued_at, notices.c.id)
+        if resolved_since is not None:
+            query = query.where(
+                notices.c.resolved_at.is_(None) | (notices.c.resolved_at >= resolved_since)
+            )
+        elif unresolved:
+            query = query.where(notices.c.resolved_at.is_(None))
+        with self.read() as conn:
+            return [dict(row) for row in conn.execute(query).mappings()]
+
+    def posted(
+        self,
+        notice_id: str,
+        inbox_item: str,
+        at: datetime,
+        deadline: datetime | None,
+        conn: Connection | None = None,
+    ) -> bool:
+        """The Inbox item a notice was posted as, when the poll first saw it,
+        and its deadline from then; returns whether it was news. An
+        escalation's deadline starts then too."""
+        statement = (
+            update(notices)
+            .where(notices.c.id == notice_id, notices.c.inbox_item.is_(None))
+            .values(inbox_item=inbox_item, posted_at=at, deadline=deadline)
+        )
+        with self._own(conn) as own:
+            if not own.execute(statement).rowcount:
+                return False
+            escalation = own.execute(
+                select(notices.c.escalation).where(notices.c.id == notice_id)
+            ).scalar()
+            if escalation is not None and deadline is not None:
+                own.execute(
+                    update(escalations)
+                    .where(escalations.c.id == escalation, escalations.c.deadline.is_(None))
+                    .values(deadline=deadline)
+                )
+        return True
+
+    def pressed(self, notice_id: str, option: int, note: str) -> bool:
+        """A press, recorded before it is applied; returns whether it was news."""
+        statement = (
+            update(notices)
+            .where(
+                notices.c.id == notice_id,
+                notices.c.resolved_at.is_(None),
+                notices.c.option.is_(None),
+            )
+            .values(option=option, note=note)
+        )
+        return bool(self._execute(statement, None).rowcount)
+
+    def resolve_notice(
+        self, notice_id: str, option: int | None, conn: Connection | None = None
+    ) -> bool:
+        """Resolve a notice with the option chosen, or with none when it no
+        longer applies; returns whether it was unresolved."""
+        statement = (
+            update(notices)
+            .where(notices.c.id == notice_id, notices.c.resolved_at.is_(None))
+            .values(resolved_at=_now(), option=option)
+        )
+        return bool(self._execute(statement, conn).rowcount)
+
+    @contextmanager
+    def _own(self, conn: Connection | None) -> Iterator[Connection]:
+        """The caller's transaction, or one of its own."""
+        if conn is not None:
+            yield conn
+        else:
+            with self.write() as own:
+                yield own
+
 
 def _add_columns(conn: Connection) -> None:
     """The nullable columns a table gained after its store was made, added in
@@ -632,6 +777,35 @@ def _add_columns(conn: Connection) -> None:
                 conn.execute(
                     text(f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(column.name)} {kind}")
                 )
+
+
+def _relax_columns(conn: Connection) -> None:
+    """The columns that may be null now but weren't when the store was made.
+    SQLite can't drop a NOT NULL in place, so it copies the table."""
+    found = inspect(conn)
+    quote = conn.dialect.identifier_preparer.quote
+    for table in metadata.sorted_tables:
+        strict = {c["name"] for c in found.get_columns(table.name) if not c["nullable"]}
+        relaxed = [c.name for c in table.columns if c.nullable and c.name in strict]
+        if not relaxed:
+            continue
+        if conn.dialect.name != "sqlite":
+            for name in relaxed:
+                alter = f"ALTER TABLE {quote(table.name)} ALTER COLUMN {quote(name)}"
+                conn.execute(text(f"{alter} DROP NOT NULL"))
+            continue
+        have = [c["name"] for c in found.get_columns(table.name)]
+        for index in found.get_indexes(table.name):
+            if index["name"]:
+                conn.execute(text(f"DROP INDEX {quote(index['name'])}"))
+        old = f"{table.name}_old"
+        conn.execute(text(f"ALTER TABLE {quote(table.name)} RENAME TO {quote(old)}"))
+        table.create(conn)
+        columns = ", ".join(quote(c.name) for c in table.columns if c.name in have)
+        conn.execute(
+            text(f"INSERT INTO {quote(table.name)} ({columns}) SELECT {columns} FROM {quote(old)}")
+        )
+        conn.execute(text(f"DROP TABLE {quote(old)}"))
 
 
 def _inserted(conn: Connection, statement: Any) -> int:
