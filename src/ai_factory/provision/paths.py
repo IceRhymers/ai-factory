@@ -85,6 +85,11 @@ class Paths:
         """`factory.json`: the factory repo's path and the Brain's URL."""
         return self.config / "factory.json"
 
+    @property
+    def brain_spec(self) -> Path:
+        """The spec as `apply` last applied it, which the Brain runs on (M2, D6)."""
+        return self.config / "brain" / "spec.yaml"
+
     # ~/.local/share/ai-factory/<factory>/
 
     @property
@@ -131,6 +136,15 @@ class Paths:
     @property
     def host_log(self) -> Path:
         return self.state / "host.log"
+
+    @property
+    def brain_store(self) -> Path:
+        """The Brain's SQLite store, by `brain.store`'s default."""
+        return self.state / "brain.db"
+
+    @property
+    def brain_log(self) -> Path:
+        return self.state / "brain.log"
 
     @property
     def tmp(self) -> Path:

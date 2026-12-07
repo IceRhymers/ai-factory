@@ -119,6 +119,25 @@ def link_pages(
     return chunk, headers
 
 
+def cursor_page(
+    request: httpx.Request,
+    items: Sequence[dict[str, Any]],
+    *,
+    default: int,
+    cursor: Callable[[dict[str, Any]], str] = lambda item: str(item["id"]),
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Cursor paging: `limit` and `after`, and the next page's cursor, or None
+    on the last page."""
+    limit = int(request.url.params.get("limit", default))
+    after = request.url.params.get("after")
+    start = 0
+    if after is not None:
+        start = next((i + 1 for i, item in enumerate(items) if cursor(item) == after), len(items))
+    chunk = list(items[start : start + limit])
+    more = start + limit < len(items)
+    return chunk, cursor(chunk[-1]) if more and chunk else None
+
+
 def list_page(request: httpx.Request, items: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """OpenAI-style paging: `limit` and `after`, with `has_more` and `last_id`."""
     limit = int(request.url.params.get("limit", 20))

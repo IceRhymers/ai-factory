@@ -1,5 +1,6 @@
-"""The Omnigent server's REST API, as aif uses it: /v1/info, hosts, agents,
-projects, scheduled tasks and sessions, and a session's shell.
+"""The Omnigent server's REST API, as aif and the Brain use it: /v1/info,
+hosts and their worktrees, agents, projects, scheduled tasks and their runs,
+sessions, their children, events, asks and shell, and the Inbox.
 
 Every request sends `Origin: omnigent://internal`, as Omnigent's own clients
 do. M1 supports servers with login off only, so there is no token unless one
@@ -10,7 +11,7 @@ import gzip
 import io
 import tarfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any
 
 import httpx
@@ -19,6 +20,10 @@ from ai_factory.clients.http import Client, TokenSource, json_object, json_objec
 
 ORIGIN = "omnigent://internal"
 PAGE = 100
+INBOX_PAGE = 100
+"""The most Inbox items a page has."""
+RUNS_PAGE = 1000
+"""The most scheduled-task runs a page has."""
 
 Json = dict[str, Any]
 
@@ -135,22 +140,56 @@ class Omnigent:
     def delete_scheduled_task(self, task_id: str) -> None:
         self.http.request("DELETE", f"/v1/scheduled-tasks/{task_id}")
 
+    def run_scheduled_task(self, task_id: str) -> Json:
+        """Run it now, paused or not: `{"triggered", "id", "run_id"}`. The run
+        is queued, and shows in `scheduled_task_runs`."""
+        return self._send("POST", f"/v1/scheduled-tasks/{task_id}/run")
+
+    def scheduled_task_runs(self, task_id: str, *, newest: int | None = None) -> list[Json]:
+        """A task's runs, newest first: all of them, or only the `newest`."""
+        runs: list[Json] = []
+        params: dict[str, Any] = {"limit": min(newest or RUNS_PAGE, RUNS_PAGE)}
+        while True:
+            page = self._send_params(f"/v1/scheduled-tasks/{task_id}/runs", params)
+            runs += json_objects(page.get("runs", []))
+            if newest is not None and len(runs) >= newest:
+                return runs[:newest]
+            if not page.get("next_cursor"):
+                return runs
+            params["after"] = page["next_cursor"]
+
     # sessions
 
     def sessions(
         self,
         *,
         agent_id: str | None = None,
+        agent_name: str | None = None,
         project: str | None = None,
         include_archived: bool = False,
+        children: bool = False,
     ) -> list[Json]:
-        """Sessions, by agent or by project name."""
+        """Sessions, by agent, by agent name or by project name. With
+        `children`, sub-agents' sessions too (`kind=any`)."""
         params = {
             "agent_id": agent_id,
+            "agent_name": agent_name,
             "project": project,
             "include_archived": "true" if include_archived else None,
+            "kind": "any" if children else None,
         }
         return list(self._pages("/v1/sessions", params))
+
+    def session(self, session_id: str) -> Json | None:
+        """One session, with its `status`, `labels`, `pending_elicitations` and
+        `background_task_count`; None for an unknown one."""
+        return self._get(f"/v1/sessions/{session_id}")
+
+    def child_sessions(self, session_id: str) -> list[Json]:
+        """Every session under it, breadth-first, each with its
+        `parent_session_id`. An unknown session gives 404."""
+        path = f"/v1/sessions/{session_id}/child_sessions"
+        return list(self._pages(path, {"descendants": "true"}))
 
     def create_session(self, fields: Mapping[str, Any]) -> Json:
         """Such as `{"agent_id", "host_id", "workspace", "title"}`: it starts the
@@ -173,8 +212,60 @@ class Omnigent:
         unknown session gives 404."""
         self._send("POST", f"/v1/sessions/{session_id}/events", {"type": "interrupt"})
 
+    def send_message(self, session_id: str, text: str) -> Json:
+        """A user message, which starts a turn. An unknown session gives 404."""
+        content = [{"type": "input_text", "text": text}]
+        event = {"type": "message", "data": {"role": "user", "content": content}}
+        return self._send("POST", f"/v1/sessions/{session_id}/events", event)
+
+    def resolve_elicitation(
+        self, session_id: str, elicitation_id: str, answers: Mapping[str, str]
+    ) -> None:
+        """Answer a pending ask: each question's text, and the label chosen."""
+        path = f"/v1/sessions/{session_id}/elicitations/{elicitation_id}/resolve"
+        self._send("POST", path, {"action": "accept", "content": dict(answers)})
+
     def delete_session(self, session_id: str) -> None:
         self.http.request("DELETE", f"/v1/sessions/{session_id}")
+
+    # hosts' worktrees
+
+    def worktrees(self, host_id: str, path: str) -> list[Json]:
+        """The git worktrees of the repo at `path` on an online host, the main
+        one first: `path`, `branch`, `is_main`, `detached`. A path that isn't
+        a repo gives 400, and an offline host 409."""
+        page = self._send_params(f"/v1/hosts/{host_id}/worktrees", {"path": path})
+        return json_objects(page.get("data", []))
+
+    # the Inbox
+
+    def inbox_items(
+        self, *, status: Collection[str] = (), created_after: int | None = None
+    ) -> list[Json]:
+        """The owner's Inbox items, newest first: those with a `status` given
+        (`unread`, `read`, `done`, `dismissed`), or all."""
+        params: dict[str, Any] = {
+            "status": list(status) or None,
+            "created_after": created_after,
+            "limit": INBOX_PAGE,
+        }
+        items: list[Json] = []
+        while True:
+            page = self._send_params("/v1/inbox/items", params)
+            items += json_objects(page.get("data", []))
+            if not page.get("next_cursor"):
+                return items
+            params["after"] = page["next_cursor"]
+
+    def resolve_inbox_item(
+        self, item_id: str, resolution: str, *, action: int | None = None
+    ) -> Json:
+        """Close an item: `action_taken` with the index of the action pressed,
+        or another resolution, such as `already_done`."""
+        body: Json = {"resolution": resolution}
+        if action is not None:
+            body["resolution_action"] = action
+        return self._send("PATCH", f"/v1/inbox/items/{item_id}", body)
 
     # helpers
 

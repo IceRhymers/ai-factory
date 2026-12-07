@@ -1,6 +1,12 @@
-"""An in-memory GitHub: accounts, repos, labels, rulesets, issues and pins, pull
-requests, Apps, their installations and tokens, and the manifest flow's
-conversion.
+"""An in-memory GitHub: accounts, repos, labels, rulesets, issues and pins,
+their labels, events and comments, pull requests and their merges, commits'
+check runs and statuses, tags and releases, Apps, their installations and
+tokens, and the manifest flow's conversion.
+
+An installation acts as its App's bot, `<slug>[bot]`. Every GET that answers
+200 carries an ETag, and answers 304 when it comes back in If-None-Match.
+People's own acts on the web are seeding calls: `label`, `unlabel` and
+`comment`, each with who did it.
 
 With a `git_root`, each repo is also a bare git repo, at
 `<git_root>/<owner>/<name>.git`, that git can push to and clone from; its
@@ -8,12 +14,14 @@ branches and files are what the REST API shows. Without one, repos have no
 branches."""
 
 import base64
+import hashlib
 import os
+import re
 import secrets
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -34,6 +42,13 @@ Json = dict[str, Any]
 UPGRADE = "Upgrade to GitHub Pro or make this repository public to enable this feature."
 RIGHTS = ("pull", "triage", "push", "maintain", "admin")
 """A repo's roles, weakest first: each has the rights of those before it."""
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
+"""GitHub's closing keywords, for an issue in the same repo."""
+
+
+def closes(body: str) -> list[int]:
+    """The issues a PR's body closes when it merges into the default branch."""
+    return [int(n) for n in CLOSES.findall(body)]
 
 
 def private_key() -> str:
@@ -83,6 +98,19 @@ class Repo:
     """Issues and pull requests, which share their numbers."""
     pulls: dict[int, Json] = field(default_factory=dict)
     pinned: list[int] = field(default_factory=list)
+    events: dict[int, list[Json]] = field(default_factory=dict)
+    """Each issue's or PR's events, oldest first: labels added and removed,
+    closes and merges."""
+    comments: dict[int, list[Json]] = field(default_factory=dict)
+    """Each issue's or PR's comments, oldest first."""
+    check_runs: dict[str, list[Json]] = field(default_factory=dict)
+    """Each commit's check runs, by sha."""
+    statuses: dict[str, list[Json]] = field(default_factory=dict)
+    """Each commit's statuses, by sha, newest first."""
+    tags: dict[str, str] = field(default_factory=dict)
+    """Tags made through the API, name to sha."""
+    releases: dict[str, Json] = field(default_factory=dict)
+    """Releases, by tag."""
 
 
 @dataclass
@@ -149,7 +177,10 @@ class FakeGitHub(FakeServer):
         """Codes the manifest flow would return: the owner and the App's name."""
         self.posted: dict[str, Json] = {}
         """The manifest each code's flow posted, if a test's browser posted one."""
+        self.unchanged = 0
+        """The GETs answered 304."""
         self._nodes: dict[str, tuple[str, int]] = {}
+        self._clock = datetime(2026, 1, 1, tzinfo=UTC)
         r = self.route
         r("GET", "/user", self._user)
         r("GET", "/users/(?P<login>[^/]+)", self._account)
@@ -165,6 +196,14 @@ class FakeGitHub(FakeServer):
         r("GET", f"{repo}/contents/(?P<path>.+)", self._contents)
         r("GET", f"{repo}/pulls", self._pulls)
         r("POST", f"{repo}/pulls", self._create_pull)
+        r("GET", f"{repo}/pulls/(?P<number>[0-9]+)", self._pull)
+        r("PUT", f"{repo}/pulls/(?P<number>[0-9]+)/merge", self._merge)
+        r("GET", f"{repo}/commits/(?P<ref>[^/]+)/check-runs", self._check_runs)
+        r("GET", f"{repo}/commits/(?P<ref>[^/]+)/status", self._status)
+        r("GET", f"{repo}/git/ref/tags/(?P<tag>.+)", self._tag)
+        r("POST", f"{repo}/git/refs", self._create_ref)
+        r("GET", f"{repo}/releases/tags/(?P<tag>.+)", self._release)
+        r("POST", f"{repo}/releases", self._create_release)
         r("GET", f"{repo}/labels", self._labels)
         r("POST", f"{repo}/labels", self._create_label)
         r("PATCH", f"{repo}/labels/(?P<label>[^/]+)", self._update_label)
@@ -178,6 +217,12 @@ class FakeGitHub(FakeServer):
         r("POST", f"{repo}/issues", self._create_issue)
         r("GET", f"{repo}/issues/(?P<number>[0-9]+)", self._issue)
         r("PATCH", f"{repo}/issues/(?P<number>[0-9]+)", self._update_issue)
+        r("POST", f"{repo}/issues/(?P<number>[0-9]+)/labels", self._add_labels)
+        r("DELETE", f"{repo}/issues/(?P<number>[0-9]+)/labels/(?P<label>[^/]+)", self._remove_label)
+        r("GET", f"{repo}/issues/(?P<number>[0-9]+)/events", self._events)
+        r("GET", f"{repo}/issues/(?P<number>[0-9]+)/comments", self._comments)
+        r("POST", f"{repo}/issues/(?P<number>[0-9]+)/comments", self._create_comment)
+        r("PATCH", f"{repo}/issues/comments/(?P<id>[0-9]+)", self._update_comment)
         r("GET", f"{repo}/installation", self._repo_installation)
         r("POST", "/graphql", self._graphql)
         r("GET", "/app", self._app)
@@ -188,6 +233,20 @@ class FakeGitHub(FakeServer):
         r("GET", "/installation/repositories", self._installation_repos)
         r("GET", "/apps/(?P<slug>[^/]+)", self._app_by_slug)
         r("POST", "/app-manifests/(?P<code>[^/]+)/conversions", self._convert)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """Every GET that answers 200 has an ETag, and answers 304 to a request
+        that sends it back in If-None-Match."""
+        response = super().handle(request)
+        if request.method != "GET" or response.status_code != 200:
+            return response
+        seen = response.content + response.headers.get("link", "").encode()
+        etag = f'W/"{hashlib.sha256(seen).hexdigest()[:32]}"'
+        if request.headers.get("if-none-match") == etag:
+            self.unchanged += 1
+            return httpx.Response(304, headers={"ETag": etag})
+        response.headers["ETag"] = etag
+        return response
 
     # seeding
 
@@ -260,27 +319,84 @@ class FakeGitHub(FakeServer):
             _git(work, "push", "--quiet", str(bare), f"HEAD:refs/heads/{branch}")
             return _git(work, "rev-parse", "HEAD")
 
-    def add_issue(self, full_name: str, title: str, body: str = "", *, pinned: bool = False) -> int:
-        """An open issue, by someone else; returns its number."""
+    def add_issue(
+        self,
+        full_name: str,
+        title: str,
+        body: str = "",
+        *,
+        pinned: bool = False,
+        labels: Sequence[str] = (),
+        by: str = "someone",
+    ) -> int:
+        """An open issue, by someone else unless `by` says who, with the
+        labels they gave it; returns its number."""
         repo = self.repos[full_name.lower()]
         number = len(repo.issues) + 1
         node_id = f"I_{repo.data['id']}_{number}"
-        repo.issues.append(
-            {
-                "id": self.next_id(),
-                "node_id": node_id,
-                "number": number,
-                "title": title,
-                "body": body,
-                "state": "open",
-                "labels": [],
-                "user": {"login": "someone"},
-            }
-        )
+        repo.issues.append(self._issue_json(repo, number, node_id, title, body, by))
         self._nodes[node_id] = (repo.data["full_name"].lower(), number)
+        self._label(repo, number, labels, by)
         if pinned:
             repo.pinned.append(number)
         return number
+
+    def label(self, full_name: str, number: int, name: str, *, by: str) -> None:
+        """Someone adds a label to an issue or PR on the web."""
+        self._label(self.repos[full_name.lower()], number, [name], by)
+
+    def unlabel(self, full_name: str, number: int, name: str, *, by: str) -> None:
+        """Someone takes a label off an issue or PR on the web."""
+        self._unlabel(self.repos[full_name.lower()], number, name, by)
+
+    def add_pull(
+        self,
+        full_name: str,
+        branch: str,
+        *,
+        sha: str,
+        title: str = "A change",
+        body: str = "",
+        by: str = "someone",
+        base: str = "main",
+        draft: bool = False,
+    ) -> int:
+        """An open pull request from `branch`, with its head at `sha`, without
+        git; returns its number."""
+        repo = self.repos[full_name.lower()]
+        return self._new_pull(repo, branch, base, title, body, by, sha, draft)
+
+    def push(self, full_name: str, number: int, sha: str) -> None:
+        """A new head for a pull request."""
+        self.repos[full_name.lower()].pulls[number]["head"]["sha"] = sha
+
+    def add_check_run(
+        self,
+        full_name: str,
+        sha: str,
+        name: str,
+        *,
+        status: str = "completed",
+        conclusion: str | None = "success",
+    ) -> None:
+        """A check run on a commit: `queued`, `in_progress` or `completed`,
+        with its conclusion once completed."""
+        runs = self.repos[full_name.lower()].check_runs.setdefault(sha, [])
+        runs.append(
+            {
+                "id": self.next_id(),
+                "name": name,
+                "head_sha": sha,
+                "status": status,
+                "conclusion": conclusion if status == "completed" else None,
+                "app": {"slug": "github-actions"},
+            }
+        )
+
+    def add_status(self, full_name: str, sha: str, context: str, state: str) -> None:
+        """A commit status: `pending`, `success`, `failure` or `error`."""
+        statuses = self.repos[full_name.lower()].statuses.setdefault(sha, [])
+        statuses.insert(0, {"id": self.next_id(), "context": context, "state": state})
 
     def git(self, full_name: str, *args: str) -> str:
         """git's output in a repo's bare repo; empty when it fails."""
@@ -628,9 +744,10 @@ class FakeGitHub(FakeServer):
         params = request.url.params
         state = params.get("state", "open")
         head = params.get("head")
+        pulls = list(repo.pulls.values())
         found = [
             pull
-            for pull in reversed(repo.pulls.values())
+            for pull in (pulls if params.get("direction") == "asc" else reversed(pulls))
             if (state == "all" or pull["state"] == state)
             and (head is None or pull["head"]["label"].lower() == head.lower())
         ]
@@ -641,7 +758,6 @@ class FakeGitHub(FakeServer):
         repo = self._writable(request, m)
         if isinstance(repo, httpx.Response):
             return repo
-        caller = self._caller(request)
         body = body_of(request)
         owner = repo.data["owner"]["login"]
         branch = str(body["head"]).rpartition(":")[2]
@@ -663,36 +779,195 @@ class FakeGitHub(FakeServer):
                     ],
                 },
             )
+        sha = self._sha(repo, f"refs/heads/{branch}") or ""
+        login = self._login(request)
+        number = self._new_pull(
+            repo,
+            branch,
+            body["base"],
+            body["title"],
+            body.get("body", ""),
+            login,
+            sha,
+            bool(body.get("draft")),
+        )
+        return reply(201, repo.pulls[number])
+
+    def _new_pull(
+        self,
+        repo: Repo,
+        branch: str,
+        base: str,
+        title: str,
+        body: str,
+        login: str,
+        sha: str,
+        draft: bool,
+    ) -> int:
         number = len(repo.issues) + 1
         full = repo.data["full_name"]
-        login = caller.login if caller and caller.kind == "user" else "app[bot]"
-        pull = {
+        user = self._user_json(login)
+        stamp = self._stamp()
+        repo.pulls[number] = {
             "id": self.next_id(),
             "number": number,
             "state": "open",
-            "title": body["title"],
-            "body": body.get("body", ""),
-            "head": {"ref": branch, "label": label},
-            "base": {"ref": body["base"]},
-            "user": {"login": login},
+            "draft": draft,
+            "title": title,
+            "body": body,
+            "head": {"ref": branch, "label": f"{repo.data['owner']['login']}:{branch}", "sha": sha},
+            "base": {"ref": base},
+            "user": user,
+            "labels": [],
+            "created_at": stamp,
+            "updated_at": stamp,
+            "merged": False,
             "merged_at": None,
+            "merge_commit_sha": None,
+            "mergeable": True,
+            "mergeable_state": "clean",
             "html_url": f"https://github.com/{full}/pull/{number}",
         }
-        repo.pulls[number] = pull
-        repo.issues.append(
-            {
-                "id": self.next_id(),
-                "node_id": f"PR_{repo.data['id']}_{number}",
-                "number": number,
-                "title": pull["title"],
-                "body": pull["body"],
-                "state": "open",
-                "labels": [],
-                "user": {"login": login},
-                "pull_request": {"url": f"{API}/repos/{full}/pulls/{number}"},
-            }
+        issue = self._issue_json(repo, number, f"PR_{repo.data['id']}_{number}", title, body, login)
+        issue["pull_request"] = {"url": f"{API}/repos/{full}/pulls/{number}"}
+        repo.issues.append(issue)
+        return number
+
+    def _pull(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        pull = repo.pulls.get(int(m["number"]))
+        return reply(200, pull) if pull else reply(404, {"message": "Not Found"})
+
+    def _merge(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        """Merges without git: the PR and the issues its body closes are closed."""
+        repo = self._writable(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        pull = repo.pulls.get(int(m["number"]))
+        if pull is None:
+            return reply(404, {"message": "Not Found"})
+        body = body_of(request) or {}
+        if pull["state"] != "open" or pull["draft"] or not pull["mergeable"]:
+            return reply(405, {"message": "Pull Request is not mergeable"})
+        if body.get("sha") not in (None, pull["head"]["sha"]):
+            return reply(
+                409, {"message": "Head branch was modified. Review and try the merge again."}
+            )
+        sha = secrets.token_hex(20)
+        stamp = self._stamp()
+        pull.update(state="closed", merged=True, merged_at=stamp, merge_commit_sha=sha)
+        login = self._login(request)
+        self._close(repo, pull["number"], login, "merged")
+        if pull["base"]["ref"] == repo.data["default_branch"]:
+            for number in closes(pull["body"] or ""):
+                if 0 < number <= len(repo.issues) and number not in repo.pulls:
+                    self._close(repo, number, login, "closed")
+        return reply(
+            200, {"sha": sha, "merged": True, "message": "Pull Request successfully merged"}
         )
-        return reply(201, pull)
+
+    def _close(self, repo: Repo, number: int, login: str, event: str) -> None:
+        issue = repo.issues[number - 1]
+        issue.update(state="closed", closed_at=self._stamp())
+        self._event(repo, number, event, login)
+
+    # checks
+
+    def _check_runs(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        runs = repo.check_runs.get(self._commit(repo, unquote(m["ref"])), [])
+        items, headers = link_pages(request, runs)
+        return reply(200, {"total_count": len(runs), "check_runs": items}, headers)
+
+    def _status(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        """The latest status of each context, and their combined state."""
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        sha = self._commit(repo, unquote(m["ref"]))
+        latest: dict[str, Json] = {}
+        for status in repo.statuses.get(sha, []):
+            latest.setdefault(status["context"], status)
+        states = {s["state"] for s in latest.values()}
+        state = (
+            "failure"
+            if states & {"failure", "error"}
+            else "pending"
+            if "pending" in states or not states
+            else "success"
+        )
+        items, headers = link_pages(request, list(latest.values()))
+        body = {"state": state, "sha": sha, "total_count": len(latest), "statuses": items}
+        return reply(200, body, headers)
+
+    def _commit(self, repo: Repo, ref: str) -> str:
+        """A ref's sha: a branch's head, an open PR's head, or the sha itself."""
+        found = self._sha(repo, f"refs/heads/{ref}")
+        if found:
+            return found
+        for pull in repo.pulls.values():
+            if pull["head"]["ref"] == ref:
+                return str(pull["head"]["sha"])
+        return ref
+
+    # tags and releases
+
+    def _tag(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        name = unquote(m["tag"])
+        sha = repo.tags.get(name)
+        if sha is None:
+            return reply(404, {"message": "Not Found"})
+        ref = {"ref": f"refs/tags/{name}", "object": {"sha": sha, "type": "commit"}}
+        return reply(200, ref)
+
+    def _create_ref(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._writable(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        body = body_of(request)
+        ref = str(body["ref"])
+        if not ref.startswith("refs/tags/"):
+            return _invalid("Reference", "invalid", "only tags here")
+        name = ref.removeprefix("refs/tags/")
+        if name in repo.tags:
+            return reply(422, {"message": "Reference already exists"})
+        repo.tags[name] = body["sha"]
+        return reply(201, {"ref": ref, "object": {"sha": body["sha"], "type": "commit"}})
+
+    def _release(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        release = repo.releases.get(unquote(m["tag"]))
+        return reply(200, release) if release else reply(404, {"message": "Not Found"})
+
+    def _create_release(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._writable(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        body = body_of(request)
+        tag = body["tag_name"]
+        if tag in repo.releases:
+            return _invalid("Release", "already_exists", "", field="tag_name")
+        release = {
+            "id": self.next_id(),
+            "tag_name": tag,
+            "name": body.get("name", tag),
+            "body": body.get("body", ""),
+            "draft": False,
+            "prerelease": False,
+            "author": self._user_json(self._login(request)),
+            "html_url": f"https://github.com/{repo.data['full_name']}/releases/tag/{tag}",
+        }
+        repo.releases[tag] = release
+        return reply(201, release)
 
     # labels
 
@@ -814,6 +1089,8 @@ class FakeGitHub(FakeServer):
     # issues
 
     def _issues(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        """Newest first, as GitHub's default, or oldest first with
+        `direction=asc`; by creation only."""
         repo = self._found(m)
         if repo is None:
             return reply(404, {"message": "Not Found"})
@@ -821,9 +1098,10 @@ class FakeGitHub(FakeServer):
         state = params.get("state", "open")
         wanted = {name for name in params.get("labels", "").split(",") if name}
         creator = params.get("creator")
+        ordered = repo.issues if params.get("direction") == "asc" else list(reversed(repo.issues))
         found = [
             issue
-            for issue in reversed(repo.issues)
+            for issue in ordered
             if (state == "all" or issue["state"] == state)
             and wanted <= {label["name"] for label in issue["labels"]}
             and (creator is None or issue["user"]["login"].lower() == creator.lower())
@@ -835,24 +1113,193 @@ class FakeGitHub(FakeServer):
         repo = self._writable(request, m)
         if isinstance(repo, httpx.Response):
             return repo
-        caller = self._caller(request)
-        login = caller.login if caller and caller.kind == "user" else "app[bot]"
+        login = self._login(request)
         body = body_of(request)
         number = len(repo.issues) + 1
         node_id = f"I_{repo.data['id']}_{number}"
-        issue = {
+        issue = self._issue_json(repo, number, node_id, body["title"], body.get("body", ""), login)
+        repo.issues.append(issue)
+        self._nodes[node_id] = (repo.data["full_name"].lower(), number)
+        self._label(repo, number, body.get("labels", []), login)
+        return reply(201, issue)
+
+    def _issue_json(
+        self, repo: Repo, number: int, node_id: str, title: str, body: str, login: str
+    ) -> Json:
+        stamp = self._stamp()
+        return {
             "id": self.next_id(),
             "node_id": node_id,
             "number": number,
-            "title": body["title"],
-            "body": body.get("body", ""),
+            "title": title,
+            "body": body,
             "state": "open",
-            "labels": [{"name": name} for name in body.get("labels", [])],
-            "user": {"login": login},
+            "labels": [],
+            "user": self._user_json(login),
+            "created_at": stamp,
+            "updated_at": stamp,
+            "closed_at": None,
+            "html_url": f"https://github.com/{repo.data['full_name']}/issues/{number}",
         }
-        repo.issues.append(issue)
-        self._nodes[node_id] = (repo.data["full_name"].lower(), number)
-        return reply(201, issue)
+
+    def _login(self, request: httpx.Request) -> str:
+        """Who a request acts as: a user, or an installation's bot."""
+        caller = self._caller(request)
+        if caller is None:
+            return "ghost"
+        if caller.kind == "installation":
+            installation = self.installations[caller.installation_id]
+            return f"{self.apps[installation.app_id].slug}[bot]"
+        return caller.login or "ghost"
+
+    def _user_json(self, login: str) -> Json:
+        return {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
+
+    def _stamp(self) -> str:
+        """The time now, a second on from the last stamp, so order shows."""
+        self._clock += timedelta(seconds=1)
+        return self._clock.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _event(self, repo: Repo, number: int, event: str, login: str, **extra: Any) -> None:
+        repo.events.setdefault(number, []).append(
+            {
+                "id": self.next_id(),
+                "event": event,
+                "actor": self._user_json(login),
+                "created_at": self._stamp(),
+                **extra,
+            }
+        )
+        repo.issues[number - 1]["updated_at"] = self._stamp()
+
+    def _label(self, repo: Repo, number: int, names: Sequence[str], login: str) -> None:
+        issue = repo.issues[number - 1]
+        for name in names:
+            if name.lower() in {label["name"].lower() for label in issue["labels"]}:
+                continue
+            label = repo.labels.get(name.lower()) or self._new_label(repo, name)
+            issue["labels"].append({"name": label["name"], "color": label["color"]})
+            self._event(repo, number, "labeled", login, label={"name": label["name"]})
+        self._sync_pull(repo, number)
+
+    def _unlabel(self, repo: Repo, number: int, name: str, login: str) -> bool:
+        issue = repo.issues[number - 1]
+        kept = [label for label in issue["labels"] if label["name"].lower() != name.lower()]
+        if len(kept) == len(issue["labels"]):
+            return False
+        gone = next(label for label in issue["labels"] if label not in kept)
+        issue["labels"] = kept
+        self._event(repo, number, "unlabeled", login, label={"name": gone["name"]})
+        self._sync_pull(repo, number)
+        return True
+
+    def _sync_pull(self, repo: Repo, number: int) -> None:
+        if number in repo.pulls:
+            repo.pulls[number]["labels"] = list(repo.issues[number - 1]["labels"])
+
+    def _new_label(self, repo: Repo, name: str) -> Json:
+        """A label GitHub makes when an issue is given one the repo hasn't."""
+        label_id = self.next_id()
+        label = {
+            "id": label_id,
+            "node_id": f"LA_{label_id}",
+            "name": name,
+            "color": "ededed",
+            "description": None,
+            "default": False,
+        }
+        repo.labels[name.lower()] = label
+        return label
+
+    def _numbered(
+        self, request: httpx.Request, m: dict[str, str], right: str
+    ) -> tuple[Repo, int] | httpx.Response:
+        """The repo, if the caller has `right`, and an issue or PR in it."""
+        repo = self._writable(request, m, right)
+        if isinstance(repo, httpx.Response):
+            return repo
+        number = int(m["number"])
+        if not 0 < number <= len(repo.issues):
+            return reply(404, {"message": "Not Found"})
+        return repo, number
+
+    def _add_labels(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        found = self._numbered(request, m, "triage")
+        if isinstance(found, httpx.Response):
+            return found
+        repo, number = found
+        self._label(repo, number, body_of(request)["labels"], self._login(request))
+        return reply(200, repo.issues[number - 1]["labels"])
+
+    def _remove_label(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        found = self._numbered(request, m, "triage")
+        if isinstance(found, httpx.Response):
+            return found
+        repo, number = found
+        if not self._unlabel(repo, number, unquote(m["label"]), self._login(request)):
+            return reply(404, {"message": "Label does not exist"})
+        return reply(200, repo.issues[number - 1]["labels"])
+
+    def _events(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        found = self._numbered(request, m, "pull")
+        if isinstance(found, httpx.Response):
+            return found
+        repo, number = found
+        items, headers = link_pages(request, repo.events.get(number, []))
+        return reply(200, items, headers)
+
+    def _comments(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        found = self._numbered(request, m, "pull")
+        if isinstance(found, httpx.Response):
+            return found
+        repo, number = found
+        items, headers = link_pages(request, repo.comments.get(number, []))
+        return reply(200, items, headers)
+
+    def _create_comment(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        found = self._numbered(request, m, "pull")
+        if isinstance(found, httpx.Response):
+            return found
+        repo, number = found
+        stamp = self._stamp()
+        comment_id = self.next_id()
+        comment = {
+            "id": comment_id,
+            "body": body_of(request)["body"],
+            "user": self._user_json(self._login(request)),
+            "created_at": stamp,
+            "updated_at": stamp,
+            "html_url": f"{repo.issues[number - 1]['html_url']}#issuecomment-{comment_id}",
+        }
+        repo.comments.setdefault(number, []).append(comment)
+        return reply(201, comment)
+
+    def comment(self, full_name: str, number: int, body: str, *, by: str) -> int:
+        """Someone comments on an issue or PR on the web; returns the comment's id."""
+        repo = self.repos[full_name.lower()]
+        stamp = self._stamp()
+        comment_id = self.next_id()
+        repo.comments.setdefault(number, []).append(
+            {
+                "id": comment_id,
+                "body": body,
+                "user": self._user_json(by),
+                "created_at": stamp,
+                "updated_at": stamp,
+                "html_url": f"{repo.issues[number - 1]['html_url']}#issuecomment-{comment_id}",
+            }
+        )
+        return comment_id
+
+    def _update_comment(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._writable(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        for comment in (c for thread in repo.comments.values() for c in thread):
+            if comment["id"] == int(m["id"]):
+                comment.update(body=body_of(request)["body"], updated_at=self._stamp())
+                return reply(200, comment)
+        return reply(404, {"message": "Not Found"})
 
     def _issue(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         repo = self._found(m)
@@ -870,9 +1317,23 @@ class FakeGitHub(FakeServer):
             return reply(404, {"message": "Not Found"})
         issue = repo.issues[number - 1]
         body = body_of(request)
+        login = self._login(request)
         if "labels" in body:
-            body["labels"] = [{"name": name} for name in body["labels"]]
+            wanted = list(body.pop("labels"))
+            for label in list(issue["labels"]):
+                if label["name"].lower() not in {name.lower() for name in wanted}:
+                    self._unlabel(repo, number, label["name"], login)
+            self._label(repo, number, wanted, login)
+        if body.get("state") == "closed" and issue["state"] == "open":
+            self._close(repo, number, login, "closed")
+        elif body.get("state") == "open" and issue["state"] == "closed":
+            issue["closed_at"] = None
+            self._event(repo, number, "reopened", login)
         issue.update(body)
+        if number in repo.pulls:
+            repo.pulls[number].update(
+                {k: v for k, v in body.items() if k in ("title", "body", "state")}
+            )
         return reply(200, issue)
 
     def _graphql(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
