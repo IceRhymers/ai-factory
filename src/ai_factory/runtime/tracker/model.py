@@ -114,6 +114,9 @@ class Item:
     created_at: datetime
     updated_at: datetime
     url: str
+    closed: bool = False
+    reason: str = ""
+    """Why it was closed: `completed` or `not_planned`."""
 
     @property
     def key(self) -> str:
@@ -160,6 +163,8 @@ class PullRequest:
     mergeable: bool | None = None
     """False when it conflicts with the base. None until read: GitHub lists PRs
     without it, and computes it in the background."""
+    open: bool = True
+    """False for a closed or merged PR, which only a read of one PR finds."""
 
     def check(self, name: str) -> Check | None:
         """The check of that name; a check run before a status of the same name."""

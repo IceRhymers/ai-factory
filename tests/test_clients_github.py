@@ -498,7 +498,10 @@ def test_pulls_checks_and_merges(world: World, as_app: GitHub) -> None:
 def test_tags_and_releases(world: World, as_app: GitHub) -> None:
     mono = f"{ORG}/mono"
     assert as_app.tag(mono, "v0.1.0") is None
+    assert as_app.tags(mono) == []
     as_app.create_tag(mono, "v0.1.0", "f" * 40)
+    as_app.create_tag(mono, "v0.2.0", "e" * 40)
+    assert as_app.tags(mono) == ["v0.2.0", "v0.1.0"]
     tag = as_app.tag(mono, "v0.1.0")
     assert tag is not None
     assert tag["object"]["sha"] == "f" * 40

@@ -201,6 +201,7 @@ class FakeGitHub(FakeServer):
         r("PUT", f"{repo}/pulls/(?P<number>[0-9]+)/merge", self._merge)
         r("GET", f"{repo}/commits/(?P<ref>[^/]+)/check-runs", self._check_runs)
         r("GET", f"{repo}/commits/(?P<ref>[^/]+)/status", self._status)
+        r("GET", f"{repo}/tags", self._tags)
         r("GET", f"{repo}/git/ref/tags/(?P<tag>.+)", self._tag)
         r("POST", f"{repo}/git/refs", self._create_ref)
         r("GET", f"{repo}/releases/tags/(?P<tag>.+)", self._release)
@@ -935,6 +936,16 @@ class FakeGitHub(FakeServer):
         return ref
 
     # tags and releases
+
+    def _tags(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
+        repo = self._visible(request, m)
+        if isinstance(repo, httpx.Response):
+            return repo
+        named = [
+            {"name": name, "commit": {"sha": sha}} for name, sha in reversed(repo.tags.items())
+        ]
+        items, headers = link_pages(request, named)
+        return reply(200, items, headers)
 
     def _tag(self, request: httpx.Request, m: dict[str, str]) -> httpx.Response:
         repo = self._visible(request, m)

@@ -7,8 +7,9 @@ lock, in one transaction.
 """
 
 import json
+import secrets
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,7 +33,9 @@ from sqlalchemy import (
     event,
     func,
     insert,
+    inspect,
     select,
+    text,
     update,
 )
 from sqlalchemy.engine import make_url
@@ -142,6 +145,7 @@ actions = Table(
     Column("role", String, nullable=False),
     Column("state", String),
     Column("sha", String),
+    Column("check", String, comment="The check it runs, in the review and test lanes."),
     Column("session", String),
     Column("created_at", UtcDateTime(), nullable=False),
 )
@@ -243,9 +247,10 @@ class Store:
         self._lock = threading.Lock()
 
     def create(self) -> None:
-        """Make the tables that aren't there yet."""
+        """Make the tables that aren't there yet, and the columns added since."""
         with self.write() as conn:
             metadata.create_all(conn)
+            _add_columns(conn)
             found = conn.execute(select(meta.c.value).where(meta.c.key == "schema")).scalar()
             if found is None:
                 conn.execute(insert(meta).values(key="schema", value=str(SCHEMA_VERSION)))
@@ -393,7 +398,101 @@ class Store:
             conn.execute(automation_snapshot.delete().where(automation_snapshot.c.key == key))
             conn.execute(insert(automation_snapshot).values(key=key, task_id=task_id, state=state))
 
+    def ledger(self, item: int | None = None) -> list[dict[str, Any]]:
+        """Ledger rows, oldest first: every one, or the item's."""
+        query = select(ledger).order_by(ledger.c.id)
+        if item is not None:
+            query = query.where(ledger.c.item == item)
+        with self.read() as conn:
+            return [dict(row) for row in conn.execute(query).mappings()]
+
+    # actions
+
+    def save_actions(self, survey: int, found: Sequence[Mapping[str, Any]]) -> list[str]:
+        """A survey's actions, each with its `lane`, `item`, `role`, `state`,
+        `sha` and `check`; returns their ids, in order."""
+        ids = [_new_id("act") for _ in found]
+        rows = [
+            {
+                "id": action_id,
+                "survey": survey,
+                "lane": action["lane"],
+                "item": action.get("item"),
+                "role": action["role"],
+                "state": action.get("state"),
+                "sha": action.get("sha"),
+                "check": action.get("check"),
+                "session": None,
+                "created_at": _now(),
+            }
+            for action_id, action in zip(ids, found, strict=True)
+        ]
+        if rows:
+            with self.write() as conn:
+                conn.execute(insert(actions), rows)
+        return ids
+
+    def action(self, action_id: str) -> dict[str, Any] | None:
+        with self.read() as conn:
+            row = conn.execute(select(actions).where(actions.c.id == action_id)).mappings().first()
+        return None if row is None else dict(row)
+
+    def dispatched(self, action_id: str, session: str) -> None:
+        """The session an action was dispatched to."""
+        with self.write() as conn:
+            conn.execute(update(actions).where(actions.c.id == action_id).values(session=session))
+
     # claims
+
+    def claim(
+        self,
+        *,
+        item: int,
+        lane: str,
+        role: str,
+        from_state: str | None,
+        to_state: str | None,
+        session: str | None = None,
+        sha: str | None = None,
+        detail: Mapping[str, Any] | None = None,
+    ) -> str | None:
+        """A claim on the item, with its ledger row: the state before the claim
+        and the state it moves the item to. None if the item has a live claim."""
+        with self.write() as conn:
+            live = conn.execute(
+                select(claims.c.id).where(claims.c.item == item, claims.c.released_at.is_(None))
+            ).first()
+            if live is not None:
+                return None
+            claim_id = _new_id("claim")
+            conn.execute(
+                insert(claims).values(
+                    id=claim_id,
+                    item=item,
+                    lane=lane,
+                    role=role,
+                    session=session,
+                    claimed_at=_now(),
+                )
+            )
+            self.record(
+                "claim",
+                item=item,
+                role=role,
+                session=session,
+                claim=claim_id,
+                sha=sha,
+                from_state=from_state,
+                to_state=to_state,
+                detail={"lane": lane, **(detail or {})},
+                conn=conn,
+            )
+        return claim_id
+
+    def bind(self, claim_id: str, session: str) -> None:
+        """The claim's session, once the dispatch has made it."""
+        with self.write() as conn:
+            conn.execute(update(claims).where(claims.c.id == claim_id).values(session=session))
 
     def live_claim(self, item: int) -> dict[str, Any] | None:
         """The item's claim that hasn't been released, if there is one."""
@@ -407,6 +506,36 @@ class Store:
             )
         return None if row is None else dict(row)
 
+    def live_claims(self) -> list[dict[str, Any]]:
+        """Every claim that hasn't been released, oldest first."""
+        query = select(claims).where(claims.c.released_at.is_(None)).order_by(claims.c.claimed_at)
+        with self.read() as conn:
+            return [dict(row) for row in conn.execute(query).mappings()]
+
+    def get_claim(self, claim_id: str) -> dict[str, Any] | None:
+        """A claim, live or released, with the states its ledger row recorded:
+        `from_state`, before the claim, and `to_state`, the claim's."""
+        with self.read() as conn:
+            row = conn.execute(select(claims).where(claims.c.id == claim_id)).mappings().first()
+            if row is None:
+                return None
+            states = conn.execute(
+                select(ledger.c.from_state, ledger.c.to_state).where(
+                    ledger.c.event == "claim", ledger.c.claim == claim_id
+                )
+            ).first()
+        found = dict(row)
+        found["from_state"], found["to_state"] = states if states is not None else (None, None)
+        return found
+
+    def held(self, item: int, session: str, role: str) -> bool:
+        """Whether the session ever held a claim on the item for the role."""
+        query = select(claims.c.id).where(
+            claims.c.item == item, claims.c.session == session, claims.c.role == role
+        )
+        with self.read() as conn:
+            return conn.execute(query).first() is not None
+
     def release(self, claim_id: str, reason: str, conn: Connection | None = None) -> bool:
         """Release a live claim; returns whether it was live."""
         statement = (
@@ -418,6 +547,89 @@ class Store:
             return bool(conn.execute(statement).rowcount)
         with self.write() as own:
             return bool(own.execute(statement).rowcount)
+
+    # escalations
+
+    def open_escalation(
+        self,
+        *,
+        item: int,
+        question: str,
+        options: Sequence[Mapping[str, str]],
+        default: str,
+        deadline: datetime,
+        previous_state: str | None,
+        route: str,
+        session: str | None,
+        conn: Connection | None = None,
+    ) -> str:
+        escalation_id = _new_id("esc")
+        row = {
+            "id": escalation_id,
+            "item": item,
+            "question": question,
+            "options": [dict(option) for option in options],
+            "default": default,
+            "deadline": deadline,
+            "previous_state": previous_state,
+            "route": route,
+            "session": session,
+            "status": "open",
+            "opened_at": _now(),
+        }
+        if conn is not None:
+            conn.execute(insert(escalations).values(row))
+        else:
+            with self.write() as own:
+                own.execute(insert(escalations).values(row))
+        return escalation_id
+
+    def escalation(self, escalation_id: str) -> dict[str, Any] | None:
+        query = select(escalations).where(escalations.c.id == escalation_id)
+        with self.read() as conn:
+            row = conn.execute(query).mappings().first()
+        return None if row is None else dict(row)
+
+    def open_escalations(self, item: int | None = None) -> list[dict[str, Any]]:
+        """The escalations not yet answered, oldest first: every one, or the item's."""
+        query = (
+            select(escalations)
+            .where(escalations.c.status == "open")
+            .order_by(escalations.c.opened_at)
+        )
+        if item is not None:
+            query = query.where(escalations.c.item == item)
+        with self.read() as conn:
+            return [dict(row) for row in conn.execute(query).mappings()]
+
+    def answer(
+        self, escalation_id: str, option: str, by: str, conn: Connection | None = None
+    ) -> bool:
+        """Record the answer to an open escalation; returns whether it was open."""
+        statement = (
+            update(escalations)
+            .where(escalations.c.id == escalation_id, escalations.c.status == "open")
+            .values(status="answered", answer=option, answered_by=by, answered_at=_now())
+        )
+        if conn is not None:
+            return bool(conn.execute(statement).rowcount)
+        with self.write() as own:
+            return bool(own.execute(statement).rowcount)
+
+
+def _add_columns(conn: Connection) -> None:
+    """The nullable columns a table gained after its store was made, added in
+    place."""
+    found = inspect(conn)
+    quote = conn.dialect.identifier_preparer.quote
+    for table in metadata.sorted_tables:
+        have = {column["name"] for column in found.get_columns(table.name)}
+        for column in table.columns:
+            if column.name not in have and column.nullable:
+                kind = column.type.compile(conn.dialect)
+                conn.execute(
+                    text(f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(column.name)} {kind}")
+                )
 
 
 def _inserted(conn: Connection, statement: Any) -> int:
@@ -436,3 +648,7 @@ def _sqlite_pragmas(connection: Any, _: Any) -> None:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(8)}"
