@@ -1,14 +1,17 @@
-"""The Brain's server: the page, the REST API and `/healthz` (brain.md, REST
-API), with the loops as tasks. `/mcp` comes with T4.
+"""The Brain's server: the page, the REST API, `/healthz` and the Factory MCP
+at `/mcp` (brain.md, REST API), with the loops as tasks. On start it rolls
+back the dispatches it stopped in the middle of.
 
 The page and the API need no token in M2 (m2-plan.md, The Brain in M2): they
 listen on `127.0.0.1`. Two guards keep a web page in your browser from using
 them: the `Host` header must be the Brain's own, so a DNS rebinding site
 gets 400; and a call that changes something must carry `X-AIF-Request: 1`,
 which a page on another site can't send without a CORS preflight that the
-Brain never allows.
+Brain never allows. `/mcp` needs the factory's `mcp` token instead.
 """
 
+import asyncio
+import logging
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -19,7 +22,9 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from ai_factory.brain import tools
 from ai_factory.brain.automations import Missing, Refused
+from ai_factory.brain.kick import RETRY_EVERY
 from ai_factory.brain.loops import STATUS_EVERY, Loop, Loops
 from ai_factory.brain.page import page
 from ai_factory.brain.service import Brain
@@ -29,20 +34,36 @@ from ai_factory.clients.http import HttpError
 from ai_factory.errors import AifError
 from ai_factory.provision.registration import registrations
 
+log = logging.getLogger(__name__)
+
 SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 HEALTH_PARTS = ("store", "omnigent", "tracker")
 """What `/healthz` needs to reach; the factory host's being offline is a status."""
 
 
 def create_app(brain: Brain, *, loops: bool = True) -> FastAPI:
+    endpoint = tools.Endpoint(brain)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        running = Loops([Loop("status", STATUS_EVERY, brain.observe)] if loops else [])
-        running.start()
         try:
-            yield
-        finally:
-            await running.stop()
+            rolled = await asyncio.to_thread(brain.dispatcher.reconcile)
+        except Exception:
+            log.exception("couldn't roll back the dispatches the Brain stopped in")
+        else:
+            if rolled:
+                log.warning("rolled back %d dispatches the Brain stopped in", rolled)
+        every = [
+            Loop("status", STATUS_EVERY, brain.observe),
+            Loop("kick", RETRY_EVERY, brain.kicker.due),
+        ]
+        running = Loops(every if loops else [])
+        async with endpoint.run():
+            running.start()
+            try:
+                yield
+            finally:
+                await running.stop()
 
     app = FastAPI(
         title=f"{brain.factory}'s Brain",
@@ -60,7 +81,11 @@ def create_app(brain: Brain, *, loops: bool = True) -> FastAPI:
     async def requested(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        if request.method not in SAFE and request.headers.get(REQUEST_HEADER) != "1":
+        if (
+            request.method not in SAFE
+            and request.url.path != tools.PATH
+            and request.headers.get(REQUEST_HEADER) != "1"
+        ):
             detail = f"a call that changes something needs the header {REQUEST_HEADER}: 1"
             return JSONResponse({"detail": detail}, status_code=403)
         return await call_next(request)
@@ -80,6 +105,8 @@ def create_app(brain: Brain, *, loops: bool = True) -> FastAPI:
     @app.exception_handler(HttpError)
     async def upstream(_: Request, error: HttpError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=502)
+
+    app.router.routes.append(endpoint.route())
 
     @app.get("/healthz")
     def healthz() -> JSONResponse:

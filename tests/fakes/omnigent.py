@@ -423,6 +423,10 @@ class FakeOmnigent(FakeServer):
         self.state.sessions[session_id]["status"] = "running"
         self.running[session_id] = polls
 
+    def stop_session(self, session_id: str) -> None:
+        """The session's turn ends, and it is idle."""
+        self._stop(session_id)
+
     # info and hosts
 
     def _info(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:

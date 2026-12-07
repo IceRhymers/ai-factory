@@ -19,8 +19,13 @@ import httpx
 from ai_factory.brain import config as brain_config
 from ai_factory.brain.automations import Automations
 from ai_factory.brain.config import Config
+from ai_factory.brain.dispatch import Dispatcher
+from ai_factory.brain.kick import Kicker
 from ai_factory.brain.status import Facts, decide
 from ai_factory.brain.store import Kill, Store
+from ai_factory.brain.surveys import Surveyor
+from ai_factory.brain.view import Viewer
+from ai_factory.brain.work import Work
 from ai_factory.clients.github import GitHub
 from ai_factory.clients.http import HttpError
 from ai_factory.clients.omnigent import Json, Omnigent
@@ -71,8 +76,15 @@ class Brain:
         self.store = Store(config.store)
         self.store.create()
         self._lock = threading.Lock()
+        self.work_lock = threading.RLock()
+        """Held by every Factory MCP call that changes something."""
         self.last: Observation | None = None
         self._configure(config)
+        self.viewer = Viewer(self)
+        self.work = Work(self)
+        self.surveyor = Surveyor(self.work)
+        self.dispatcher = Dispatcher(self.work)
+        self.kicker = Kicker(self)
 
     @classmethod
     def open(cls, paths: Paths, **kwargs: Any) -> "Brain":
@@ -104,7 +116,7 @@ class Brain:
     def reload(self) -> None:
         """Read the applied spec, the env file and the registration again."""
         fresh = brain_config.read(self.config.paths)
-        with self._lock:
+        with self._lock, self.work_lock:
             omnigent, tracker = self.omnigent, self.tracker
             self._configure(fresh)
             omnigent.http.close()

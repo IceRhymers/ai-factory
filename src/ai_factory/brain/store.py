@@ -38,7 +38,8 @@ from sqlalchemy import (
     text,
     update,
 )
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import CursorResult, make_url
+from sqlalchemy.sql import Executable
 
 from ai_factory.provision.paths import private_dir
 
@@ -269,6 +270,13 @@ class Store:
         with self.engine.connect() as conn:
             yield conn
 
+    def _execute(self, statement: Executable, conn: Connection | None) -> CursorResult[Any]:
+        """Run a statement in the caller's transaction, or in one of its own."""
+        if conn is not None:
+            return conn.execute(statement)
+        with self.write() as own:
+            return own.execute(statement)
+
     # the ledger
 
     def record(
@@ -437,10 +445,10 @@ class Store:
             row = conn.execute(select(actions).where(actions.c.id == action_id)).mappings().first()
         return None if row is None else dict(row)
 
-    def dispatched(self, action_id: str, session: str) -> None:
+    def dispatched(self, action_id: str, session: str, conn: Connection | None = None) -> None:
         """The session an action was dispatched to."""
-        with self.write() as conn:
-            conn.execute(update(actions).where(actions.c.id == action_id).values(session=session))
+        statement = update(actions).where(actions.c.id == action_id).values(session=session)
+        self._execute(statement, conn)
 
     # claims
 
@@ -489,10 +497,10 @@ class Store:
             )
         return claim_id
 
-    def bind(self, claim_id: str, session: str) -> None:
+    def bind(self, claim_id: str, session: str, conn: Connection | None = None) -> None:
         """The claim's session, once the dispatch has made it."""
-        with self.write() as conn:
-            conn.execute(update(claims).where(claims.c.id == claim_id).values(session=session))
+        statement = update(claims).where(claims.c.id == claim_id).values(session=session)
+        self._execute(statement, conn)
 
     def live_claim(self, item: int) -> dict[str, Any] | None:
         """The item's claim that hasn't been released, if there is one."""
@@ -543,10 +551,7 @@ class Store:
             .where(claims.c.id == claim_id, claims.c.released_at.is_(None))
             .values(released_at=_now(), reason=reason)
         )
-        if conn is not None:
-            return bool(conn.execute(statement).rowcount)
-        with self.write() as own:
-            return bool(own.execute(statement).rowcount)
+        return bool(self._execute(statement, conn).rowcount)
 
     # escalations
 
@@ -611,10 +616,7 @@ class Store:
             .where(escalations.c.id == escalation_id, escalations.c.status == "open")
             .values(status="answered", answer=option, answered_by=by, answered_at=_now())
         )
-        if conn is not None:
-            return bool(conn.execute(statement).rowcount)
-        with self.write() as own:
-            return bool(own.execute(statement).rowcount)
+        return bool(self._execute(statement, conn).rowcount)
 
 
 def _add_columns(conn: Connection) -> None:
