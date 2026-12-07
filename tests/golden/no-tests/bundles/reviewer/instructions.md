@@ -113,8 +113,8 @@ a default and a deadline. To ask:
    question, the options (each with a key, a label and an effect: `resume`,
    a state, `drop` or `hold`), the default and, if 12h is wrong, a
    deadline of at most 23h. The item moves to `blocked`.
-2. Ask the same question with `AskUserQuestion`, one choice per option,
-   and wait for the answer.
+2. Ask the same question with `AskUserQuestion`, one choice per option:
+   its label, word for word, in the same order. Wait for the answer.
 3. Then call `mcp__omnigent__factory__factory_answer` with the escalation id and the
    option, and carry on as it says. If the Brain applied an answer first
    (a `/answer <option>` comment, or the default at the deadline), it
