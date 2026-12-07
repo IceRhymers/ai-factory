@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from ai_factory.catalog.load import PROJECT_NAMES
+from ai_factory.catalog.load import FACTORY_TOOLS, PROJECT_NAMES
 from ai_factory.clients.brain import Brain as BrainClient
 from ai_factory.clients.command import MISSING, TIMED_OUT
 from ai_factory.clients.databricks import CONSUME, workspace_host
@@ -49,7 +49,7 @@ from ai_factory.provision.git import Git
 from ai_factory.provision.paths import Paths
 from ai_factory.provision.registration import Registration
 from ai_factory.provision.state import State
-from ai_factory.render.bundle import doctor_bundle
+from ai_factory.render.bundle import MCP_TOKEN_ENV, doctor_bundle
 from ai_factory.render.context import agent_name, project_name, roles
 from ai_factory.render.files import Tree
 from ai_factory.spec.issues import format_loc
@@ -1127,8 +1127,9 @@ def services(d: Doctor) -> Iterator[Finding]:
 
 def brain(d: Doctor) -> Iterator[Finding]:
     """Whether the Brain runs as its unit, answers `/healthz` on
-    `brain.listen` as this factory's, from the host's venv, and isn't killed
-    or draining. It checks nothing until `apply` has made the Brain."""
+    `brain.listen` as this factory's, from the host's venv, isn't killed or
+    draining, and serves the Factory MCP tools on `/mcp`. It checks nothing
+    until `apply` has made the Brain."""
     paths = d.paths
     if not (paths.brain_unit.exists() or paths.brain_spec.exists()):
         return
@@ -1193,6 +1194,45 @@ def _brain_answers(d: Doctor, client: BrainClient, url: str) -> Iterator[Finding
         yield warned(f"the factory is draining: {status.get('reason')}", "wait for it")
     if code == 200:
         yield passed(f"the Brain answers on {url}: {status.get('status')}: {status.get('reason')}")
+    yield from _brain_mcp(d, client, url)
+
+
+def _brain_mcp(d: Doctor, client: BrainClient, url: str) -> Iterator[Finding]:
+    """Whether `/mcp` takes the env file's `mcp` token, as the agents send it,
+    and lists every Factory MCP tool the enabled roles call."""
+    paths = d.paths
+    token = envfile.read(paths.env).get(MCP_TOKEN_ENV)
+    if not token:
+        yield failed(f"{paths.env} has no {MCP_TOKEN_ENV}, which the agents call /mcp with", APPLY)
+        return
+    try:
+        listed = client.mcp_tools(token)
+    except HttpError as error:
+        if error.status == 401:
+            yield failed(
+                f"the Brain's /mcp refuses the {MCP_TOKEN_ENV} in {paths.env}",
+                f"restart the Brain, {paths.brain_unit_name}, so it reads the env file again",
+            )
+        else:
+            yield failed(
+                f"the Brain's /mcp doesn't list its tools: {_said(error)}",
+                f"see its log, {paths.brain_log}, then {APPLY}",
+            )
+        return
+    except ValueError as error:
+        yield failed(f"the Brain's /mcp doesn't list its tools: {error}", APPLY)
+        return
+    called = {
+        tool for role in roles(d.spec).values() if role.enabled for tool in role.meta.tools.factory
+    }
+    missing = [tool for tool in FACTORY_TOOLS if tool in called and tool not in listed]
+    if missing:
+        yield failed(
+            f"the Brain's /mcp lacks {_and(missing)}, which the agents call",
+            f"{APPLY}, to run this ai-factory's Brain",
+        )
+    else:
+        yield passed(f"the Brain serves the Factory MCP tools on {url}/mcp")
 
 
 # managed config

@@ -202,11 +202,14 @@ The store holds operational state only. Work state stays in the tracker.
 | `credentials` | key, kind, last check, status, error, expiry, owner, last successful login |
 | `spend` | day, live figure, recorded figure, warned, held |
 | `automation_snapshot` | key, task id, state at kill time |
-| `ledger` | every survey, dispatch, claim, unclaim, transition, verdict, escalation, notice, answer, applied default and kick, with item, role, session, claim, SHA, from and to |
-| `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the session it was dispatched to |
+| `ledger` | every survey, join, dispatch, claim, unclaim, transition, verdict, move, escalation, notice, answer, applied default, proposal, ready, archive, repair and kick, with item, role, session, claim, SHA, from and to |
+| `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the check it runs (in the review and test lanes), the session it was dispatched to |
 | `claims` | claim id, item, lane, role, session, claimed, released |
 | `escalations` | id, item, question, options, default, deadline, previous state, route (`ask` or `notice`), asking session, status, answer, answered by |
 | `notices` | id, kind (`escalation`, `gate`, `triage`, `credential`, `budget`), item, escalation, topic, Inbox item id, posted, resolved, chosen option |
+
+On start, the Brain makes the tables and the columns that aren't there yet, so
+a newer Brain opens an older store.
 
 An action is valid for the survey that returned it; `factory_dispatch` refuses
 it with `stale_action` once the item has moved or its head changed.
@@ -252,7 +255,7 @@ In v1 the Brain binds to `127.0.0.1` and the `control` token is optional.
 | Omnigent down | No ticks; switches fail and say so. | Nothing to do; Omnigent doesn't replay missed runs, and the survey is safe to re-run. |
 | GitHub down or rate-limited | Surveys return `go: false` with the reason. | Next tick. |
 | Store lost | Claims, attempt counts and escalations gone. | `aif brain rebuild` from signed comments. |
-| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first. On start the Brain finishes or rolls back each half-done one, finding its session by its `aif.claim` label. |
+| Brain restarts mid-dispatch | Claim written but label not swapped, or a session created but not bound. | Dispatches are written ledger-first: the claim is the lock. On start the Brain rolls back each claim with no session, archiving the session it may have made, which it finds by its `aif.claim` label, and restoring the labels. |
 | The foreman doesn't post a notice | The question doesn't reach the owner. | The survey returns the notice again until the Brain sees it in the Inbox. |
 | A worker's ask is lost (its host went down, or 24 h passed). A restart of the Omnigent server alone keeps it ([spike S9](spike-results.md#s9-long-waits)) | The ask is gone from the session's `pending_elicitations`, so the answer has nowhere to go. | The Brain still applies the answer to the item, and the item continues through its normal lane. |
 | Kill during a tick | The tick's next MCP call fails with `killed`; it ends its turn. | Resume. |

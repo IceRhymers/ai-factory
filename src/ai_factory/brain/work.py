@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ai_factory.brain.view import item_views, running
-from ai_factory.catalog.load import RoleMeta
+from ai_factory.catalog.load import FACTORY_TOOLS, RoleMeta
 from ai_factory.clients.http import HttpError
 from ai_factory.clients.omnigent import Json
 from ai_factory.errors import AifError
@@ -60,19 +60,7 @@ CODES = (
 nothing changed that the call can't make again. `invalid`: an argument the
 tool's schema can't check, such as a default that isn't one of the options."""
 
-TOOLS = (
-    "factory_survey",
-    "factory_dispatch",
-    "factory_claim",
-    "factory_unclaim",
-    "factory_get",
-    "factory_transition",
-    "factory_verdict",
-    "factory_escalate",
-    "factory_answer",
-    "factory_propose",
-    "factory_ready",
-)
+TOOLS = FACTORY_TOOLS
 READ_ONLY = frozenset({"factory_get"})
 SOFT_STOPS = frozenset({"factory_dispatch", "factory_claim", "factory_propose"})
 """What a soft kill or a drain refuses; the survey returns `go: false` itself."""

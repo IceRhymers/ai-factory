@@ -1,5 +1,5 @@
-"""A factory's Brain, as aif uses it: its health, its status, its automations
-and its reload (brain.md, REST API).
+"""A factory's Brain, as aif uses it: its health, its status, its automations,
+its reload (brain.md, REST API) and the tools `/mcp` lists.
 
 The Brain listens on `127.0.0.1`, so a call that fails fails fast: no
 retries, and a short timeout. Mutating calls send `X-AIF-Request: 1`, which
@@ -15,6 +15,8 @@ from ai_factory.clients.http import Client, json_object, json_objects
 TIMEOUT = httpx.Timeout(10.0, connect=2.0)
 REQUEST_HEADER = "X-AIF-Request"
 """Mutating calls carry it, so a page on another site can't make them."""
+MCP_ACCEPT = "application/json, text/event-stream"
+"""What a Streamable HTTP client accepts; `/mcp` refuses a call without both."""
 
 Json = dict[str, Any]
 
@@ -55,6 +57,20 @@ class Brain:
 
     def reload(self) -> Json:
         return json_object(self._change("POST", "/api/reload"))
+
+    def mcp_tools(self, token: str) -> list[str]:
+        """The names of the tools `/mcp` lists, called with the factory's
+        `mcp` token as the agents call it."""
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        headers = {"Authorization": f"Bearer {token}", "Accept": MCP_ACCEPT}
+        reply = json_object(self.http.request("POST", "/mcp", json=body, headers=headers))
+        error = reply.get("error")
+        if error is not None:
+            said = error.get("message") if isinstance(error, dict) else error
+            raise ValueError(f"/mcp's tools/list failed: {said}")
+        result = reply.get("result")
+        tools = json_objects(result.get("tools") if isinstance(result, dict) else None)
+        return [str(tool.get("name")) for tool in tools]
 
     def close(self) -> None:
         self.http.close()

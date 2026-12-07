@@ -28,7 +28,7 @@ from ai_factory.runtime import trailer
 from ai_factory.spec import FactorySpec, load, parse
 from ai_factory.spec.resolve import automations
 
-from fakes.brain import FakeBrain
+from fakes.brain import MCP, FakeBrain
 from fakes.github import FakeGitHub
 from fakes.omnigent import TASK_DEFAULTS, Agent, FakeOmnigent
 
@@ -38,8 +38,6 @@ MONO = "acme/acme-monorepo"
 FACTORY = "acme/acme-factory"
 HOST_ID = "0123456789abcdef0123456789abcdef"
 BASE = "http://127.0.0.1:6790"
-MCP = "the-factory-mcp-token"
-"""The env file's `mcp` token, which `/mcp` wants as a bearer token."""
 LEAN = {
     "pipeline": {
         "checks": [

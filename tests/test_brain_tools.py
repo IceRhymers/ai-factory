@@ -13,7 +13,8 @@ from ai_factory.brain.app import create_app
 from ai_factory.brain.dispatch import RESTARTED
 from ai_factory.brain.work import TOOLS
 
-from fakes.world import BASE, LEAN, MCP, World, acme
+from fakes.brain import MCP
+from fakes.world import BASE, LEAN, World, acme
 from fakes.world import world as make_world
 
 ACCEPT = {"Accept": "application/json, text/event-stream"}
