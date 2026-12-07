@@ -139,6 +139,21 @@ def test_a_stalled_build_is_released_then_resumed(world: World) -> None:
     assert f"Branch: {BRANCH}\n" in message
 
 
+def test_a_build_with_background_work_keeps_its_claim(world: World) -> None:
+    """Listed, an idle session with a background shell shows it as
+    `background_work_running`, not `background_task_count`."""
+    n = world.issue("Add a greeting", "ready")
+    builder = world.dispatch(n, "build")
+    world.omnigent.stop_session(builder)
+    world.omnigent.state.sessions[builder]["background_task_count"] = 1
+    tick(world)
+    world.clock.advance(minutes=21)
+    found = tick(world)
+    assert found["actions"] == []
+    assert world.brain.store.live_claim(n) is not None
+    assert world.omnigent.state.sessions[builder]["archived"] is False
+
+
 def test_a_new_head_sends_an_item_back_to_review(world: World) -> None:
     n, pr = world.built()
     reviewer = world.dispatch(n, "review")

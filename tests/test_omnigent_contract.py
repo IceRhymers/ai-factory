@@ -371,6 +371,12 @@ def test_a_workers_session_create_is_checked(omnigent: Omnigent) -> None:
         "aif.item": "7",
     }
     assert any(key.startswith("omnigent.") for key in created["labels"])
+    [listed] = omnigent.sessions(agent_id=agent["id"])
+    assert (listed["pending_elicitations_count"], listed["background_work_running"]) == (0, False)
+    assert {"pending_elicitations", "background_task_count", "kind"}.isdisjoint(listed)
+    assert (listed["agent_name"], listed["project_id"]) == (agent["name"], project["id"])
+    read = omnigent.session(created["id"])
+    assert read is not None and {"pending_elicitations", "background_task_count"} <= set(read)
     build = {"branch_name": "factory/7-x", "base_branch": "origin/main"}
     refusals: dict[str, tuple[dict[str, Any], int, str]] = {
         "a git block with no host": ({"git": build}, 422, "git worktree creation requires host_id"),

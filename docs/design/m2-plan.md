@@ -362,9 +362,11 @@ triage, and `aif status` counts them.
 As in [brain.md](brain.md#kill-switch). The factory's sessions are those of
 its own agents, `<factory>-<role>`, found with `kind=any` so children come
 too. A session is in a turn while it is `running` and has no pending
-elicitation, or while it has a `background_task_count`: Omnigent 0.24 shows a
-wait on an ask as `running`, and a shell left in the background keeps going
-after the turn (T0). The hard kill interrupts children first, found with
+elicitation, or while it has background work: Omnigent 0.24 shows a wait on an
+ask as `running`, and a shell left in the background keeps going after the
+turn (T0). A listed session says so with `pending_elicitations_count` and
+`background_work_running`; one read alone with `pending_elicitations[]` and
+`background_task_count`. The hard kill interrupts children first, found with
 `child_sessions?descendants=true`, as interrupts don't cascade. The Brain
 resumes a drained factory by itself once it sees Omnigent go and come back,
 or when it restarts itself.

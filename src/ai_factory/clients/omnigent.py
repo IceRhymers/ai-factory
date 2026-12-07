@@ -27,6 +27,28 @@ RUNS_PAGE = 1000
 
 Json = dict[str, Any]
 
+BUSY = ("running", "waiting")
+"""A session's `status` in a turn; `waiting` is a turn parked on background
+work or sub-agents."""
+
+
+def asks(session: Json) -> int:
+    """The asks a session waits on: `pending_elicitations_count` on a listed
+    session, `pending_elicitations[]` on one read alone."""
+    count = session.get("pending_elicitations_count")
+    if isinstance(count, int):
+        return count
+    pending = session.get("pending_elicitations")
+    return len(pending) if isinstance(pending, list) else 0
+
+
+def background(session: Json) -> bool:
+    """Whether work outlives the session's turn, such as a background shell:
+    `background_work_running` on a listed session, `background_task_count` on
+    one read alone."""
+    count = session.get("background_task_count")
+    return session.get("background_work_running") is True or (isinstance(count, int) and count > 0)
+
 
 def bundle_archive(files: Mapping[str, str | bytes]) -> bytes:
     """An agent bundle as the `.tar.gz` Omnigent takes: the files at the

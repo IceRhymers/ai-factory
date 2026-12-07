@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ai_factory.clients.http import HttpError
-from ai_factory.clients.omnigent import Json
+from ai_factory.clients.omnigent import BUSY, Json, asks, background
 from ai_factory.provision import host as fh
 from ai_factory.render.context import agent_name, roles
 from ai_factory.runtime.survey.model import (
@@ -98,17 +98,9 @@ def item_views(rows: Iterable[Mapping[str, Any]]) -> dict[int, ItemView]:
 
 
 def running(session: Json) -> bool:
-    """In a turn, running a background task, or waiting on an ask."""
-    background = session.get("background_task_count")
-    pending = session.get("pending_elicitations_count")
-    if not isinstance(pending, int):
-        listed = session.get("pending_elicitations")
-        pending = len(listed) if isinstance(listed, list) else 0
-    return (
-        session.get("status") == "running"
-        or (isinstance(background, int) and background > 0)
-        or pending > 0
-    )
+    """In a turn, running background work, or waiting on an ask; listed or
+    read alone."""
+    return session.get("status") in BUSY or background(session) or asks(session) > 0
 
 
 def labels(session: Json) -> dict[str, str]:

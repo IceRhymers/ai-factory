@@ -129,6 +129,20 @@ def _not_found() -> httpx.Response:
     return _error(404, "not_found", "Not found.")
 
 
+def _listed(session: Json) -> Json:
+    """A session as `GET /v1/sessions` lists it, as 0.24's `SessionListItem`
+    has it: counts and flags where a session read alone has lists, and no
+    `kind`."""
+    row = {
+        k: v
+        for k, v in session.items()
+        if k not in ("kind", "pending_elicitations", "background_task_count")
+    }
+    row["pending_elicitations_count"] = len(session["pending_elicitations"])
+    row["background_work_running"] = session["background_task_count"] > 0
+    return row
+
+
 def _now() -> int:
     return int(time.time())
 
@@ -722,7 +736,8 @@ class FakeOmnigent(FakeServer):
         if params.get("project"):
             ids = {p["id"] for p in self.state.projects.values() if p["name"] == params["project"]}
             sessions = [s for s in sessions if s["project_id"] in ids]
-        return reply(200, {**list_page(request, sessions), "page_boundary": None})
+        listed = [_listed(s) for s in sessions]
+        return reply(200, {**list_page(request, listed), "page_boundary": None})
 
     def _create_session(self, request: httpx.Request, _: dict[str, str]) -> httpx.Response:
         body = body_of(request) or {}

@@ -133,6 +133,9 @@ def test_sessions_in_a_turn_and_questions(world: World, client: TestClient) -> N
     world.omnigent.state.sessions[busy]["status"] = "idle"
     seen = world.brain.observe()
     assert (seen.status, seen.reason) == ("waiting", "1 question open")
+    world.omnigent.state.sessions[busy]["background_task_count"] = 1
+    seen = world.brain.observe()
+    assert (seen.in_turn, seen.questions) == (1, 1)
 
 
 def test_an_offline_host_is_down_but_healthy(world: World, client: TestClient) -> None:
