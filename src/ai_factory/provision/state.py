@@ -101,16 +101,29 @@ class State:
 
 
 def atomic_write(path: Path, text: str, *, mode: int = 0o644) -> None:
-    """Write `path` whole or not at all: a temporary file beside it, then a rename."""
+    """Write `path` whole or not at all: a temporary file beside it, synced,
+    then a rename, then the directory synced. Without the syncs, a crash just
+    after the rename can leave `path` empty."""
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+    _sync_directory(path.parent)
+
+
+def _sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _well_formed(resources: Any) -> bool:
