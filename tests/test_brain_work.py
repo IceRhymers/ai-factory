@@ -418,6 +418,55 @@ def test_answering_hold(world: World) -> None:
     assert world.brain.store.live_claim(n) is None
 
 
+def test_an_answer_not_the_askers_answers_its_pending_ask(world: World) -> None:
+    n, builder, escalation = asked(world)
+    world.omnigent.ask(builder, {"Rename it?": ["keep", "Something else"], "And?": ["x"]})
+    found = world.brain.store.escalation(escalation)
+    assert found is not None
+    with world.brain.work.kicks_after():
+        out = world.brain.work.settle(found, "keep", by="comment:alice", note="Fine.")
+    assert out == {"state": "building"}
+    assert world.brain.store.live_claim(n) is not None
+    [(session, _, content)] = world.omnigent.answers
+    assert (session, content) == (builder, {"Rename it?": "keep", "And?": "x"})
+    row = world.brain.store.ledger(n)[-1]
+    assert (row["event"], row["session"], row["detail"]["by"]) == ("answer", None, "comment:alice")
+    assert "Answered `keep` (Keep the old name) by @alice's comment" in world.comments(n)[-1]
+    again = world.call("factory_answer", builder, escalation_id=escalation, option="keep")
+    assert again == {"state": "building", "applied": "keep"}
+
+
+@pytest.mark.parametrize(
+    ("labels", "answer"),
+    [
+        (["Drop it", "Keep the old name"], "Drop it"),
+        (["Yes", "No"], "No"),
+        (["Only one"], "drop: Drop it"),
+    ],
+)
+def test_the_choice_for_a_pending_ask(world: World, labels: list[str], answer: str) -> None:
+    n, builder, escalation = asked(world)
+    world.omnigent.ask(builder, {"Rename it?": labels})
+    found = world.brain.store.escalation(escalation)
+    assert found is not None
+    world.brain.work.settle(found, "drop", by="default")
+    [(_, _, content)] = world.omnigent.answers
+    assert content == {"Rename it?": answer}
+    assert world.brain.store.live_claim(n) is None
+
+
+def test_an_item_moved_by_hand_makes_the_question_moot(world: World) -> None:
+    n, _, escalation = asked(world)
+    world.brain.tracker.set_state(n, "ready")
+    found = world.brain.store.escalation(escalation)
+    assert found is not None
+    assert world.brain.work.settle(found, "drop", by="inbox") == {"state": "ready", "expired": True}
+    assert (world.brain.store.escalation(escalation) or {})["status"] == "expired"
+    assert world.brain.store.ledger(n)[-1]["event"] == "expire"
+    assert world.state(n) == ["factory:ready"]
+    assert world.omnigent.answers == []
+
+
 # factory_propose
 
 

@@ -19,7 +19,8 @@ import logging
 import re
 import threading
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -133,32 +134,48 @@ class Work:
 
     def call(self, tool: str, session_id: str, **args: Any) -> dict[str, Any]:
         """Run one tool for the session that called it; a ToolError if refused."""
+        with self.kicks_after():
+            try:
+                caller = self.caller(session_id, tool)
+                self._kill_rules(tool)
+                handler = self._handler(tool)
+                if tool in READ_ONLY:
+                    out = handler(caller, **args)
+                else:
+                    with self.brain.work_lock:
+                        out = handler(caller, **args)
+            except ToolError:
+                raise
+            except StateConflict as error:
+                raise ToolError("wrong_state", error.message) from error
+            except HttpError as error:
+                raise ToolError("unavailable", str(error)) from error
+            except AifError as error:
+                raise ToolError("unavailable", error.message) from error
+        return out
+
+    @contextmanager
+    def kicks_after(self) -> Iterator[None]:
+        """Start the chain kicks the block asks for once it is done, unless it
+        fails: what a call does, for the loops that change items too. Inside
+        another, the outer one starts them."""
+        if getattr(self._local, "kicks", None) is not None:
+            yield
+            return
         self._local.kicks = []
         try:
-            caller = self.caller(session_id, tool)
-            self._kill_rules(tool)
-            handler = self._handler(tool)
-            if tool in READ_ONLY:
-                out = handler(caller, **args)
-            else:
-                with self.brain.work_lock:
-                    out = handler(caller, **args)
-        except ToolError:
-            raise
-        except StateConflict as error:
-            raise ToolError("wrong_state", error.message) from error
-        except HttpError as error:
-            raise ToolError("unavailable", str(error)) from error
-        except AifError as error:
-            raise ToolError("unavailable", error.message) from error
-        for item, state in self._local.kicks:
-            self.brain.kicker.kick(f"{key(item)} moved to {state}", item)
-        return out
+            yield
+            kicks, self._local.kicks = self._local.kicks, None
+            for item, state in kicks:
+                self.brain.kicker.kick(f"{key(item)} moved to {state}", item)
+        finally:
+            self._local.kicks = None
 
     def kick_after(self, item: int, state: str) -> None:
         """Start the tick once the call is done, if the move made work for it."""
-        if state in KICKS:
-            self._local.kicks.append((item, state))
+        kicks = getattr(self._local, "kicks", None)
+        if state in KICKS and kicks is not None:
+            kicks.append((item, state))
 
     def _handler(self, tool: str) -> Callable[..., dict[str, Any]]:
         if tool == "factory_survey":
@@ -453,7 +470,8 @@ class Work:
                 detail=detail,
                 conn=conn,
             )
-        link = f" PR #{detail['pr']}." if detail.get("pr") else ""
+        pr = detail.get("pr")
+        link = f" PR #{pr}." if pr and not re.search(rf"#{pr}\b", note) else ""
         self.comment(
             n,
             f"`{state}` → `{to}`: {note}{link}",
@@ -639,9 +657,7 @@ class Work:
                 },
                 conn=conn,
             )
-        listed = "\n".join(
-            f"- `{o['key']}`: {o['label']} ({_effect_text(o['effect'])})" for o in chosen
-        )
+        listed = options_text(chosen)
         by_comment = (
             " A directing human can answer with `/answer <option>`."
             if self.spec.escalation.answer_by_comment
@@ -672,19 +688,47 @@ class Work:
             raise ToolError("invalid", f"there is no escalation {escalation_id}")
         if found["session"] != caller.session:
             raise ToolError("not_your_role", "only the session that asked answers its question")
-        n = int(found["item"])
+        return self.settle(found, option, by=f"ask:{caller.session}", note=note, role=caller.role)
+
+    def settle(
+        self,
+        found: Mapping[str, Any],
+        option: str,
+        *,
+        by: str,
+        note: str | None = None,
+        role: str | None = None,
+        detail: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Apply an answer to an escalation: the asking session's, a press, a
+        comment's or the default's (`by` is `ask:<session>`, `inbox`,
+        `comment:<login>` or `default`). The claim stays only with the session
+        that asked. An answer that isn't the session's own also answers its
+        pending ask, so the session carries on; and one routed to a notice
+        resolves the notice. An item moved out of `blocked` by hand makes the
+        question moot: the escalation expires."""
+        escalation_id, n = str(found["id"]), int(found["item"])
+        asker = found["session"]
         if found["status"] != "open":
             return {"state": self.item(n).state, "applied": found["answer"]}
         chosen = next((o for o in found["options"] if o["key"] == option), None)
         if chosen is None:
             keys = ", ".join(o["key"] for o in found["options"])
             raise ToolError("invalid", f"the options are {keys}")
-        item = self.item(n)
+        own = by == f"ask:{asker}"
+        try:
+            item = self.item(n)
+        except ToolError:
+            if own:
+                raise
+            return self._moot(found, None)
+        if item.state != "blocked" and not own:
+            return self._moot(found, item.state)
         effect, previous = chosen["effect"], found["previous_state"]
         to = {"resume": previous, "drop": "blocked", "hold": "blocked"}.get(effect, effect)
         keeps = to == previous and effect != "drop"
         claim = self.brain.store.live_claim(n)
-        if claim is not None and claim["session"] != caller.session:
+        if claim is not None and (asker is None or claim["session"] != asker):
             claim = None
         if to != item.state and to is not None:
             self.brain.tracker.set_state(n, to, expect="blocked")
@@ -692,18 +736,20 @@ class Work:
             self.brain.tracker.set_role(n, None)
         if effect == "drop" and not item.closed:
             self.brain.tracker.close(n, "not_planned")
+        index = [o["key"] for o in found["options"]].index(option)
         with self.brain.store.write() as conn:
-            if not self.brain.store.answer(
-                escalation_id, option, f"ask:{caller.session}", conn=conn
-            ):
+            if not self.brain.store.answer(escalation_id, option, by, conn=conn):
                 return {"state": item.state}
             if not keeps and claim is not None:
                 self.brain.store.release(claim["id"], f"answered {option}", conn=conn)
+            for notice in self.brain.store.notices(unresolved=True):
+                if notice["escalation"] == escalation_id:
+                    self.brain.store.resolve_notice(notice["id"], index, conn=conn)
             self.brain.store.record(
                 "answer",
                 item=n,
-                role=caller.role,
-                session=caller.session,
+                role=role,
+                session=asker if own else None,
                 claim=None if claim is None else claim["id"],
                 from_state="blocked",
                 to_state=to,
@@ -712,7 +758,8 @@ class Work:
                     "option": option,
                     "effect": effect,
                     "note": note or "",
-                    "by": f"ask:{caller.session}",
+                    "by": by,
+                    **(detail or {}),
                 },
                 conn=conn,
             )
@@ -720,20 +767,75 @@ class Work:
         said = f" {note}" if note else ""
         self.comment(
             n,
-            f"Answered `{option}` ({chosen['label']}): `blocked` → `{to}`.{dropped}{said}",
+            f"Answered `{option}` ({chosen['label']}){answered_by(by)}: `blocked` → `{to}`."
+            f"{dropped}{said}",
             event="answer",
-            role=caller.role,
+            role=role,
             fields={
-                "session": caller.session,
+                **({"session": asker} if own else {}),
                 "escalation": escalation_id,
                 "option": option,
+                "by": by,
                 "from": "blocked",
                 "to": to,
             },
         )
-        if not keeps and claim is not None and to is not None:
+        if found["route"] == "ask" and asker and not own:
+            self._answer_ask(asker, found["options"], chosen)
+        if to is not None and not (keeps and claim is not None):
             self.kick_after(n, to)
         return {"state": to}
+
+    def _moot(self, found: Mapping[str, Any], state: str | None) -> dict[str, Any]:
+        """The item left `blocked` by hand, or isn't the factory's now: the
+        escalation expires, with its notices."""
+        n = int(found["item"])
+        with self.brain.store.write() as conn:
+            if not self.brain.store.expire(str(found["id"]), conn=conn):
+                return {"state": state}
+            for notice in self.brain.store.notices(unresolved=True):
+                if notice["escalation"] == found["id"]:
+                    self.brain.store.resolve_notice(notice["id"], None, conn=conn)
+            self.brain.store.record(
+                "expire",
+                item=n,
+                from_state="blocked",
+                to_state=state,
+                detail={"escalation": found["id"], "state": state},
+                conn=conn,
+            )
+        return {"state": state, "expired": True}
+
+    def _answer_ask(
+        self, session_id: str, options: Sequence[Mapping[str, str]], chosen: Mapping[str, str]
+    ) -> None:
+        """Answer the session's pending ask with the option chosen (D1): the
+        choice by its label, then its key, then its place; or else the option
+        as free text. A session gone leaves the item to its lane."""
+        try:
+            session = self.brain.omnigent.session(session_id)
+            if session is None or session.get("archived"):
+                return
+            asks = [
+                e
+                for e in session.get("pending_elicitations") or []
+                if (e.get("params") or {}).get("ask_user_question")
+            ]
+            if not asks:
+                return
+            pending = asks[-1]
+            questions = pending["params"]["ask_user_question"].get("questions") or []
+            place = [o["key"] for o in options].index(chosen["key"])
+            content = {
+                str(q.get("question", "")): _choice(q, chosen, place)
+                for q in questions
+                if isinstance(q, Mapping)
+            }
+            self.brain.omnigent.resolve_elicitation(
+                session_id, str(pending["elicitation_id"]), content
+            )
+        except (HttpError, AifError) as error:
+            log.warning("couldn't answer %s's pending ask: %s", session_id, error)
 
     # factory_propose and factory_ready
 
@@ -914,7 +1016,36 @@ def _deadline(value: str, now: datetime) -> datetime:
     return due
 
 
-def _effect_text(effect: str) -> str:
+def answered_by(by: str) -> str:
+    if by == "inbox":
+        return " in the Inbox"
+    if by == "default":
+        return " by default, at the deadline"
+    if by.startswith("comment:"):
+        return f" by @{by.removeprefix('comment:')}'s comment"
+    return ""
+
+
+def _choice(question: Mapping[str, Any], chosen: Mapping[str, str], place: int) -> str:
+    """The pending ask's choice for an option: by label, then key, then place."""
+    labels = [
+        str(o.get("label", "")) for o in question.get("options") or [] if isinstance(o, Mapping)
+    ]
+    for wanted in (chosen["label"], chosen["key"]):
+        found = next((label for label in labels if label.casefold() == wanted.casefold()), None)
+        if found is not None:
+            return found
+    if place < len(labels):
+        return labels[place]
+    return f"{chosen['key']}: {chosen['label']}"
+
+
+def options_text(options: Sequence[Mapping[str, str]]) -> str:
+    """An escalation's options as a comment's list, each with its effect."""
+    return "\n".join(f"- `{o['key']}`: {o['label']} ({effect_text(o['effect'])})" for o in options)
+
+
+def effect_text(effect: str) -> str:
     return {
         "resume": "carry on",
         "drop": "close it as not planned",

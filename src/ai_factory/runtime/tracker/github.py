@@ -50,6 +50,17 @@ class Signed:
     url: str
 
 
+@dataclass(frozen=True)
+class Said:
+    """A comment by anyone; `trailer` only on the App's own."""
+
+    id: int
+    login: str
+    body: str
+    trailer: trailer.Trailer | None
+    created_at: datetime
+
+
 class GitHubTracker:
     def __init__(
         self,
@@ -240,6 +251,17 @@ class GitHubTracker:
             for comment in self.github.comments(self.tracker, number)
             if str((comment.get("user") or {}).get("login", "")).casefold() == self.bot
         ]
+
+    def comments(self, number: int, since: datetime | None = None) -> list[Said]:
+        """An item's comments by anyone, oldest first: all, or those updated
+        since a time. Only the bot's carry a trailer, so no one else's counts."""
+        out = []
+        for comment in self.github.comments(self.tracker, number, since=since):
+            login = str((comment.get("user") or {}).get("login", ""))
+            signed = self._signed(comment)
+            said = signed.trailer if login.casefold() == self.bot else None
+            out.append(Said(signed.id, login, signed.body, said, signed.created_at))
+        return out
 
     # the release train
 

@@ -246,7 +246,7 @@ def world(tmp_path: Path, spec: FactorySpec | None = None, **brain: Any) -> Iter
             "next_run_at": None,
             "prompt": "run",
         }
-    github = FakeGitHub()
+    github = FakeGitHub(real_time=True)
     github.add_user("alice")
     github.add_user("bob")
     github.add_org("acme", owners=("alice",))

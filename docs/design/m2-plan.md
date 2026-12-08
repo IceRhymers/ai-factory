@@ -299,11 +299,15 @@ them. The survey returns its writes (moves, released claims, archives, label
 repairs and escalations) beside its actions, and the Brain applies them before
 it hands the actions out.
 
-Until T5, the Brain applies the joins, released claims, moves, archives and
-label repairs, and the survey returns `notices: []` and `applied_defaults:
-[]`. Escalations for spent caps and orphans, gate notices, defaults and
-`/answer` comments come with T5, so an item waits at `ready-to-merge` under a
-`veto` or `approve` merge gate. The view doesn't read a PR's changed files
+From T5, the Brain also applies the escalations the survey opens (spent caps
+and orphans), its gate notices and the defaults due, even when the survey
+stops. Before the survey it marks stale notices, applies due deadlines, and
+reads presses and `/answer` comments; if any of them changed the work, it
+takes a fresh snapshot. The tick's `notices[]` are the queued notices that
+`escalation.max_open` leaves room for, and `applied_defaults` lists the
+defaults it applied. The view's `merge_gate`, `prod_gate` and `allowances`
+come from the notices and answers in the store, so a gate's notice is queued
+once per head. The view doesn't read a PR's changed files
 yet, so every check applies, nor the heads that only merged the base, so such
 a head is checked again.
 

@@ -11,7 +11,7 @@ task, or waits on an ask.
 
 import os
 import shutil
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +23,9 @@ from ai_factory.provision import host as fh
 from ai_factory.render.context import agent_name, roles
 from ai_factory.runtime.survey.model import (
     Claim,
+    Decision,
     Dispatch,
+    GateDecision,
     Host,
     ItemView,
     KillMode,
@@ -56,12 +58,20 @@ class _Known:
     touched: datetime | None = None
     dispatches: list[Dispatch] = field(default_factory=list)
     verdicts: list[Recorded] = field(default_factory=list)
+    gate: tuple[str, str | None] | None = None
+    """The latest merge gate notice and its head."""
+    decision: Decision | None = None
+    caps: dict[str, str] = field(default_factory=dict)
+    """The spent caps asked about, by escalation."""
+    allowances: dict[str, int] = field(default_factory=dict)
 
 
 def item_views(rows: Iterable[Mapping[str, Any]]) -> dict[int, ItemView]:
     """What the ledger knows of each item, from its rows, oldest first. The PR
     and branch come from the builder's transition, and the branch from a build
-    dispatch too: a review or test worktree's branch is never the item's."""
+    dispatch too: a review or test worktree's branch is never the item's. The
+    merge gate is its latest notice, with its answer; each "Try once more" on
+    a spent cap grants one attempt more."""
     found: dict[int, _Known] = {}
     for row in rows:
         number = row["item"]
@@ -72,7 +82,19 @@ def item_views(rows: Iterable[Mapping[str, Any]]) -> dict[int, ItemView]:
         if row["to_state"] is not None:
             known.state = row["to_state"]
         detail = row["detail"] or {}
-        if row["event"] == "transition":
+        if row["event"] == "notice" and detail.get("gate") == "merge":
+            known.gate, known.decision = (str(detail["notice"]), row["sha"]), None
+        elif row["event"] == "expire" and known.gate and detail.get("notice") == known.gate[0]:
+            known.gate = None
+        elif row["event"] == "escalate" and detail.get("cap"):
+            known.caps[str(detail["escalation"])] = str(detail["cap"])
+        elif row["event"] == "answer":
+            if known.gate is not None and detail.get("notice") == known.gate[0]:
+                known.decision = detail.get("option")
+            cap = known.caps.get(str(detail.get("escalation")))
+            if cap is not None and detail.get("option") == "retry":
+                known.allowances[cap] = known.allowances.get(cap, 0) + 1
+        elif row["event"] == "transition":
             if detail.get("pr") is not None:
                 known.pr = int(detail["pr"])
             if detail.get("branch"):
@@ -92,9 +114,30 @@ def item_views(rows: Iterable[Mapping[str, Any]]) -> dict[int, ItemView]:
             touched=known.touched,
             dispatches=tuple(known.dispatches),
             verdicts=tuple(known.verdicts),
+            merge_gate=None if known.gate is None else GateDecision(known.decision, known.gate[1]),
+            allowances=dict(known.allowances),
         )
         for number, known in found.items()
     }
+
+
+def prod_gate(rows: Iterable[Mapping[str, Any]], integrated: Sequence[int]) -> GateDecision | None:
+    """The prod gate's latest notice, with its answer. Once held or rejected,
+    newly integrated items make a new candidate, which asks again."""
+    latest: tuple[str, tuple[int, ...]] | None = None
+    decision: Decision | None = None
+    for row in rows:
+        detail = row["detail"] or {}
+        if row["event"] == "notice" and detail.get("gate") == "prod":
+            latest = (str(detail["notice"]), tuple(int(n) for n in detail.get("items") or ()))
+            decision = None
+        elif row["event"] == "answer" and latest is not None and detail.get("notice") == latest[0]:
+            decision = detail.get("option")
+    if latest is None:
+        return None
+    if decision in ("hold", "reject") and set(integrated) - set(latest[1]):
+        return None
+    return GateDecision(decision, items=latest[1])
 
 
 def running(session: Json) -> bool:
@@ -263,6 +306,7 @@ class Viewer:
             integrated=integrated,
             titles={n: titles[n] for n in integrated if n in titles},
             tags=tuple(self.brain.tracker.github.tags(monorepo)),
+            prod_gate=prod_gate(rows, integrated),
         )
 
 

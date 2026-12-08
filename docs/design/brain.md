@@ -136,8 +136,8 @@ does. An unknown session or task gives `404` with `{"error": {"code":
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
 | `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
-| `GET /v1/inbox/items` | which notice buttons were pressed, by `resolution_action`, the button's index; notices are matched by `topic` |
-| `PATCH /v1/inbox/items/{id}` `{"resolution": "already_done"}` | close a notice answered by comment or deadline |
+| `GET /v1/inbox/items` | which notice buttons were pressed, by `resolution_action`, the button's index; notices are matched by `topic`, which Omnigent stores lowercased, with each run of spaces or `_` as one `-` |
+| `PATCH /v1/inbox/items/{id}` `{"resolution": "action_taken", "resolution_action": i}` | close a notice answered by comment or deadline, with the chosen option's button; `{"resolution": "already_done"}` when it has none |
 | `GET /v1/hosts/{id}/worktrees?path=<clone>` | count worktrees for the host limits |
 | `GET /v1/agents` | map agent ids to roles |
 | `GET /v1/usage` | live spend for the budget (not yet exercised; Q6) |
@@ -166,7 +166,7 @@ limit (m2-plan.md, D9).
 | `GET /repos/{tracker}/issues/{n}/events` | who added an item's state label, so an unknown item joins only when the App or a directing human labelled it (m2-plan.md, D4). Conditional |
 | `GET /repos/{tracker}/issues/{n}`, then `PATCH` it `{labels}` | a state or role swap: the issue read fresh, then the whole label list in one call, so it never has two state labels |
 | `POST …/issues/{n}/labels`, `DELETE …/issues/{n}/labels/{name}` | the modifiers |
-| `GET` and `POST /repos/{tracker}/issues/{n}/comments` | signed comments and their trailers; only the bot's comments count |
+| `GET` and `POST /repos/{tracker}/issues/{n}/comments` | signed comments and their trailers; only the bot's comments count. The survey also reads `/answer` comments from directing humans (`since` the oldest open question), only on items with an open question whose issue changed |
 | `GET /repos/{monorepo}/pulls/{n}`, `PUT …/pulls/{n}/merge` `{sha, merge_method}` | the merge lane: `409` when the head moved, `405` when it can't merge |
 | `GET /repos/{monorepo}/git/ref/tags/{tag}`, `POST …/git/refs`; `GET …/releases/tags/{tag}`, `POST …/releases` | the release train's tag and release, each made once |
 
@@ -181,7 +181,7 @@ thin REST client (`ai_factory.omnigent`) for everything.
 
 | Loop | Every | Does |
 |---|---|---|
-| Inbox poll | about 60 s | reads `GET /v1/inbox/items` for the factory's topics; records when each notice was posted, which starts its deadline; applies pressed buttons (while killed it only records them, and the first survey after resume applies them) |
+| Inbox poll | about 60 s | reads `GET /v1/inbox/items` (bounded by `created_after`) and matches the factory's notices by `topic`, preferring a pressed post; records when each notice was posted, which starts its deadline; applies pressed buttons (while killed it only records them, and the first survey after resume applies them); closes the Inbox item of a notice answered by comment or deadline |
 | Chain kick retry | 2 min after a skipped kick | one retry ([protocol.md](protocol.md#automations)) |
 | Credential checks | 10 min, and before an automation that needs one | one cheap call per credential; a failure sets `degraded` and queues a credential notice; a pass closes it ([operations.md](operations.md#credential-health)) |
 | Spend reconcile | hourly, in `principal` mode | reads the principal's usage from Databricks; the higher of it and Omnigent's figure counts |
@@ -205,8 +205,8 @@ The store holds operational state only. Work state stays in the tracker.
 | `ledger` | every survey, join, dispatch, claim, unclaim, transition, verdict, move, escalation, notice, answer, applied default, proposal, ready, archive, repair and kick, with item, role, session, claim, SHA, from and to |
 | `actions` | action id, survey, lane, item, role, the state and head SHA it expects, the check it runs (in the review and test lanes), the session it was dispatched to |
 | `claims` | claim id, item, lane, role, session, claimed, released |
-| `escalations` | id, item, question, options, default, deadline, previous state, route (`ask` or `notice`), asking session, status, answer, answered by |
-| `notices` | id, kind (`escalation`, `gate`, `triage`, `credential`, `budget`), item, escalation, topic, Inbox item id, posted, resolved, chosen option |
+| `escalations` | id, item, question, options, default, deadline (empty until a `notice` route's post is seen), previous state, route (`ask` or `notice`), asking session, status, answer, answered by (`ask:<session>`, `inbox`, `comment:<login>` or `default`) |
+| `notices` | id, kind (`escalation`, `gate`, `triage`, `credential`, `budget`), item, escalation, topic, Inbox item id, queued, posted, resolved, chosen option, options, default, wait, deadline, gate, head SHA (merge gate), items (prod gate), the notice a reminder follows, a press's note until it is applied |
 
 On start, the Brain makes the tables and the columns that aren't there yet, so
 a newer Brain opens an older store.

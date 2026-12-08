@@ -3,7 +3,7 @@ claims, and writes from many threads."""
 
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -38,6 +38,39 @@ def test_a_column_added_since_is_added_in_place(tmp_path: Path) -> None:
     assert {"check", "session", "sha"} <= columns
     with old.read() as conn:
         assert conn.execute(text("SELECT id FROM actions")).scalars().all() == ["act_1"]
+    old.close()
+
+
+def test_a_column_that_may_be_null_now_is_relaxed(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    old = Store(url)
+    with old.write() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE escalations (id VARCHAR PRIMARY KEY, item INTEGER NOT NULL, "
+                'question TEXT NOT NULL, options JSON NOT NULL, "default" VARCHAR NOT NULL, '
+                "deadline DATETIME NOT NULL, route VARCHAR NOT NULL, status VARCHAR NOT NULL, "
+                "opened_at DATETIME NOT NULL)"
+            )
+        )
+        conn.execute(text("CREATE INDEX ix_escalations_item ON escalations (item)"))
+        conn.execute(
+            text(
+                "INSERT INTO escalations VALUES ('esc_1', 7, 'Which?', '[]', 'a', "
+                "'2026-12-07 10:00:00', 'ask', 'open', '2026-12-07 09:00:00')"
+            )
+        )
+    old.create()
+    found = inspect(old.engine)
+    columns = {c["name"]: c["nullable"] for c in found.get_columns("escalations")}
+    assert columns["deadline"] and not columns["item"]
+    assert {"session", "answered_at"} <= set(columns)
+    assert [i["name"] for i in found.get_indexes("escalations")] == ["ix_escalations_item"]
+    assert "escalations_old" not in found.get_table_names()
+    escalation = old.escalation("esc_1")
+    assert escalation is not None
+    assert escalation["deadline"] == datetime(2026, 12, 7, 10, tzinfo=UTC)
+    old.create()
     old.close()
 
 
@@ -186,6 +219,70 @@ def test_an_escalation_and_its_answer(store: Store) -> None:
     assert (found["status"], found["answer"], found["answered_by"]) == ("answered", "b", "alice")
     assert [e["id"] for e in store.open_escalations()] == [second]
     assert store.escalation("esc_missing") is None
+
+
+def test_a_notice_queued_posted_pressed_and_resolved(store: Store) -> None:
+    options = [{"key": "a", "label": "A", "effect": "resume"}]
+    escalation = store.open_escalation(
+        item=7,
+        question="Which?",
+        options=options,
+        default="a",
+        deadline=None,
+        previous_state="building",
+        route="notice",
+        session=None,
+    )
+    first = store.queue_notice(
+        factory="acme",
+        kind="escalation",
+        item=7,
+        escalation=escalation,
+        options=options,
+        default="a",
+        wait="4h",
+    )
+    second = store.queue_notice(
+        factory="acme",
+        kind="gate",
+        item=8,
+        options=options,
+        default="a",
+        wait="4h",
+        gate="merge",
+        sha="abc",
+    )
+    found = store.notice(first)
+    assert found is not None
+    assert (found["topic"], found["options"], found["items"]) == (f"acme:{first}", options, [])
+    assert found["queued_at"] is not None and found["posted_at"] is None
+    assert store.open_notices() == 2
+    assert [n["id"] for n in store.notices(unresolved=True)] == [first, second]
+
+    at = datetime(2026, 12, 7, 10, tzinfo=UTC)
+    due = datetime(2026, 12, 7, 14, tzinfo=UTC)
+    assert store.posted(first, "inb_1", at, due)
+    assert not store.posted(first, "inb_2", at, due)
+    found = store.notice(first)
+    assert found is not None
+    assert (found["inbox_item"], found["posted_at"], found["deadline"]) == ("inb_1", at, due)
+    assert (store.escalation(escalation) or {})["deadline"] == due
+
+    assert store.pressed(first, 0, "go on")
+    assert not store.pressed(first, 0, "again")
+    found = store.notice(first)
+    assert found is not None
+    assert (found["option"], found["note"], found["resolved_at"]) == (0, "go on", None)
+    assert store.resolve_notice(first, 0)
+    assert not store.resolve_notice(first, 0)
+    assert not store.pressed(first, 0, "late")
+    assert store.resolve_notice(second, None)
+    assert store.open_notices() == 0
+    assert store.notices(unresolved=True) == []
+    assert len(store.notices()) == 2
+    assert store.notices(resolved_since=datetime.now(UTC) + timedelta(hours=1)) == []
+    assert len(store.notices(resolved_since=at)) == 2
+    assert store.notice("ntc_missing") is None
 
 
 def test_writes_from_many_threads(store: Store) -> None:

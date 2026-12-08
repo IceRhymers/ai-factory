@@ -14,6 +14,7 @@ the rate limit.
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -349,9 +350,11 @@ class GitHub:
         (`labeled`, `unlabeled`, …), `actor`, `label`, `created_at`."""
         return self._conditional(f"/repos/{repo}/issues/{number}/events", {})
 
-    def comments(self, repo: str, number: int) -> list[Json]:
-        """An issue's or PR's comments, oldest first."""
-        return list(self._pages(f"/repos/{repo}/issues/{number}/comments"))
+    def comments(self, repo: str, number: int, *, since: datetime | None = None) -> list[Json]:
+        """An issue's or PR's comments, oldest first: all, or those updated
+        since a time."""
+        params = {} if since is None else {"since": f"{since.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"}
+        return list(self._pages(f"/repos/{repo}/issues/{number}/comments", params))
 
     def create_comment(self, repo: str, number: int, body: str) -> Json:
         return self._send("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})

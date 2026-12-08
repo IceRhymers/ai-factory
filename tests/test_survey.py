@@ -204,7 +204,10 @@ def _view(raw: Mapping[str, Any], snapshot: Snapshot, now: datetime) -> View:
         ),
         escalations=tuple(
             OpenEscalation(
-                e["id"], int(e["item"]), e.get("default", "hold"), _when(e["deadline"], now)
+                e["id"],
+                int(e["item"]),
+                e.get("default", "hold"),
+                None if e.get("deadline") is None else _when(e["deadline"], now),
             )
             for e in raw.get("escalations", [])
         ),

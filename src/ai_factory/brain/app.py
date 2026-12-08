@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ai_factory.brain import tools
 from ai_factory.brain.automations import Missing, Refused
 from ai_factory.brain.kick import RETRY_EVERY
-from ai_factory.brain.loops import STATUS_EVERY, Loop, Loops
+from ai_factory.brain.loops import INBOX_EVERY, STATUS_EVERY, Loop, Loops
 from ai_factory.brain.page import page
 from ai_factory.brain.service import Brain
 from ai_factory.clients.brain import REQUEST_HEADER
@@ -56,6 +56,7 @@ def create_app(brain: Brain, *, loops: bool = True) -> FastAPI:
         every = [
             Loop("status", STATUS_EVERY, brain.observe),
             Loop("kick", RETRY_EVERY, brain.kicker.due),
+            Loop("inbox", INBOX_EVERY, brain.notices.poll),
         ]
         running = Loops(every if loops else [])
         async with endpoint.run():

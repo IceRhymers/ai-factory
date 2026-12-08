@@ -13,6 +13,7 @@ import email.parser
 import hashlib
 import io
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -28,6 +29,8 @@ from ruamel.yaml import YAML
 from fakes.server import FakeServer, body_of, cursor_page, list_page, reply
 
 SERVER = "http://127.0.0.1:16767"
+TOPIC_SEPARATORS = re.compile(r"[\s_]+")
+"""Omnigent 0.24 stores an Inbox topic with each run of these as one hyphen."""
 VERSION = "0.24.0"
 INFO = {
     "server_version": VERSION,
@@ -385,13 +388,25 @@ class FakeOmnigent(FakeServer):
         *,
         title: str,
         topic: str,
-        actions: Sequence[str] = (),
+        actions: Sequence[str | Json] = (),
         kind: str = "followup",
         body_md: str = "",
+        links: Sequence[Json] = (),
+        expires_at: int | None = None,
     ) -> str:
         """The session's agent posts an item to the owner's Inbox, with a
-        button per action. Returns the item's id."""
+        button per action, as `sys_user_inbox_post` does. The topic is stored
+        lowercased, its words joined by hyphens. A repeat of an item (the same
+        kind, first link and topic) returns that item, whatever its status,
+        unless it has expired. Returns the item's id."""
         session = self.state.sessions[session_id]
+        first = links[0]["ref"] if links else None
+        topic = TOPIC_SEPARATORS.sub("-", topic.strip().lower()).strip("-")
+        for posted in self.state.inbox:
+            same = (posted["kind"], posted["primary_link"], posted["topic"]) == (kind, first, topic)
+            expired = posted["expires_at"] is not None and posted["expires_at"] <= _now()
+            if same and not expired:
+                return str(posted["id"])
         item = {
             "id": secrets.token_hex(16),
             "user_id": "local",
@@ -400,29 +415,40 @@ class FakeOmnigent(FakeServer):
             "kind": kind,
             "title": title,
             "body_md": body_md or title,
-            "links": [],
-            "actions": [{"label": a, "prompt": a} for a in actions],
+            "links": [dict(link) for link in links],
+            "actions": [
+                {"label": a, "prompt": a} if isinstance(a, str) else dict(a) for a in actions
+            ],
             "media": [],
-            "primary_link": None,
+            "primary_link": first,
             "topic": topic,
             "dedupe_key": secrets.token_hex(8),
             "status": "unread",
             "resolution": "none",
             "resolution_action": None,
             "feedback_text": None,
-            "expires_at": None,
+            "expires_at": expires_at,
             "created_at": _now(),
             "resolved_at": None,
         }
         self.state.inbox.insert(0, item)
         return str(item["id"])
 
-    def press(self, item_id: str, action: int) -> None:
-        """The owner presses one of an item's buttons."""
+    def press(self, item_id: str, action: int, feedback: str | None = None) -> None:
+        """The owner presses one of an item's buttons, with feedback text if given."""
         item = next(i for i in self.state.inbox if i["id"] == item_id)
         item.update(
-            status="done", resolution="action_taken", resolution_action=action, resolved_at=_now()
+            status="done",
+            resolution="action_taken",
+            resolution_action=action,
+            feedback_text=feedback,
+            resolved_at=_now(),
         )
+
+    def topic(self, topic: str) -> Json:
+        """The Inbox item posted with a topic, as given in the post."""
+        stored = TOPIC_SEPARATORS.sub("-", topic.strip().lower()).strip("-")
+        return next(i for i in self.state.inbox if i["topic"] == stored)
 
     def add_worktree(self, host_id: str, repo: str, path: str, branch: str) -> None:
         """A worktree of the repo at `repo` on the host; the first is the main one."""
