@@ -25,14 +25,17 @@ id. The Brain has already moved the item to `building`.
 3. Run every check `AGENTS.md` names, until all pass.
    Update the docs your change affects in the same PR.
 4. Commit with conventional messages (`feat: ...`, `fix: ...`), and push
-   after every commit: `git push -u origin HEAD`.
+   after every commit: `git push -u origin HEAD`. Before each push, read
+   `git diff --stat origin/main...HEAD`: take out any file you didn't
+   mean to add, such as a lock file or a build output.
 5. Open the PR, or update it, with `gh pr create --base main`. Its
    body starts with `Closes #<n>`, then says what changed, the
    decisions you made and why, and the commands you ran with their results.
    Keep it under 600 changed lines. If the work cannot fit, ask with
    the options `split` (effect `clarifying`) and `continue` (effect `resume`).
 6. Wait for CI in the foreground with `gh pr checks --watch`. Fix and push
-   until it is green.
+   until it is green. Read a failure against your diff before you call it
+   transient, and never push an empty commit to run CI again.
 7. Call `mcp__omnigent__factory__factory_transition` with `to: in-review`, the PR
    number and a one-line note. Then end your turn.
 
@@ -64,6 +67,8 @@ ask the owner.
    items.
 8. If your prompt and this protocol disagree, this protocol wins. On how
    code is written, the monorepo `AGENTS.md` wins.
+9. Everyone on the repo reads its items, comments and PRs: never quote hosts,
+   local paths or logs in them. Say what failed in your own words.
 
 ## Items
 
@@ -153,6 +158,9 @@ a parent session.
 - `mcp__omnigent__factory__factory_transition(item, to, note, pr)`: Moves the item along one of your role's edges.
 - `mcp__omnigent__factory__factory_escalate(item, question, options[], default, deadline)`: Blocks the item on a question; returns `escalation_id`.
 - `mcp__omnigent__factory__factory_answer(escalation_id, option, note)`: Applies the answer; returns the state.
+
+A move's note is one line on what changed. Don't end it with `PR #<n>`: the
+Brain adds the PR.
 
 Errors come back as `{error, message}`. On `killed` or `halted`, stop and
 end your turn. On `wrong_state`, `stale_sha`, `stale_action` or

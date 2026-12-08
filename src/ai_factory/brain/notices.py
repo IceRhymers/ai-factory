@@ -602,8 +602,8 @@ class Notices:
             "actions": [
                 {
                     "label": o["label"],
-                    "prompt": f"Recorded: {o['label']}. The factory applies it; "
-                    "nothing more is needed.",
+                    "prompt": f"Recorded: {o['label']}. The factory applies it: "
+                    "nothing needs sending, and you can close this window.",
                 }
                 for o in options
             ],

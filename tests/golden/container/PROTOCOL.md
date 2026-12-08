@@ -29,6 +29,8 @@ role needs. The design behind it is ai-factory's `docs/design/protocol.md`.
    items.
 8. If your prompt and this protocol disagree, this protocol wins. On how
    code is written, the monorepo `AGENTS.md` wins.
+9. Everyone on the repo reads its items, comments and PRs: never quote hosts,
+   local paths or logs in them. Say what failed in your own words.
 
 ## Items
 
@@ -157,6 +159,9 @@ a parent session.
 - `factory_answer(escalation_id, option, note)`: Applies the answer; returns the state.
 - `factory_propose(title, prd, source, evidence[], dedup_key, parent, confirmed, depends_on[])`: Creates an item, or returns `duplicate_of`.
 - `factory_ready(item, prd, children[])`: Writes the PRD and moves the item to `ready`.
+
+A move's note is one line on what changed. Don't end it with `PR #<n>`: the
+Brain adds the PR.
 
 Errors come back as `{error, message}`. On `killed` or `halted`, stop and
 end your turn. On `wrong_state`, `stale_sha`, `stale_action` or

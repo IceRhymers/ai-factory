@@ -34,6 +34,8 @@ written, `AGENTS.md` wins.
    and sometimes with another factory. Agents and the Brain act only on their
    own factory's items, sessions, automations and Inbox items
    ([operations.md](operations.md#several-factories-on-one-omnigent)).
+9. **Write for everyone on the repo.** Its items, comments and PRs are read by
+   all who can see it: agents never quote hosts, local paths or logs in them.
 
 ## Roles
 
@@ -385,7 +387,10 @@ depending on whether a session needs the answer to carry on.
    option: its label, word for word, in option order. It waits in its own
    session with its context. The Inbox lists it under "Awaiting response".
 3. The answer arrives one of three ways:
-   - in the Inbox: the worker calls `factory_answer` and carries on;
+   - in the Inbox: the worker calls `factory_answer` and carries on. On the
+     ask card, click the option's radio button itself, with the session's
+     chat closed: a click on the label or in the chat may not pick it. The
+     card's first option is its default and starts selected;
    - by comment: a directing human writes `/answer <option>` on the item;
    - by deadline: the default.
 
@@ -428,8 +433,8 @@ the Brain's credential and budget notices
    option, and any feedback text sent with it becomes the answer's note.
    `/answer` comments and deadlines work as for asks; the Brain then marks the
    Inbox item done. Pressing a button also opens a new chat prefilled with the
-   button's prompt, so each prompt says the answer is already recorded and
-   nothing more is needed. While the factory is killed, a press is only
+   button's prompt, so each prompt says the answer is already recorded,
+   nothing needs sending and the window can be closed. While the factory is killed, a press is only
    recorded; the next survey after the kill applies it.
 
 At most `escalation.max_open` notices are open at once; the rest wait their

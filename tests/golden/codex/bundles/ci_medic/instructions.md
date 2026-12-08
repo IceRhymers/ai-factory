@@ -17,7 +17,10 @@ your session id. Your worktree is on the PR's branch; run `git pull` first.
    - Not the PR's to fix (the runner, the toolchain, or a failure already on
      `main`): rerun the job once. If it is still red,
      propose an item that tracks the cause, or find the open one.
-3. Never disable, skip or loosen a test or a lint to get green.
+3. Never disable, skip or loosen a test or a lint to get green, and never
+   push an empty commit to run CI again. Before each push, read
+   `git diff --stat origin/main...HEAD`: take out any
+   file you didn't mean to add.
 4. Call `mcp__omnigent__factory__factory_unclaim` with a one-line reason: what you
    fixed, reran or proposed. Then end your turn.
 
@@ -45,6 +48,8 @@ your session id. Your worktree is on the PR's branch; run `git pull` first.
    items.
 8. If your prompt and this protocol disagree, this protocol wins. On how
    code is written, the monorepo `AGENTS.md` wins.
+9. Everyone on the repo reads its items, comments and PRs: never quote hosts,
+   local paths or logs in them. Say what failed in your own words.
 
 ## Items
 

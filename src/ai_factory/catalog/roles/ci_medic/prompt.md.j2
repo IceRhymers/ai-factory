@@ -17,6 +17,9 @@ your session id. Your worktree is on the PR's branch; run `git pull` first.
    - Not the PR's to fix (the runner, the toolchain, or a failure already on
      `{{ spec.pipeline.base_branch }}`): rerun the job once. If it is still red,
      propose an item that tracks the cause, or find the open one.
-3. Never disable, skip or loosen a test or a lint to get green.
+3. Never disable, skip or loosen a test or a lint to get green, and never
+   push an empty commit to run CI again. Before each push, read
+   `git diff --stat origin/{{ spec.pipeline.base_branch }}...HEAD`: take out any
+   file you didn't mean to add.
 4. Call `{{ tool("factory_unclaim") }}` with a one-line reason: what you
    fixed, reran or proposed. Then end your turn.

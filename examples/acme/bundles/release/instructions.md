@@ -51,6 +51,8 @@ with what you tagged and deployed.
    items.
 8. If your prompt and this protocol disagree, this protocol wins. On how
    code is written, the monorepo `AGENTS.md` wins.
+9. Everyone on the repo reads its items, comments and PRs: never quote hosts,
+   local paths or logs in them. Say what failed in your own words.
 
 ## Items
 
@@ -161,6 +163,9 @@ a parent session.
 - `mcp__omnigent__factory__factory_escalate(item, question, options[], default, deadline)`: Blocks the item on a question; returns `escalation_id`.
 - `mcp__omnigent__factory__factory_answer(escalation_id, option, note)`: Applies the answer; returns the state.
 - `mcp__omnigent__factory__factory_propose(title, prd, source, evidence[], dedup_key, parent, confirmed, depends_on[])`: Creates an item, or returns `duplicate_of`.
+
+A move's note is one line on what changed. Don't end it with `PR #<n>`: the
+Brain adds the PR.
 
 Errors come back as `{error, message}`. On `killed` or `halted`, stop and
 end your turn. On `wrong_state`, `stale_sha`, `stale_action` or
