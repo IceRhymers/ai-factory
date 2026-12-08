@@ -244,7 +244,7 @@ def test_a_ready_machine_passes(world: World) -> None:
             "  pass  no org-managed Claude Code config",
             "",
             "Models",
-            "  pass  the AI Gateway serves system.ai.claude-opus-4-8 and "
+            "  pass  the AI Gateway serves system.ai.claude-opus-5-5 and "
             "system.ai.claude-sonnet-4-6",
             "",
             "Tools",
@@ -940,7 +940,7 @@ def test_managed_preferences_on_a_mac(world: World) -> None:
 
 
 def test_a_model_the_gateway_doesnt_serve(world: World) -> None:
-    world.edit("strong: system.ai.claude-opus-4-8", "strong: system.ai.claude-opus-4-9")
+    world.edit("strong: system.ai.claude-opus-5-5", "strong: system.ai.claude-opus-4-9")
     assert world.found("models") == [
         (
             "fail",
@@ -948,7 +948,7 @@ def test_a_model_the_gateway_doesnt_serve(world: World) -> None:
         )
     ]
     assert world.fix("models") == [
-        "set it to a model the AI Gateway serves, such as system.ai.claude-opus-4-8"
+        "set it to a model the AI Gateway serves, such as system.ai.claude-opus-5-5"
     ]
 
 

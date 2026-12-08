@@ -76,7 +76,7 @@ def test_roles_take_harness_and_model_from_the_spec() -> None:
     no_tests = roles(_spec(ROOT / "tests" / "fixtures" / "specs" / "valid" / "no-tests.yaml"))
     assert no_tests["changelog"].meta.lanes == ("daily",)
     assert no_tests["changelog"].model == "system.ai.claude-sonnet-4-6"
-    assert no_tests["perf_reviewer"].model == "system.ai.claude-opus-4-8"
+    assert no_tests["perf_reviewer"].model == "system.ai.claude-opus-5-5"
     minimal = roles(_spec(ROOT / "tests" / "fixtures" / "specs" / "valid" / "minimal.yaml"))
     assert minimal["janitor"].model == "system.ai.claude-sonnet-4-6"
 

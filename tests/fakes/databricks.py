@@ -22,7 +22,7 @@ MAX_LIFETIME = 63072000
 ENTITLED = {"workspace-consume", "workspace-access"}
 """Either lets a principal use the workspace's APIs."""
 MODELS = [
-    {"query_name": "system.ai.claude-opus-4-8", "api_types": ["anthropic/v1/messages"]},
+    {"query_name": "system.ai.claude-opus-5-5", "api_types": ["anthropic/v1/messages"]},
     {"query_name": "system.ai.claude-sonnet-4-6", "api_types": ["anthropic/v1/messages"]},
     {"query_name": "system.ai.gpt-6-1", "api_types": ["codex/v1/responses"]},
 ]

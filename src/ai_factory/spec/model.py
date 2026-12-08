@@ -138,7 +138,7 @@ def is_alias(model: str) -> bool:
     """Whether a role's `model` is written as an alias rather than a model name.
 
     Aliases are bare words (`strong`, `fast`). Model names have a dot or a
-    dash (`system.ai.claude-opus-4-8`, `databricks-claude-sonnet-4`).
+    dash (`system.ai.claude-opus-5-5`, `databricks-claude-sonnet-4`).
     """
     return _ALIAS_RE.fullmatch(model) is not None
 

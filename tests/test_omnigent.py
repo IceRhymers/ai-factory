@@ -461,14 +461,14 @@ def test_plans_config_is_aifs_only_in_part(applied: World) -> None:
     projects = applied.projects()
     plan, build = projects["Acme · Plan"], projects["Acme · Build"]
     plan["config"]["icon"] = "🏭"
-    build["config"] = {"icon": "🔨", "model": "system.ai.claude-opus-4-8"}
+    build["config"] = {"icon": "🔨", "model": "system.ai.claude-opus-5-5"}
     assert applied.rows() == []
 
     applied.edit(CONVERSATION, NO_CONVERSATION)
     assert applied.rows() == ["  ~ project  Acme · Plan  its config"]
     applied.applied()
     assert plan["config"] == {"icon": "🏭"}
-    assert build["config"] == {"icon": "🔨", "model": "system.ai.claude-opus-4-8"}
+    assert build["config"] == {"icon": "🔨", "model": "system.ai.claude-opus-5-5"}
     assert applied.rows() == []
 
     applied.edit(NO_CONVERSATION, CONVERSATION)

@@ -208,7 +208,7 @@ def test_helpers() -> None:
     assert duration("3d") == timedelta(days=3)
     assert percent("80%") == 80
     assert is_alias("strong")
-    assert not is_alias("system.ai.claude-opus-4-8")
+    assert not is_alias("system.ai.claude-opus-5-5")
     assert not is_alias("databricks-claude-sonnet-4")
 
 

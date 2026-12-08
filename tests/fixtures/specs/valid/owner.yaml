@@ -20,7 +20,7 @@ identity:
 inference:
   identity: owner
   models:
-    strong: system.ai.claude-opus-4-8
+    strong: system.ai.claude-opus-5-5
     fast: system.ai.claude-sonnet-4-6
     codex: system.ai.gpt-6-1
 

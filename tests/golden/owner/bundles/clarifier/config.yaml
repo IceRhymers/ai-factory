@@ -5,7 +5,7 @@ description: Holds one clarification with the owner at a time and writes the PRD
 executor:
   type: omnigent
   auth: {type: provider, name: solo}
-  model: system.ai.claude-opus-4-8
+  model: system.ai.claude-opus-5-5
   config:
     harness: claude-native
     permission_mode: bypassPermissions
