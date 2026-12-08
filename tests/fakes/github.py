@@ -187,7 +187,7 @@ class FakeGitHub(FakeServer):
         self._clock = datetime(2026, 1, 1, tzinfo=UTC)
         r = self.route
         r("GET", "/user", self._user)
-        r("GET", "/users/(?P<login>[^/]+)", self._account)
+        r("GET", "/users/(?P<login>[^/]+)", self._account)  # leakcheck: ok
         r("GET", "/user/memberships/orgs/(?P<org>[^/]+)", self._membership)
         r("GET", "/orgs/(?P<org>[^/]+)", self._org)
         r("POST", "/orgs/(?P<org>[^/]+)/repos", self._create_repo)

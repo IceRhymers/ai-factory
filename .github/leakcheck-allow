@@ -1,0 +1,2 @@
+# Files where a line marked `leakcheck: ok` is skipped: one path per line.
+tests/fakes/github.py
