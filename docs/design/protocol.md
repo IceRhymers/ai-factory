@@ -348,6 +348,10 @@ project and refuses a `git` block without one. Worktrees live at
   the session with `delete_worktree: true`; Omnigent keeps the branch. A
   stalled session is archived without it, because the resume lane reuses its
   worktree.
+- The tick and janitor surveys also archive each automation run that has
+  stopped, but the caller's own: a session labelled
+  `omnigent.scheduled_task_origin` with one of the factory's task ids. Only a
+  release run's worktree goes with it.
 - The survey holds the build lane when the host has more than
   `max_worktrees` worktrees or less than `min_free_disk_gb` free. The janitor catches
   anything left behind.
@@ -512,8 +516,8 @@ items move straight to `released`.
   flight finish. The AI Gateway limit on the principal catches anything the
   survey can't see.
 - **Janitor**: the `janitor` survey does the state repairs in code: it
-  archives idle factory sessions left behind (with `delete_worktree`), repairs
-  label drift (two state labels, a `role:` label with no claim), releases dead
+  archives idle factory sessions and stopped automation runs left behind,
+  repairs label drift (two state labels, a `role:` label with no claim), releases dead
   claims, and removes `factory:priority` from finished items. The janitor agent
   then deletes local `review/` and `test/` branches whose worktree is gone, and
   reports what was repaired and the host's disk.
@@ -554,7 +558,7 @@ ledger has the event. A call may then chain-kick the tick.
 
 | Tool | Callers | Arguments | Returns | Effect |
 |---|---|---|---|---|
-| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role`; in `release` mode, each is a train step whose gate is open, lane `staging` or `prod`, with `items[]` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
+| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role`; in `release` mode, each is a train step whose gate is open, lane `staging` or `prod`, with `items[]` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions and stopped automation runs. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
 | `factory_dispatch` | foreman | `action_id` | `{claim_id, session_id, title}` | Claims the item, creates the worker session in its worktree, sends the first message and binds the claim ([Claims and worktrees](#claims-and-worktrees)). |
 | `factory_claim` | clarifier, release, for their own runs | `item`, `lane` | `{claim_id, state}` | Locks the item for the calling session; may swap the state. |
 | `factory_unclaim` | the claim's holder: builder, reviewer, tester, ci_medic, release, clarifier, custom check roles | `claim_id`, `reason` | `{state}` | Releases the claim and restores the pre-claim state. Used when a worker can't proceed. |

@@ -7,7 +7,7 @@ is killed, the presses recorded while it was and the `/answer` comments. It
 builds the view, runs the pure survey and applies the defaults it finds. When
 the survey goes, it applies, in order: the items that join, the stalled and
 dead claims it releases, the moves that settle an item on its head's verdicts,
-the idle worker sessions it archives, the label repairs, the questions for
+the idle worker and automation run sessions it archives, the label repairs, the questions for
 spent caps and orphans, and the gates' notices. A step that fails is logged
 and left for the next survey. The tick then hands out the queued notices as
 `notices[]`. Last it records the survey and its actions, which
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
+DELETE_RUNS_ENV = "AIF_DELETE_RUNS"
 
 
 class Surveyor:
@@ -55,7 +56,7 @@ class Surveyor:
         defaulted, changed = brain.notices.before(snapshot)
         if changed:
             snapshot = brain.tracker.snapshot()
-        view = brain.viewer.view(snapshot, cast(Mode, mode))
+        view = brain.viewer.view(snapshot, cast(Mode, mode), caller=caller.session)
         snapshot = with_pulls(snapshot, view, brain.tracker.pull)
         found = survey(cast(Mode, mode), brain.spec, snapshot, view, brain.now())
         for due in found.defaults:
@@ -188,13 +189,17 @@ class Surveyor:
         return True
 
     def _archive(self, archive: Archive) -> bool:
+        """Archive the session; with `AIF_DELETE_RUNS=1` in the env file, an
+        automation run's session is deleted after, which stops its runner."""
         fields = {"archived": True, "delete_worktree": archive.delete_worktree}
         self.brain.omnigent.update_session(archive.session, fields)
-        self.brain.store.record(
-            "archive",
-            session=archive.session,
-            detail={"item": archive.item, "delete_worktree": archive.delete_worktree},
-        )
+        detail: dict[str, Any] = {"item": archive.item, "delete_worktree": archive.delete_worktree}
+        if archive.run_origin is not None:
+            detail["run_origin"] = archive.run_origin
+            if self.brain.config.env.get(DELETE_RUNS_ENV) == "1":
+                self.brain.omnigent.delete_session(archive.session)
+                detail["deleted"] = True
+        self.brain.store.record("archive", session=archive.session, detail=detail)
         return True
 
     def _repair(self, repair: Repair) -> bool:

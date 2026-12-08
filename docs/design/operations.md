@@ -45,8 +45,11 @@ An idle session keeps its memory for an hour. Then Omnigent stops its runner
 and harness, and the session's next message relaunches it, resumed and in its
 launch mode (spike S10d). `aif` leaves that timeout (`runner.idle_timeout_s`)
 at its default. A worker waiting on your answer isn't idle; it holds its
-memory for up to 24 hours. The survey archives finished workers, which frees
-theirs at once.
+memory for up to 24 hours. The tick and janitor surveys archive finished
+workers, and every automation run that has stopped but the one surveying: a
+session labelled `omnigent.scheduled_task_origin` with one of the factory's
+task ids. Each lands in the ledger as `archive`, a run's with its `run_origin`.
+Only a release run's worktree is deleted with it.
 
 **Sandbox.** Omnigent confines a session's harness only when its agent's
 `os_env` declares a sandbox: seatbelt on macOS, bubblewrap on Linux. The

@@ -182,7 +182,7 @@ src/ai_factory/
       janitor.py        the repairs
       checks.py         what every survey checks first: the kill, halt, the host, the
                         credentials, the host limits
-      sessions.py       stalled claims, and the idle sessions to archive
+      sessions.py       stalled claims, and the idle sessions and runs to archive
       model.py          the view the Brain builds for a survey, and what a survey returns
   brain/
     app.py              FastAPI: the page, the REST API, /mcp and /healthz
@@ -275,7 +275,7 @@ As [brain.md](brain.md) has it, with these limits:
 
 | Mode | Runs | Does |
 |---|---|---|
-| `tick` | the foreman | the checks below, then lanes 1 to 8: merge, test, review, conflict, rework, resume, ci_fix, build. The notices it owes, and the archive of finished workers |
+| `tick` | the foreman | the checks below, then lanes 1 to 8: merge, test, review, conflict, rework, resume, ci_fix, build. The notices it owes, and the archive of finished workers and the automations' stopped runs |
 | `release` | the release agent | the train with no `release.environments`: once items are `integrated` and the prod gate is open, one step, lane `prod`, that tags `v<version>` and moves them to `released` |
 | `janitor` | the janitor | protocol.md's repairs in code, then the agent's branch clean-up and report ([protocol.md](protocol.md#caps-and-housekeeping)) |
 | `intake`, `clarify` | | `go: false`, reason "later (M4)" (D3) |

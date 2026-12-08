@@ -105,6 +105,8 @@ GIT_FIELDS = ("branch_name", "base_branch", "existing_branch", "existing_worktre
 """The fields of a session's `git` block."""
 SERVER_LABELS = {"omnigent.client_surface": "cli", "omnigent.ui": "terminal"}
 """The labels the server adds to a session it creates over REST."""
+ORIGIN_LABEL = "omnigent.scheduled_task_origin"
+"""The label on a scheduled task run's session: the task's id."""
 NO_GIT_HOST = "git worktree creation requires host_id"
 PROMPT_OR_WORKFLOW = "prompt is required unless workflow_id names a saved workflow to run"
 DETAILS_WITHOUT_WORKFLOW = "workflow_details needs a saved workflow; send workflow_id"
@@ -966,8 +968,24 @@ class FakeOmnigent(FakeServer):
         return reply(202, {"triggered": True, "id": task["id"], "run_id": run["id"]})
 
     def settle_run(self, run_id: str, status: str, *, conversation_id: str | None = None) -> None:
-        """A run moves on: `running`, `succeeded`, `failed` or `skipped`."""
+        """A run moves on: `running`, `succeeded`, `failed` or `skipped`. A run
+        that fires with no `conversation_id` gets a session of the task's agent,
+        labelled with its origin as the server labels it: busy while `running`,
+        idle after."""
         run = next(r for runs in self.state.runs.values() for r in runs if r["id"] == run_id)
+        if conversation_id is None and status != "skipped":
+            conversation_id = run["conversation_id"]
+            if conversation_id is None:
+                task = self.state.tasks[run["scheduled_task_id"]]
+                conversation_id = self.add_session(
+                    f"{task['name']} run",
+                    agent_id=task["agent_id"],
+                    labels={ORIGIN_LABEL: task["id"]},
+                )
+            if status == "running":
+                self.run_session(conversation_id)
+            else:
+                self.stop_session(conversation_id)
         run.update(status=status, conversation_id=conversation_id)
         run["fired_at"] = run["fired_at"] or _now()
         if status in ("succeeded", "failed", "skipped"):
