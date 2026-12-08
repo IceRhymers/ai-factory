@@ -136,7 +136,7 @@ does. An unknown session or task gives `404` with `{"error": {"code":
 | `POST /v1/sessions/{id}/elicitations/{eid}/resolve` `{"action": "accept", "content": {"<question>": "<label>"}}` | answer a worker's pending ask when the answer came by comment or deadline |
 | `PATCH /v1/sessions/{id}` `{"archived": true, "delete_worktree": true}` | archive finished workers and remove their worktrees (the branch is kept) |
 | `GET /v1/hosts` | whether the factory's host is online (`status`), for the survey and before a dispatch |
-| `GET /v1/inbox/items` | which notice buttons were pressed, by `resolution_action`, the button's index; notices are matched by `topic` |
+| `GET /v1/inbox/items` | which notice buttons were pressed, by `resolution_action`, the button's index; notices are matched by `topic`, which Omnigent stores lowercased, with each run of spaces or `_` as one `-` |
 | `PATCH /v1/inbox/items/{id}` `{"resolution": "action_taken", "resolution_action": i}` | close a notice answered by comment or deadline, with the chosen option's button; `{"resolution": "already_done"}` when it has none |
 | `GET /v1/hosts/{id}/worktrees?path=<clone>` | count worktrees for the host limits |
 | `GET /v1/agents` | map agent ids to roles |

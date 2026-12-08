@@ -417,7 +417,9 @@ the Brain's credential and budget notices
    that starts with the factory's display name, one button per option, the
    default and deadline in the body, a link to the item, `topic`
    `<factory>:<notice_id>` and `expires_at` at the deadline.
-   Omnigent returns the existing item for a repeated post, so a retry is safe.
+   Omnigent returns the existing item for a repeated post, so a retry is safe;
+   once that item has expired, a repeat makes a new one. Omnigent stores the
+   topic lowercased, with `_` as `-`, and the poll matches it in that form.
 3. The Brain polls the Inbox about once a minute. A pressed button applies its
    option, and any feedback text sent with it becomes the answer's note.
    `/answer` comments and deadlines work as for asks; the Brain then marks the

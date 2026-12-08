@@ -6,7 +6,8 @@ tick's spent caps and orphans, and the merge and prod gates. The tick hands
 the queue out as `notices[]`, which the foreman posts to the Inbox as they
 are; the topic `<factory>:<notice id>` names each one.
 
-The Inbox poll finds each post by its topic. Its first sighting starts the
+The Inbox poll finds each post by its topic, in the form the Inbox stores it
+(`inbox_topic`). Its first sighting starts the
 deadline; a press is recorded, then applied unless the factory is killed. The
 survey applies the rest before it reads the view: the defaults due, the
 presses recorded while killed, and the directing humans' `/answer` comments.
@@ -25,6 +26,7 @@ from sqlalchemy import Connection
 
 from ai_factory.brain.work import ToolError, answered_by, effect_text, key, options_text
 from ai_factory.clients.http import HttpError
+from ai_factory.clients.omnigent import inbox_topic
 from ai_factory.errors import AifError
 from ai_factory.runtime.survey.model import Ask, DefaultDue, GateNotice
 from ai_factory.runtime.tracker.github import Said, StateConflict
@@ -642,27 +644,32 @@ class Notices:
             return
         after = min(n["queued_at"] for n in watched) - EARLY
         listed = self.brain.omnigent.inbox_items(created_after=int(after.timestamp()))
-        posts: dict[str, Mapping[str, Any]] = {}
-        for post in reversed(listed):
-            topic = str(post.get("topic"))
-            if topic not in posts or (_pressed(post) and not _pressed(posts[topic])):
-                posts[topic] = post
+        posts: dict[str, list[Mapping[str, Any]]] = {}
+        for post in listed:
+            posts.setdefault(inbox_topic(str(post.get("topic"))), []).append(post)
         with self.work.kicks_after(), self.brain.work_lock:
             for notice in watched:
-                seen = posts.get(str(notice["topic"]))
-                if seen is not None:
+                seen = posts.get(inbox_topic(str(notice["topic"])))
+                if seen:
                     self._try(self._sighted, notice, seen)
 
-    def _sighted(self, notice: Mapping[str, Any], post: Mapping[str, Any]) -> bool:
-        store, post_id = self.brain.store, str(post["id"])
+    def _sighted(self, notice: Mapping[str, Any], posts: Sequence[Mapping[str, Any]]) -> bool:
+        """`posts` are the notice's posts, newest first: more than one when a
+        post expired before the poll saw it, and a repeat made a new one."""
         if notice["resolved_at"] is not None:
-            if post.get("status") not in ("done", "dismissed"):
-                option = notice["option"]
-                if option is not None and option < len(post.get("actions") or []):
-                    self.brain.omnigent.resolve_inbox_item(post_id, "action_taken", action=option)
+            option = notice["option"]
+            for each in posts:
+                if each.get("status") in ("done", "dismissed"):
+                    continue
+                if option is not None and option < len(each.get("actions") or []):
+                    self.brain.omnigent.resolve_inbox_item(
+                        str(each["id"]), "action_taken", action=option
+                    )
                 else:
-                    self.brain.omnigent.resolve_inbox_item(post_id, "already_done")
+                    self.brain.omnigent.resolve_inbox_item(str(each["id"]), "already_done")
             return False
+        post = next((p for p in posts if _pressed(p)), posts[0])
+        store, post_id = self.brain.store, str(post["id"])
         if notice["inbox_item"] is None:
             now = self.brain.now()
             wait = notice["wait"]

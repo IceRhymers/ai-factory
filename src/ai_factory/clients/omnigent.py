@@ -9,6 +9,7 @@ is given.
 
 import gzip
 import io
+import re
 import tarfile
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping
@@ -30,6 +31,14 @@ Json = dict[str, Any]
 BUSY = ("running", "waiting")
 """A session's `status` in a turn; `waiting` is a turn parked on background
 work or sub-agents."""
+
+TOPIC_SEPARATORS = re.compile(r"[\s_]+")
+
+
+def inbox_topic(topic: str) -> str:
+    """A topic as the Inbox stores it: Omnigent lowercases and trims a post's
+    topic, and joins its words with hyphens (`m2dev:ntc_1a` is `m2dev:ntc-1a`)."""
+    return TOPIC_SEPARATORS.sub("-", topic.strip().lower()).strip("-")
 
 
 def asks(session: Json) -> int:

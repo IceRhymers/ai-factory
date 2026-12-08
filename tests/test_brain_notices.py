@@ -3,6 +3,7 @@ and gates handed out as `notices[]`, the Inbox poll's sightings and presses,
 the defaults at their deadlines and `/answer` comments, against the fake
 Omnigent and GitHub. The foreman posts each notice as it is handed out."""
 
+import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 
 from ai_factory.brain.notices import match_option, parse_answer
 from ai_factory.brain.view import prod_gate
+from ai_factory.clients.omnigent import inbox_topic
 from ai_factory.runtime.survey.model import GateDecision, GateNotice
 
 from fakes.world import LEAN, MONO, NEW, SHA, World, acme
@@ -128,6 +130,24 @@ def test_an_orphan_is_asked_about_in_the_inbox(world: World) -> None:
     assert world.brain.store.open_escalations(n) == []
     world.brain.notices.poll()
     assert len(rows(world, "answer")) == 1
+
+
+def test_a_repeat_after_its_post_expired_is_the_one_read(world: World) -> None:
+    [n], found = orphaned(world)
+    [notice] = found["notices"]
+    foreman = world.session("foreman")
+    old = world.omnigent.post_inbox(foreman, **{**notice, "expires_at": int(time.time()) - 1})
+    new = world.omnigent.post_inbox(foreman, **notice)
+    assert new != old
+    assert inbox(world, new)["topic"] == notice["topic"].replace("_", "-")
+    world.brain.notices.poll()
+    [posted] = rows(world, "posted")
+    assert posted["detail"]["inbox_item"] == new
+    press(world, new, 0)
+    assert world.state(n) == ["factory:ready"]
+    world.brain.notices.poll()
+    closed = inbox(world, old)
+    assert (closed["resolution"], closed["resolution_action"]) == ("action_taken", 0)
 
 
 def test_the_default_applies_at_the_deadline(world: World) -> None:
@@ -470,3 +490,9 @@ def test_match_option() -> None:
     assert match_option("READY", options) == "ready"
     assert match_option("hold it", options) == "hold"
     assert match_option("drop", options) is None
+
+
+def test_the_inbox_stores_a_topic_with_hyphens() -> None:
+    assert inbox_topic("m2dev:ntc_4f24") == "m2dev:ntc-4f24"
+    assert inbox_topic(" Acme:ntc__1 a_ ") == "acme:ntc-1-a"
+    assert inbox_topic("m2dev:ntc-4f24") == "m2dev:ntc-4f24"

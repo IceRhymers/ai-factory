@@ -13,6 +13,7 @@ import email.parser
 import hashlib
 import io
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -28,6 +29,8 @@ from ruamel.yaml import YAML
 from fakes.server import FakeServer, body_of, cursor_page, list_page, reply
 
 SERVER = "http://127.0.0.1:16767"
+TOPIC_SEPARATORS = re.compile(r"[\s_]+")
+"""Omnigent 0.24 stores an Inbox topic with each run of these as one hyphen."""
 VERSION = "0.24.0"
 INFO = {
     "server_version": VERSION,
@@ -392,14 +395,17 @@ class FakeOmnigent(FakeServer):
         expires_at: int | None = None,
     ) -> str:
         """The session's agent posts an item to the owner's Inbox, with a
-        button per action, as `sys_user_inbox_post` does. A repeat of an item
-        still open (the same kind, first link and topic) returns that item.
-        Returns the item's id."""
+        button per action, as `sys_user_inbox_post` does. The topic is stored
+        lowercased, its words joined by hyphens. A repeat of an item (the same
+        kind, first link and topic) returns that item, whatever its status,
+        unless it has expired. Returns the item's id."""
         session = self.state.sessions[session_id]
         first = links[0]["ref"] if links else None
+        topic = TOPIC_SEPARATORS.sub("-", topic.strip().lower()).strip("-")
         for posted in self.state.inbox:
             same = (posted["kind"], posted["primary_link"], posted["topic"]) == (kind, first, topic)
-            if same and posted["status"] in ("unread", "read"):
+            expired = posted["expires_at"] is not None and posted["expires_at"] <= _now()
+            if same and not expired:
                 return str(posted["id"])
         item = {
             "id": secrets.token_hex(16),
@@ -440,8 +446,9 @@ class FakeOmnigent(FakeServer):
         )
 
     def topic(self, topic: str) -> Json:
-        """The Inbox item posted with a topic."""
-        return next(i for i in self.state.inbox if i["topic"] == topic)
+        """The Inbox item posted with a topic, as given in the post."""
+        stored = TOPIC_SEPARATORS.sub("-", topic.strip().lower()).strip("-")
+        return next(i for i in self.state.inbox if i["topic"] == stored)
 
     def add_worktree(self, host_id: str, repo: str, path: str, branch: str) -> None:
         """A worktree of the repo at `repo` on the host; the first is the main one."""
