@@ -5,7 +5,7 @@ description: Implements one item test-first in its worktree and opens a PR
 executor:
   type: omnigent
   auth: {type: provider, name: acme}
-  model: system.ai.claude-opus-4-8
+  model: system.ai.claude-opus-5-5
   config:
     harness: claude-native
     permission_mode: bypassPermissions

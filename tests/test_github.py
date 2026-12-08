@@ -425,6 +425,34 @@ def test_a_monorepo_with_some_of_the_files(mini: World) -> None:
     assert "AGENTS.md" not in pull["body"]
 
 
+def test_adopting_a_repo_like_this_one(mini: World) -> None:
+    """A Python repo with its own CI and this repo's `AGENTS.md`: adopt adds
+    only what it lacks, and leaves its files as they were."""
+    spec, _ = mini.loaded()
+    files = monorepo_files(spec)
+    ours = {
+        "pyproject.toml": (ROOT / "pyproject.toml").read_text(encoding="utf-8"),
+        "src/ai_factory/__init__.py": "",
+        ".github/workflows/ci.yml": (ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        ),
+        "AGENTS.md": (ROOT / "AGENTS.md").read_text(encoding="utf-8"),
+    }
+    mini.github.seed(M_MONOREPO, ours)
+    missing = [path for path in files if path not in ours]
+    assert ".github/pull_request_template.md" in missing and "AGENTS.md" not in missing
+    line = f"  + pull request  {M_MONOREPO}  {len(missing)} files on ai-factory/files"
+    assert line in mini.lines()
+    mini.applied()
+    for path in ("AGENTS.md", ".github/workflows/ci.yml"):
+        assert mini.github.read(M_MONOREPO, path, gh.FILES_BRANCH) == ours[path], path
+    branch = mini.github.files(M_MONOREPO, gh.FILES_BRANCH)
+    assert branch == sorted(["README.md", *ours, *missing])
+    [pull] = mini.github.repos[M_MONOREPO].pulls.values()
+    assert "AGENTS.md" not in pull["body"] and "ci.yml" not in pull["body"]
+    assert mini.lines() == ["mini: no changes"]
+
+
 def test_a_monorepo_with_all_of_the_files(mini: World) -> None:
     spec, _ = mini.loaded()
     mini.github.seed(M_MONOREPO, monorepo_files(spec))

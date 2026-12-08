@@ -277,4 +277,4 @@ def test_a_check_of_a_secret_retries_only_what_a_new_principal_gets(
 
 def test_models(fake: FakeDatabricks) -> None:
     models = _client(fake, fake.add_user("someone")).models()
-    assert "system.ai.claude-opus-4-8" in [m["query_name"] for m in models]
+    assert "system.ai.claude-opus-5-5" in [m["query_name"] for m in models]

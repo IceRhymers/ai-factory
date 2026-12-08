@@ -54,6 +54,8 @@ Look at changes to the hot paths: the request handlers and the batch jobs.
    items.
 8. If your prompt and this protocol disagree, this protocol wins. On how
    code is written, the monorepo `AGENTS.md` wins.
+9. Everyone on the repo reads its items, comments and PRs: never quote hosts,
+   local paths or logs in them. Say what failed in your own words.
 
 ## Items
 

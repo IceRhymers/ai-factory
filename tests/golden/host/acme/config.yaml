@@ -8,7 +8,7 @@ providers:
       base_url: https://acme.cloud.databricks.com/ai-gateway/anthropic
       auth_command: DATABRICKS_CONFIG_FILE=/home/alice/.config/ai-factory/acme/databrickscfg /home/alice/.local/share/ai-factory/acme/venv/bin/python -m omnigent.inner.databricks_token --profile acme-factory --host https://acme.cloud.databricks.com
       models:
-        opus: system.ai.claude-opus-4-8
+        opus: system.ai.claude-opus-5-5
         sonnet: system.ai.claude-sonnet-4-6
     openai:
       base_url: https://acme.cloud.databricks.com/ai-gateway/codex/v1

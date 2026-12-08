@@ -1,6 +1,6 @@
 """The survey's view, as the Brain builds it for each call (m2-plan.md, The
 survey in M2): what the ledger knows of each item, the live claims and the
-factory's worker sessions in Omnigent, the factory host, the open escalations
+factory's worker and automation run sessions in Omnigent, the factory host, the open escalations
 and the credentials' last checks.
 
 A claim's session counts as stopped from the first time the Brain finds it not
@@ -33,6 +33,7 @@ from ai_factory.runtime.survey.model import (
     OpenEscalation,
     Recorded,
     ReleaseView,
+    Run,
     Session,
     View,
 )
@@ -46,6 +47,7 @@ FACTORY_LABEL = "aif.factory"
 ROLE_LABEL = "aif.role"
 ITEM_LABEL = "aif.item"
 CLAIM_LABEL = "aif.claim"
+ORIGIN_LABEL = "omnigent.scheduled_task_origin"
 GB = 1e9
 KILLS: dict[str, KillMode] = {"soft": "soft", "hard": "hard", "drain": "drain"}
 
@@ -182,6 +184,18 @@ class Viewer:
         factory = self.brain.factory
         return [s for s in listed if labels(s).get(FACTORY_LABEL) == factory]
 
+    def runs(self, listed: Iterable[Json]) -> list[Run]:
+        """The automations' run sessions: those whose origin label names one of
+        the factory's scheduled tasks. The task decides, not the factory's
+        label or the project."""
+        keys = {str(task["id"]): key for key, task in self.brain.automations.tasks().items()}
+        out = []
+        for s in listed:
+            task = labels(s).get(ORIGIN_LABEL)
+            if task in keys:
+                out.append(Run(str(s["id"]), keys[task], task, running(s)))
+        return out
+
     def host_id(self) -> str | None:
         return fh.config_host_id(fh.load_config(self.brain.config.paths))
 
@@ -201,7 +215,9 @@ class Viewer:
 
     # the view
 
-    def view(self, snapshot: Snapshot, mode: Mode | None = None) -> View:
+    def view(
+        self, snapshot: Snapshot, mode: Mode | None = None, *, caller: str | None = None
+    ) -> View:
         brain = self.brain
         now = brain.now()
         rows = brain.store.ledger()
@@ -238,6 +254,8 @@ class Viewer:
             ),
             claims=claims,
             sessions=sessions,
+            runs=tuple(self.runs(listed)),
+            caller=caller,
             escalations=escalations,
             release=self._release(rows, items) if mode == "release" else ReleaseView(),
         )

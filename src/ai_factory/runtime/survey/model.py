@@ -110,6 +110,18 @@ class Session:
 
 
 @dataclass(frozen=True)
+class Run:
+    """A session one of the factory's automations ran, not yet archived."""
+
+    id: str
+    key: str
+    """The automation's key: `tick`, `release`, `janitor`."""
+    task: str
+    """The scheduled task's id."""
+    running: bool
+
+
+@dataclass(frozen=True)
 class Host:
     online: bool = True
     worktrees: int = 0
@@ -143,6 +155,10 @@ class View:
     human added, by their issue events (D4)."""
     claims: tuple[Claim, ...] = ()
     sessions: tuple[Session, ...] = ()
+    runs: tuple[Run, ...] = ()
+    """The automations' run sessions, by the task each session's label names."""
+    caller: str | None = None
+    """The session that asked for the survey: never archived by it."""
     escalations: tuple[OpenEscalation, ...] = ()
     release: ReleaseView = field(default_factory=ReleaseView)
 
@@ -227,6 +243,8 @@ class Archive:
     item: int | None
     delete_worktree: bool
     """False when the resume lane reuses the worktree."""
+    run_origin: str | None = None
+    """An automation run's task id; None for a worker's session."""
 
 
 @dataclass(frozen=True)

@@ -173,3 +173,30 @@ def test_template_lints(template: str) -> None:
     for pattern in (r"mcp__", r"\bfactory_[a-z]", r"\bsys_[a-z]", label):
         assert not re.search(pattern, prose), f"{pattern} outside tool() or label()"
     assert "AskUserQuestion" not in source and "request_user_input" not in source
+
+
+# The prompts' rules from the field (m2-plan.md, B1)
+
+
+ACME_BUNDLES = ROOT / "examples" / "acme" / "bundles"
+
+
+def test_every_bundle_keeps_hosts_and_logs_out_of_comments() -> None:
+    for path in sorted(ACME_BUNDLES.glob("*/instructions.md")):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert "never quote hosts, local paths or logs in them" in text, path
+
+
+@pytest.mark.parametrize("role", ["builder", "ci_medic"])
+def test_the_pushing_roles_read_their_diff(role: str) -> None:
+    text = " ".join((ACME_BUNDLES / role / "instructions.md").read_text(encoding="utf-8").split())
+    assert "Before each push, read `git diff --stat origin/main...HEAD`" in text
+    assert "never push an empty commit to run CI again" in text
+
+
+def test_a_moves_note_leaves_the_pr_to_the_brain() -> None:
+    text = " ".join(
+        (ACME_BUNDLES / "builder" / "instructions.md").read_text(encoding="utf-8").split()
+    )
+    assert "Don't end it with `PR #<n>`: the Brain adds the PR." in text
+    assert "Read a failure against your diff before you call it transient" in text

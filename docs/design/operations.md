@@ -45,8 +45,14 @@ An idle session keeps its memory for an hour. Then Omnigent stops its runner
 and harness, and the session's next message relaunches it, resumed and in its
 launch mode (spike S10d). `aif` leaves that timeout (`runner.idle_timeout_s`)
 at its default. A worker waiting on your answer isn't idle; it holds its
-memory for up to 24 hours. The survey archives finished workers, which frees
-theirs at once.
+memory for up to 24 hours. The tick and janitor surveys archive finished
+workers, and every automation run that has stopped but the one surveying: a
+session labelled `omnigent.scheduled_task_origin` with one of the factory's
+task ids. Each lands in the ledger as `archive`, a run's with its `run_origin`.
+Only a release run's worktree is deleted with it. Archiving stops the
+session's runner and harness: over an hour of ticks with a chain kick, each
+archived run's runner stopped, one live run session stayed (the newest), and
+the runner count stayed flat once the workers finished. Nothing needs deleting.
 
 **Sandbox.** Omnigent confines a session's harness only when its agent's
 `os_env` declares a sandbox: seatbelt on macOS, bubblewrap on Linux. The
@@ -347,6 +353,15 @@ whose session died is a stall, and after `stalls.grace` the resume lane starts
 a fresh builder in the same worktree. Review and test claims whose sessions
 died are released and dispatched again. Builders push after every commit, so a
 resumed builder, even on another host, loses at most the step it was in.
+
+A crash during `aif apply` loses nothing it wrote: each file is written beside
+its target, synced, renamed over it, and the directory synced. Without the
+syncs, a VM that stopped seconds after an apply once left `.aif/state.json` and
+the Brain's applied spec empty. If the state is lost all the same, deleting it
+is enough when the factory made nothing yet. Otherwise rebuild it from what the
+providers hold, by name: the repos' ids, and the Omnigent agents, projects and
+automations. Plan then shows only the agents' updates, and apply writes the
+rest again.
 
 When only the factory's Omnigent host goes down, Omnigent refuses work for it
 and queues nothing, so the factory is `down` until the host is back. Its

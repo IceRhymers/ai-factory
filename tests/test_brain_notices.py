@@ -106,7 +106,10 @@ def test_an_orphan_is_asked_about_in_the_inbox(world: World) -> None:
         {"type": "url", "ref": f"https://github.com/{MONO}/issues/1", "label": "#1"}
     ]
     assert [a["label"] for a in notice["actions"]] == ["Back to ready", "Hold it", "Drop it"]
-    assert notice["actions"][0]["prompt"].startswith("Recorded: Back to ready.")
+    assert notice["actions"][0]["prompt"] == (
+        "Recorded: Back to ready. The factory applies it: "
+        "nothing needs sending, and you can close this window."
+    )
     assert "- **Back to ready** (`ready`): move it to `ready`" in notice["body_md"]
     assert "If no one answers, **Hold it** applies at about" in notice["body_md"]
     assert "`/answer <option>`" in notice["body_md"]

@@ -84,7 +84,9 @@ def test_the_builders_config_is_the_plans_example() -> None:
         r"The builder's `config.yaml` for the example:\n\n```yaml\n(.*?)```", plan, re.S
     )
     assert example is not None
-    assert normalise(_bundles()["builder"].files[CONFIG]) == normalise(example.group(1))
+    # The plan is history: it names the strong model of its day.
+    then = example.group(1).replace("system.ai.claude-opus-4-8", "system.ai.claude-opus-5-5")
+    assert normalise(_bundles()["builder"].files[CONFIG]) == normalise(then)
 
 
 def test_every_listed_role_gets_a_bundle() -> None:

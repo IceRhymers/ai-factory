@@ -2,8 +2,9 @@
 
 It repairs label drift (two state labels, a `role:` label with no claim),
 releases dead claims (stalled, or on a closed item), archives the idle worker
-sessions left behind, and takes `factory:priority` off released items. The
-janitor agent then deletes stale `review/` and `test/` branches and reports.
+sessions left behind and the automations' stopped runs, and takes
+`factory:priority` off released items. The janitor agent then deletes stale
+`review/` and `test/` branches and reports.
 """
 
 from datetime import datetime

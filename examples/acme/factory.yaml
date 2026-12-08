@@ -43,7 +43,7 @@ inference:
   identity: principal             # principal: as identity.databricks | owner: your own login on the factory host
   harness: claude-native          # default for every role (spike S1); or codex-native
   models:                         # aliases → AI Gateway model names (doctor checks they exist)
-    strong: system.ai.claude-opus-4-8
+    strong: system.ai.claude-opus-5-5
     fast: system.ai.claude-sonnet-4-6
 
 connections:                      # sources as Unity Catalog external MCP services, called as identity.databricks

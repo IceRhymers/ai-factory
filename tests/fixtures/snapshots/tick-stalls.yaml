@@ -48,6 +48,30 @@ cases:
       actions: ["test #3 e2e", "resume #2 replaces c2", "resume #6"]
       archives: [s2 keep, s3, s4, s6 keep]
 
+  - name: the automations' runs archived once stopped
+    view:
+      caller: r4
+      runs:
+        # earlier ticks, and a chain kick: stopped
+        - {id: r1}
+        - {id: r2}
+        # a release run: its worktree goes too
+        - {id: r3, key: release, task: task_release}
+        # the caller: never
+        - {id: r4, running: true}
+        - {id: r5, key: janitor, task: task_janitor, running: true}
+    expect:
+      archives: [r1 keep run task_tick, r2 keep run task_tick, r3 run task_release]
+
+  - name: the caller's session is never archived, stopped or not
+    view:
+      caller: r1
+      runs:
+        - {id: r1}
+      sessions:
+        - {id: r1, item: 1}
+    expect: {}
+
   - name: orphans
     spec:
       roles: {builder: {max_concurrent: 1}}

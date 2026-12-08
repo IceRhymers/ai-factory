@@ -4,7 +4,9 @@ A claim whose session has stopped running for `stalls.grace` is a stall: the
 survey releases it, and the resume lane picks the item up again if it is
 `building` (protocol.md, Claims and worktrees). An idle session with no live
 claim is archived; with `delete_worktree` unless its item is `building`, as
-then the resume lane reuses the worktree.
+then the resume lane reuses the worktree. So is each automation run's session
+once it has stopped, but the caller's: a run's runner otherwise lives until the
+idle timeout reaps it. Only a release run has a worktree to delete.
 """
 
 from collections.abc import Callable
@@ -48,15 +50,22 @@ class Claims:
             for claim in self.view.claims
             if claim.session is not None and claim.id not in self.stalled.keys() | released
         }
-        return [
+        out = [
             Archive(
                 session.id,
                 session.item,
                 session.item is None or state_of(session.item) != "building",
             )
             for session in self.view.sessions
-            if not session.running and session.id not in held
+            if not session.running and session.id not in held and session.id != self.view.caller
         ]
+        workers = {archive.session for archive in out}
+        out += [
+            Archive(run.id, None, run.key == "release", run.task)
+            for run in self.view.runs
+            if not run.running and run.id != self.view.caller and run.id not in workers
+        ]
+        return out
 
 
 def span(gap: timedelta) -> str:

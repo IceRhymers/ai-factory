@@ -287,7 +287,7 @@ def rule_5_models(spec: FactorySpec) -> Iterator[Issue]:
                 5,
                 loc,
                 f"`{ref}` isn't an alias in inference.models",
-                f"use {known}, or a model name such as system.ai.claude-opus-4-8",
+                f"use {known}, or a model name such as system.ai.claude-opus-5-5",
             )
     # Imported here: the catalog reads the spec model, so it can't load before it.
     from ai_factory.catalog.load import catalog_roles

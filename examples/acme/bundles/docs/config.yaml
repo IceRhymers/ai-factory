@@ -5,7 +5,7 @@ description: Checks each day that the docs match the code, and proposes fixes
 executor:
   type: omnigent
   auth: {type: provider, name: acme}
-  model: system.ai.claude-opus-4-8
+  model: system.ai.claude-opus-5-5
   config:
     harness: claude-native
     permission_mode: bypassPermissions

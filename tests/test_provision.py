@@ -2,6 +2,7 @@
 plan and apply's order, waits and re-plans, with providers of the tests' own."""
 
 import json
+import os
 import shutil
 import stat
 from pathlib import Path
@@ -15,7 +16,7 @@ from ai_factory.provision.model import PROVIDERS, Change, Plan, Resource
 from ai_factory.provision.paths import Paths, private_dir, write_private
 from ai_factory.provision.registration import Registration, register, spec_path
 from ai_factory.provision.registration import read as read_registration
-from ai_factory.provision.state import FILE, State
+from ai_factory.provision.state import FILE, State, atomic_write
 from ai_factory.render.files import check
 from ai_factory.spec.load import load
 
@@ -198,6 +199,28 @@ def test_state_round_trip(tmp_path: Path) -> None:
         "github": {"repo": {"example-org/mini-factory": {"id": 7}}}
     }
     assert [p.name for p in (tmp_path / ".aif").iterdir()] == ["state.json"]
+
+
+def test_atomic_write_syncs_the_file_then_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "spec.yaml"
+    synced: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        synced.append("dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        real_fsync(fd)
+
+    def replace(src: str, dst: Path) -> None:
+        synced.append("rename")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    atomic_write(target, "factory: {}\n")
+    assert synced == ["file", "rename", "dir"]
+    assert target.read_text() == "factory: {}\n"
 
 
 @pytest.mark.parametrize(

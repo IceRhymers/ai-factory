@@ -461,7 +461,7 @@ def test_omnigent_reads_the_config_as_aif_writes_it(
     assert anthropic.base_url == "https://acme.cloud.databricks.com/ai-gateway/anthropic"
     assert anthropic.auth_command == mint
     assert anthropic.models == {
-        "opus": "system.ai.claude-opus-4-8",
+        "opus": "system.ai.claude-opus-5-5",
         "sonnet": "system.ai.claude-sonnet-4-6",
     }
     assert openai.base_url == "https://acme.cloud.databricks.com/ai-gateway/codex/v1"
@@ -493,7 +493,7 @@ def test_the_config_keeps_what_else_it_has() -> None:
 def test_the_tiers_pin_the_models_the_spec_names(acme: World) -> None:
     spec = _spec("acme")
     assert fh.tier_models(spec) == {
-        "opus": "system.ai.claude-opus-4-8",
+        "opus": "system.ai.claude-opus-5-5",
         "sonnet": "system.ai.claude-sonnet-4-6",
     }
     acme.edit("  janitor:   {model: fast}", "  janitor:   {model: system.ai.claude-haiku-4-5}")

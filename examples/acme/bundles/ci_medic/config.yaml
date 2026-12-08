@@ -5,7 +5,7 @@ description: Makes a PR's failing required CI green, or shows the failure isn't 
 executor:
   type: omnigent
   auth: {type: provider, name: acme}
-  model: system.ai.claude-opus-4-8
+  model: system.ai.claude-opus-5-5
   config:
     harness: claude-native
     permission_mode: bypassPermissions

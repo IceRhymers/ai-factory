@@ -30,6 +30,7 @@ from ai_factory.runtime.survey.model import (
     OpenEscalation,
     Recorded,
     ReleaseView,
+    Run,
     Session,
     Survey,
     View,
@@ -202,6 +203,11 @@ def _view(raw: Mapping[str, Any], snapshot: Snapshot, now: datetime) -> View:
             Session(s["id"], s.get("role", "builder"), s.get("item"), s.get("running", False))
             for s in raw.get("sessions", [])
         ),
+        runs=tuple(
+            Run(r["id"], r.get("key", "tick"), r.get("task", "task_tick"), r.get("running", False))
+            for r in raw.get("runs", [])
+        ),
+        caller=raw.get("caller"),
         escalations=tuple(
             OpenEscalation(
                 e["id"],
@@ -254,7 +260,12 @@ def _short(found: Survey) -> dict[str, Any]:
         "actions": [_action(a) for a in found.actions],
         "moves": [f"#{m.item} {m.from_state} -> {m.to_state}" for m in found.moves],
         "unclaims": [u.claim for u in found.unclaims],
-        "archives": [a.session + ("" if a.delete_worktree else " keep") for a in found.archives],
+        "archives": [
+            a.session
+            + ("" if a.delete_worktree else " keep")
+            + (f" run {a.run_origin}" if a.run_origin else "")
+            for a in found.archives
+        ],
         "escalations": [
             " ".join([f"#{e.item}", e.kind, *([e.cap] if e.cap else [])]) for e in found.escalations
         ],

@@ -28,14 +28,17 @@ id. The Brain has already moved the item to `building`.
    ({{ spec.pipeline.pr.required_ci | join(", ") }}) runs{% endif %}, until all pass.
    Update the docs your change affects in the same PR.
 4. Commit with conventional messages (`feat: ...`, `fix: ...`), and push
-   after every commit: `git push -u origin HEAD`.
+   after every commit: `git push -u origin HEAD`. Before each push, read
+   `git diff --stat origin/{{ base }}...HEAD`: take out any file you didn't
+   mean to add, such as a lock file or a build output.
 5. Open the PR, or update it, with `gh pr create --base {{ base }}`. Its
    body starts with `{{ "Closes" if spec.tracker.close_on == "merge" else "Refs" }} {{ ref }}`, then says what changed, the
    decisions you made and why, and the commands you ran with their results.
    Keep it under {{ spec.pipeline.pr.max_changed_lines }} changed lines. If the work cannot fit, ask with
    the options `split` (effect `clarifying`) and `continue` (effect `resume`).
 6. Wait for CI in the foreground with `gh pr checks --watch`. Fix and push
-   until it is green.
+   until it is green. Read a failure against your diff before you call it
+   transient, and never push an empty commit to run CI again.
 7. Call `{{ tool("factory_transition") }}` with `to: in-review`, the PR
    number and a one-line note. Then end your turn.
 

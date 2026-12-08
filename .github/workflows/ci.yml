@@ -26,3 +26,17 @@ jobs:
         run: uv run mypy
       - name: Tests, with a real Omnigent server
         run: uv run pytest --omnigent -n auto
+
+  # Fails closed: with no secret, as on a fork's PR, the script exits 2. It
+  # prints file:line only, never the match.
+  leakcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for names that must stay out of the repo
+        env:
+          LEAK_PATTERNS: ${{ secrets.LEAK_PATTERNS }}
+        run: |
+          set +x
+          printf '%s\n' "$LEAK_PATTERNS" > "$RUNNER_TEMP/p"
+          bash scripts/leakcheck.sh -f "$RUNNER_TEMP/p"

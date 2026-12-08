@@ -34,6 +34,8 @@ written, `AGENTS.md` wins.
    and sometimes with another factory. Agents and the Brain act only on their
    own factory's items, sessions, automations and Inbox items
    ([operations.md](operations.md#several-factories-on-one-omnigent)).
+9. **Write for everyone on the repo.** Its items, comments and PRs are read by
+   all who can see it: agents never quote hosts, local paths or logs in them.
 
 ## Roles
 
@@ -348,6 +350,10 @@ project and refuses a `git` block without one. Worktrees live at
   the session with `delete_worktree: true`; Omnigent keeps the branch. A
   stalled session is archived without it, because the resume lane reuses its
   worktree.
+- The tick and janitor surveys also archive each automation run that has
+  stopped, but the caller's own: a session labelled
+  `omnigent.scheduled_task_origin` with one of the factory's task ids. Only a
+  release run's worktree goes with it.
 - The survey holds the build lane when the host has more than
   `max_worktrees` worktrees or less than `min_free_disk_gb` free. The janitor catches
   anything left behind.
@@ -381,7 +387,10 @@ depending on whether a session needs the answer to carry on.
    option: its label, word for word, in option order. It waits in its own
    session with its context. The Inbox lists it under "Awaiting response".
 3. The answer arrives one of three ways:
-   - in the Inbox: the worker calls `factory_answer` and carries on;
+   - in the Inbox: the worker calls `factory_answer` and carries on. On the
+     ask card, click the option's radio button itself, with the session's
+     chat closed: a click on the label or in the chat may not pick it. The
+     card's first option is its default and starts selected;
    - by comment: a directing human writes `/answer <option>` on the item;
    - by deadline: the default.
 
@@ -424,8 +433,8 @@ the Brain's credential and budget notices
    option, and any feedback text sent with it becomes the answer's note.
    `/answer` comments and deadlines work as for asks; the Brain then marks the
    Inbox item done. Pressing a button also opens a new chat prefilled with the
-   button's prompt, so each prompt says the answer is already recorded and
-   nothing more is needed. While the factory is killed, a press is only
+   button's prompt, so each prompt says the answer is already recorded,
+   nothing needs sending and the window can be closed. While the factory is killed, a press is only
    recorded; the next survey after the kill applies it.
 
 At most `escalation.max_open` notices are open at once; the rest wait their
@@ -512,8 +521,8 @@ items move straight to `released`.
   flight finish. The AI Gateway limit on the principal catches anything the
   survey can't see.
 - **Janitor**: the `janitor` survey does the state repairs in code: it
-  archives idle factory sessions left behind (with `delete_worktree`), repairs
-  label drift (two state labels, a `role:` label with no claim), releases dead
+  archives idle factory sessions and stopped automation runs left behind,
+  repairs label drift (two state labels, a `role:` label with no claim), releases dead
   claims, and removes `factory:priority` from finished items. The janitor agent
   then deletes local `review/` and `test/` branches whose worktree is gone, and
   reports what was repaired and the host's disk.
@@ -554,7 +563,7 @@ ledger has the event. A call may then chain-kick the tick.
 
 | Tool | Callers | Arguments | Returns | Effect |
 |---|---|---|---|---|
-| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role`; in `release` mode, each is a train step whose gate is open, lane `staging` or `prod`, with `items[]` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
+| `factory_survey` | foreman, scout, clarifier, release, janitor: the role of each automation | `mode`: `tick`, `intake`, `clarify`, `release`, `janitor` | `{go, reason, notices[], actions[], counts, applied_defaults[]}`. Each notice holds the `sys_user_inbox_post` arguments. Each action has `action_id`, `lane`, `item` and `role`; in `release` mode, each is a train step whose gate is open, lane `staging` or `prod`, with `items[]` | Applies `/answer` comments and expired defaults, opens escalations for spent caps and orphans, and archives finished worker sessions and stopped automation runs. `clarify` mode also adopts new issues; `janitor` mode does the repairs. |
 | `factory_dispatch` | foreman | `action_id` | `{claim_id, session_id, title}` | Claims the item, creates the worker session in its worktree, sends the first message and binds the claim ([Claims and worktrees](#claims-and-worktrees)). |
 | `factory_claim` | clarifier, release, for their own runs | `item`, `lane` | `{claim_id, state}` | Locks the item for the calling session; may swap the state. |
 | `factory_unclaim` | the claim's holder: builder, reviewer, tester, ci_medic, release, clarifier, custom check roles | `claim_id`, `reason` | `{state}` | Releases the claim and restores the pre-claim state. Used when a worker can't proceed. |

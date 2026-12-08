@@ -21,6 +21,7 @@ from ai_factory.brain.dispatch import (
 )
 from ai_factory.runtime.survey.model import Dispatch
 
+from fakes.omnigent import ORIGIN_LABEL
 from fakes.world import BRANCH, LEAN, MONO, NEW, SHA, World, acme
 from fakes.world import world as make_world
 
@@ -183,6 +184,44 @@ def test_an_idle_worker_is_archived(world: World) -> None:
     [archive] = rows(world, "archive")
     assert archive["session"] == idle
     assert archive["detail"] == {"item": n, "delete_worktree": True}
+
+
+def fired(world: World, key: str, status: str) -> str:
+    """A run of the automation, fired and moved on to `status`: its session."""
+    run_id = str(world.brain.omnigent.run_scheduled_task(world.tasks[key])["run_id"])
+    world.omnigent.settle_run(run_id, status)
+    [run] = [r for r in world.omnigent.state.runs[world.tasks[key]] if r["id"] == run_id]
+    return str(run["conversation_id"])
+
+
+def test_the_automations_stopped_runs_are_archived(world: World) -> None:
+    sessions = world.omnigent.state.sessions
+    done = fired(world, "tick", "succeeded")
+    release = fired(world, "release", "succeeded")
+    current = fired(world, "tick", "running")
+    stranger = world.omnigent.add_session(
+        "another factory's tick", agent_id=world.agents["foreman"], labels={ORIGIN_LABEL: "task_x"}
+    )
+    world.call("factory_survey", current, mode="tick")
+    assert sessions[done]["archived"] is True
+    assert sessions[release]["archived"] is True
+    assert sessions[current]["archived"] is False
+    assert sessions[stranger]["archived"] is False
+    assert done in sessions and release in sessions
+    archived = {row["session"]: row["detail"] for row in rows(world, "archive")}
+    assert archived == {
+        done: {"item": None, "delete_worktree": False, "run_origin": world.tasks["tick"]},
+        release: {"item": None, "delete_worktree": True, "run_origin": world.tasks["release"]},
+    }
+
+
+def test_the_janitor_archives_stopped_runs_but_its_own(world: World) -> None:
+    sessions = world.omnigent.state.sessions
+    done = fired(world, "tick", "failed")
+    own = fired(world, "janitor", "running")
+    world.call("factory_survey", own, mode="janitor")
+    assert sessions[done]["archived"] is True
+    assert sessions[own]["archived"] is False
 
 
 def test_the_janitor_repairs_labels(world: World) -> None:

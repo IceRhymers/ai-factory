@@ -50,6 +50,11 @@ cases:
         - {id: s50, role: reviewer, item: 50}
         # done, with no claim
         - {id: s3, role: reviewer, item: 3}
+      caller: r2
+      runs:
+        # a tick that has ended, and the janitor's own run
+        - {id: r1}
+        - {id: r2, key: janitor, task: task_janitor, running: true}
     expect:
       unclaims: [c5, c50]
       repairs:
@@ -60,4 +65,4 @@ cases:
         - "#5 -role:builder"
         - "#6 -factory:priority"
         - "#7 +role:tester"
-      archives: [s5 keep, s50, s3]
+      archives: [s5 keep, s50, s3, r1 keep run task_tick]
