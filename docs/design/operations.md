@@ -49,7 +49,10 @@ memory for up to 24 hours. The tick and janitor surveys archive finished
 workers, and every automation run that has stopped but the one surveying: a
 session labelled `omnigent.scheduled_task_origin` with one of the factory's
 task ids. Each lands in the ledger as `archive`, a run's with its `run_origin`.
-Only a release run's worktree is deleted with it.
+Only a release run's worktree is deleted with it. Archiving stops the
+session's runner and harness: over an hour of ticks with a chain kick, each
+archived run's runner stopped, one live run session stayed (the newest), and
+the runner count stayed flat once the workers finished. Nothing needs deleting.
 
 **Sandbox.** Omnigent confines a session's harness only when its agent's
 `os_env` declares a sandbox: seatbelt on macOS, bubblewrap on Linux. The

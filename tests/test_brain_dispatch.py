@@ -19,7 +19,6 @@ from ai_factory.brain.dispatch import (
     slug,
     title,
 )
-from ai_factory.brain.surveys import DELETE_RUNS_ENV
 from ai_factory.runtime.survey.model import Dispatch
 
 from fakes.omnigent import ORIGIN_LABEL
@@ -223,18 +222,6 @@ def test_the_janitor_archives_stopped_runs_but_its_own(world: World) -> None:
     world.call("factory_survey", own, mode="janitor")
     assert sessions[done]["archived"] is True
     assert sessions[own]["archived"] is False
-
-
-def test_a_stopped_run_is_deleted_with_the_flag(world: World) -> None:
-    world.brain.config.env[DELETE_RUNS_ENV] = "1"
-    idle = world.session("reviewer", item=world.issue("Add a greeting", "ready"), running=False)
-    done = fired(world, "tick", "succeeded")
-    tick(world)
-    assert done not in world.omnigent.state.sessions
-    assert world.omnigent.state.sessions[idle]["archived"] is True
-    detail = {row["session"]: row["detail"] for row in rows(world, "archive")}
-    assert detail[done]["deleted"] is True
-    assert "deleted" not in detail[idle]
 
 
 def test_the_janitor_repairs_labels(world: World) -> None:

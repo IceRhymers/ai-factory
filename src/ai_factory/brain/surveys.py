@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
-DELETE_RUNS_ENV = "AIF_DELETE_RUNS"
 
 
 class Surveyor:
@@ -189,16 +188,12 @@ class Surveyor:
         return True
 
     def _archive(self, archive: Archive) -> bool:
-        """Archive the session; with `AIF_DELETE_RUNS=1` in the env file, an
-        automation run's session is deleted after, which stops its runner."""
+        """Archive the session, which stops its runner."""
         fields = {"archived": True, "delete_worktree": archive.delete_worktree}
         self.brain.omnigent.update_session(archive.session, fields)
         detail: dict[str, Any] = {"item": archive.item, "delete_worktree": archive.delete_worktree}
         if archive.run_origin is not None:
             detail["run_origin"] = archive.run_origin
-            if self.brain.config.env.get(DELETE_RUNS_ENV) == "1":
-                self.brain.omnigent.delete_session(archive.session)
-                detail["deleted"] = True
         self.brain.store.record("archive", session=archive.session, detail=detail)
         return True
 
