@@ -516,7 +516,8 @@ The sandbox check stays as in M1, and warns with no sandbox (D16).
 
 ## Tasks
 
-Each task is one PR, in this order. Each brings its tests and its docs.
+Each task is one PR, in this order; T6 to T9 come alongside B2 or after it.
+Each brings its tests and its docs.
 
 | # | Task | Size | Done when |
 |---|---|---|---|
@@ -526,9 +527,11 @@ Each task is one PR, in this order. Each brings its tests and its docs.
 | T3 | Brain v1: the app, the REST API, the page, status and reasons, the loops; step 15 and doctor's Brain check; `aif status` and `list` | L | `t2check`'s Brain runs under launchd, its page loads, and `aif status` and `list` show it |
 | T4 | The Factory MCP tools, dispatch, verdicts and chain kicks; doctor's `/mcp` check; the tester's no-deploy branch (D2), brought forward from T8 for the run | L | on the Linux host a tick dispatches a builder for a test item, filed and labelled, and its verdicts move the item |
 | T5 | Notices and asks: the queue, the Inbox poll, `/answer` comments, deadlines, answering a pending ask; the merge and prod gates | M | a gate's notice and a worker's ask, each answered by button, comment and deadline, on the Linux host |
+| B1 | The bootstrap slice, so that ai-factory can build itself: the tick and janitor surveys archive the automations' stopped runs; the prompt fixes from T4's and T5's runs; `leakcheck` in CI, its patterns from a secret; `AGENTS.md`; the adopt check; `strong` on Opus 5.5 | M | over an hour of ticks with a chain kick, at most one live run session at a time and the runner count flat; `leakcheck` required on `main`; the adopt test green |
+| B2 | Self-hosted: a factory that builds ai-factory, on a private mirror of this repo, with an App and a factory repo of its own; claude-native for every role | M | its first items reach merged PRs on the mirror, and the mirror's `main` is pushed here after a look |
 | T6 | Kill, drain and resume; the control issue's halt; `aif drain` and `resume`; `apply` drains before it restarts the host; retire's open work and its stop through the Brain | M | done-when item 5's steps hold on a test factory, and retire lists the Brain's open work |
 | T7 | Credential checks, `aif apply --rotate` and `aif diagnose` | M | `--rotate databricks` and `tokens` work for real; a failed check shows `degraded` and clears |
-| T8 | The catalog for the canary: the profile in the instructions, codex-native's tool names (T0), prompt fixes from T4–T7's runs, `aif first-light` | M | a canary on a test factory reaches `released` |
+| T8 | The catalog for the canary: the profile in the instructions, codex-native's tool names (T0), prompt fixes from T6's and T7's runs (B1 has T4's and T5's), `aif first-light` | M | a canary on a test factory reaches `released` |
 | T9 | The done-when run, both factories, and the docs | M | the done-when list at the top holds; the docs match what was built |
 
 **T0's checks.** On the throwaway Omnigent 0.24 server, with a factory host
